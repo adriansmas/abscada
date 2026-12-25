@@ -25,6 +25,14 @@ SCRIPT_THREADS = 4
 IDLE_RUNNERS = 4
 
 
+class ScriptSyntaxError(ValueError):
+    """A script that does not compile: its name and line, for the editor to show it."""
+
+    def __init__(self, script, lineno, msg):
+        super().__init__(tr("{name}, línea {lineno}: {msg}", name=script, lineno=lineno, msg=msg))
+        self.script, self.lineno = script, lineno
+
+
 def validate_scripts(project):
     for name, source in project.scripts.items():
         if not re.fullmatch(r'[A-Za-z0-9_-]+', name) or not isinstance(source, str):
@@ -32,7 +40,7 @@ def validate_scripts(project):
         try:
             compile(source, f'scripts/{name}.py', 'exec')
         except SyntaxError as exc:
-            raise ValueError(tr("{name}, línea {lineno}: {msg}", name=name, lineno=exc.lineno, msg=exc.msg)) from exc
+            raise ScriptSyntaxError(name, exc.lineno, exc.msg) from exc
     def references(items):
         if not isinstance(items, list) or any(not isinstance(n, str) or n not in project.scripts for n in items):
             raise ValueError(tr('Referencia a script inexistente'))
