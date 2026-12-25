@@ -5,7 +5,7 @@ from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QSplitter,QPlainTextEdit,QAbstractItemView,
     QPushButton,QDialog,QTabWidget,QLabel,QLineEdit,QMenu,QTreeWidget,QTreeWidgetItem,QStyle,QInputDialog,QMessageBox)
 from .engineering import RecordsPage, RecordDialog
-from .scripting import validate_scripts
+from .scripting import validate_scripts, ScriptSyntaxError
 from . import script_tree
 from .i18n import tr
 
@@ -58,12 +58,15 @@ class AutomationEditor(QTabWidget):
         side=QWidget(); side_layout=QVBoxLayout(side); side_layout.setContentsMargins(0,0,0,0); side_layout.setSpacing(2)
         side_layout.addWidget(self.tree,1); side_layout.addWidget(self.new_name)
         side.setMaximumWidth(260)
-        from .python_editor import PythonHighlighter, PythonCodeEditor
+        from .python_editor import PythonHighlighter, PythonCodeEditor, FindBar
         self.code=PythonCodeEditor(); self.code.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
         self.highlighter=PythonHighlighter(self.code.document())
         self.code.setTabStopDistance(32)
         self.code.setEnabled(False)
-        split.addWidget(side); split.addWidget(self.code); layout.addWidget(split,1)
+        self.find_bar=FindBar(self.code)
+        code_side=QWidget(); code_layout=QVBoxLayout(code_side); code_layout.setContentsMargins(0,0,0,0); code_layout.setSpacing(0)
+        code_layout.addWidget(self.find_bar); code_layout.addWidget(self.code,1)
+        split.addWidget(side); split.addWidget(code_side); layout.addWidget(split,1)
         self.result=QLabel(); self.result.setWordWrap(True); self.result.setMaximumHeight(48); layout.addWidget(self.result)
         self.tree.currentItemChanged.connect(lambda item, _: self.select(self.script_of(item)))
         self.code.textChanged.connect(self.changed)
@@ -236,7 +239,14 @@ class AutomationEditor(QTabWidget):
     def check(self):
         try:
             validate_scripts(self.host.project); self.result.setText(tr('Sintaxis y referencias correctas'))
+        except ScriptSyntaxError as exc:
+            self.result.setText(str(exc)); self.show_script(exc.script); self.code.mark_error(exc.lineno or 1)
         except ValueError as exc: self.result.setText(str(exc))
+
+    def show_script(self,name):
+        """Select a script in the list and open it in the editor."""
+        if name==self.current: return
+        self.current=name; self.refresh()
 
     def startup(self):
         d=RecordDialog(self,tr('Inicio del runtime'),[
