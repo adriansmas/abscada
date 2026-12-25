@@ -53,6 +53,11 @@ class Device:
     def stop(self):
         self.stopped.set()
         for sock in [self.server] + self.clients:
+            # On Linux close() alone does not drop a connection another thread is blocked reading.
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
             try:
                 sock.close()
             except OSError:
