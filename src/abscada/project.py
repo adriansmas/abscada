@@ -245,18 +245,7 @@ class Project:
         if binding is not None:
             variable_links.check_link(name, binding)
         source = next(v for v in self.variables if v["name"] == structures.root(name))
-        if structures.relative(name):
-            bindings = source.setdefault("bindings", {})
-            if binding is not None:
-                bindings[name] = copy.deepcopy(binding)
-            else:
-                bindings.pop(name, None)
-                if not bindings:
-                    source.pop("bindings", None)
-        elif binding is not None:
-            source["binding"] = copy.deepcopy(binding)
-        else:
-            source.pop("binding", None)
+        variable_links.put(source, name, copy.deepcopy(binding))
 
     def configure_tag(self, name, initial, writable, binding):
         tag = self.tags()[name]

@@ -40,11 +40,17 @@ def assign(project, tag, file_id):
         raise ValueError(tr("Fichero de registro inexistente"))
     if path_kind(project.types, {v["name"]: v["type"] for v in project.variables}, tag) not in PRIMITIVES:
         raise ValueError(tr("Variable inexistente"))
+    assign_all(project, {tag: file_id})
+
+
+def assign_all(project, chosen):
+    """``{tag: file identifier, or ""}`` in one go: each tag leaves the file it was in."""
+    migrate(project)
     for file in files(project):
-        if tag in file["variables"]:
-            file["variables"] = [v for v in file["variables"] if v != tag]
-        if file["id"] == file_id:
-            file["variables"].append(tag)
+        if any(chosen.get(tag, file["id"]) != file["id"] for tag in file["variables"]):
+            file["variables"] = [tag for tag in file["variables"] if chosen.get(tag, file["id"]) == file["id"]]
+        present = set(file["variables"])
+        file["variables"].extend(tag for tag, target in chosen.items() if target == file["id"] and tag not in present)
 
 
 def path(project, identifier, timestamp=None):
