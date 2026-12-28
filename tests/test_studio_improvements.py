@@ -69,15 +69,14 @@ def test_right_click_menu_offers_delete(studio, monkeypatch):
 def test_variables_are_typed_in_the_last_row_numbered_and_inserted_in_the_middle(studio):
     studio.navigate("variables")
     count = len(studio.project.variables)
-    last = studio.table.topLevelItem(studio.table.topLevelItemCount() - 1)
-    assert last.data(0, Qt.ItemDataRole.UserRole) == "\0new-variable"
+    model = studio.table.model()
+    assert model.index(model.rowCount() - 1, 0).data(Qt.ItemDataRole.UserRole) == "\0new-variable"
     studio.new_variable_field.setText("Alfa"); studio.new_variable_field.editingFinished.emit(); pump()
     assert [v["name"] for v in studio.project.variables][-1] == "Alfa"
     assert studio.project.variables[-1]["type"] == "float"
     assert len(studio.project.variables) == count + 1
-    first = studio.table.topLevelItem(0)
     from abscada.numbered_rows import NUMBER_ROLE
-    assert first.data(0, NUMBER_ROLE) == 1 and studio.table.topLevelItem(1).data(0, NUMBER_ROLE) == 2
+    assert [model.index(row, 0).data(NUMBER_ROLE) for row in range(2)] == [1, 2]
     studio.insert_variable_at(1); pump()
     studio.new_variable_field.setText("Medio"); studio.new_variable_field.editingFinished.emit(); pump()
     assert studio.project.variables[1]["name"] == "Medio"

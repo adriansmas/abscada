@@ -2,6 +2,7 @@
 import re
 from datetime import datetime, timezone, timedelta
 from .i18n import tr
+from .structures import PRIMITIVES, path_kind
 from .validation import is_reserved
 
 
@@ -23,18 +24,25 @@ def migrate(project):
         project.historian.pop("tags", None)
 
 
+def assignments(project):
+    """Recording file of each recorded tag. A tag is in one file at most."""
+    return {tag: file["id"] for file in files(project) for tag in file["variables"]}
+
+
 def assignment(project, tag):
-    return next((f["id"] for f in files(project) if tag in f["variables"]), "")
+    """The file of one tag; to ask for many of them, ``assignments`` once."""
+    return assignments(project).get(tag, "")
 
 
 def assign(project, tag, file_id):
     migrate(project)
     if file_id and file_id not in {f["id"] for f in files(project)}:
         raise ValueError(tr("Fichero de registro inexistente"))
-    if tag not in project.tags():
+    if path_kind(project.types, {v["name"]: v["type"] for v in project.variables}, tag) not in PRIMITIVES:
         raise ValueError(tr("Variable inexistente"))
     for file in files(project):
-        file["variables"] = [v for v in file["variables"] if v != tag]
+        if tag in file["variables"]:
+            file["variables"] = [v for v in file["variables"] if v != tag]
         if file["id"] == file_id:
             file["variables"].append(tag)
 

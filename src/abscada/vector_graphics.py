@@ -156,8 +156,8 @@ class DrawingInteraction:
     def finish_nudge(self):
         timer=getattr(self,'_nudge_timer',None)
         if timer is not None:
-            timer.stop()
-            if getattr(self.host,'_interaction_backup',None) is not None:
+            active=timer.isActive(); timer.stop()
+            if active and self.host.interacting:
                 self.host.end_interaction()
 
     def drawForeground(self,painter,rect):

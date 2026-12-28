@@ -84,6 +84,16 @@ def ask_new_project(parent):
     return project.manifest_path
 
 
+def description_list():
+    """A list whose descriptions go on in the next line instead of being cut."""
+    widget = QListWidget()
+    widget.setWordWrap(True)
+    widget.setTextElideMode(Qt.TextElideMode.ElideNone)
+    widget.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    widget.setResizeMode(QListWidget.ResizeMode.Adjust)
+    return widget
+
+
 class StartDialog(QDialog):
     """Shown when Studio starts without a project. `selected` holds the manifest path."""
 
@@ -109,7 +119,7 @@ class StartDialog(QDialog):
 
         lists = QVBoxLayout()
         lists.addWidget(QLabel(tr("<b>Recientes</b>")))
-        self.recent = QListWidget()
+        self.recent = description_list()
         for path in recent_projects():
             item = QListWidgetItem(f"{Path(path).stem}\n{Path(path).parent}")
             item.setData(Qt.ItemDataRole.UserRole, path)
@@ -121,7 +131,7 @@ class StartDialog(QDialog):
         lists.addWidget(self.recent, 1)
 
         lists.addWidget(QLabel(tr("<b>Ejemplos</b> · se copian a Documentos para que puedas modificarlos")))
-        self.examples = QListWidget()
+        self.examples = description_list()
         for folder, name, description in EXAMPLES:
             if is_project(examples_root() / folder):
                 item = QListWidgetItem(f"{name}\n{description}")

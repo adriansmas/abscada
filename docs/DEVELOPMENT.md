@@ -38,6 +38,7 @@ Monolito modular. El dominio y las comunicaciones no importan Qt; los adaptadore
 | `security`, `pki`, `opcua_server`, `opcua_service` | Usuarios y roles, certificados y servidor OPC UA (`opcua_service` separa lo que se publica de las órdenes de los clientes) |
 | `scripting`, `script_runner` | Cola de eventos y proceso Python por ejecución |
 | `ui`, `studio_shell`, `graphics`, `graphic_properties`, `*_editor` | Studio |
+| `history`, `drafts`, `project_index`, `variable_tree`, `geometry` | Base de Studio: deshacer, texto sin confirmar, datos derivados de las variables, lista de variables y límites de tamaño |
 | `runtime_window`, `screen_container`, `operation_windows`, `viewers` | Runtime |
 | `project_languages`, `i18n`, `locales/` | Textos del proyecto y de la interfaz |
 | `faceplate_libraries`, `system_library`, `standard_library/` | Librerías publicadas y estándar |
@@ -47,6 +48,13 @@ Monolito modular. El dominio y las comunicaciones no importan Qt; los adaptadore
 - `Operations` es el único escritor de alarmas, registros y auditoría. Un bloqueo de archivo impide dos Runtime sobre el mismo proyecto.
 - Studio y Prueba visual usan el mismo renderizador que Runtime, sin adquisición.
 - Los simuladores de `tools/plc_simulators/` corren siempre en otro proceso; Runtime no los importa. Viajan dentro del `.exe` (`abscada --simulador <id>`).
+
+### Cambiar el proyecto desde Studio
+
+- **Todo cambio pasa por `Window.change`** (o `mutate`, que muestra el error). Ejecuta la función sobre el modelo vivo, compara con el último estado registrado, valida y anota un paso; si algo falla, el proyecto vuelve a como estaba. Un cambio hecho fuera acabaría dentro del paso siguiente. Arrastrar y escribir código editan en vivo y se registran al terminar (`end_interaction`, `record_live_edit`).
+- `history.History` guarda diferencias en bytes, sin objetos compartidos con el modelo. Al deshacer se sustituyen las colecciones afectadas: no guardes referencias a documentos entre cambios. `Changes.fields` dice qué vistas refrescar.
+- `project_index.ProjectIndex` (`studio.index`) calcula una vez por estado `tags()` y los demás datos derivados. En Studio úsalo en lugar de `project.tags()`, sin modificar lo que devuelve.
+- **Un campo de texto nuevo se adscribe a un `drafts.Draft`** con `watch`, y su función `apply` lanza una excepción si no puede aplicarlo. No conectes `editingFinished` ni aplaces el alta con un temporizador. Las órdenes de menú se envuelven en `Window.guarded`. Los diálogos modales confirman al aceptar (`EditorDialog.accept`).
 
 ### Persistencia del proyecto
 

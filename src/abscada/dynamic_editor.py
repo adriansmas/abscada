@@ -1,5 +1,6 @@
 """Visual conditions and state appearance, configured without expressions."""
 import copy
+from collections import ChainMap
 from PySide6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QFormLayout,QCheckBox,QComboBox,QLineEdit,
     QPushButton,QTableWidget,QTableWidgetItem,QHeaderView,QTabWidget,QLabel,QGroupBox,QScrollArea,QDoubleSpinBox)
 from .dialogs import EditorDialog
@@ -16,14 +17,13 @@ def parameter_values(studio):
 
 
 def available_tags(studio):
-    result=studio.project.tags()
-    result|={'$'+n:dict(type=k,writable=True) for n,k in parameter_values(studio).items()}
-    return result
+    """Every variable and $reference that can be chosen; shared, read only."""
+    return ChainMap({'$'+n:dict(type=k,writable=True) for n,k in parameter_values(studio).items()},studio.index.tags())
 
 
 def check(studio,element):
     """dynamics.validate on the element, with variable indices checked and set to a sample index."""
-    project=studio.project; tags=project.tags()
+    project=studio.project; tags=studio.index.tags()
     roots={v['name']:v['type'] for v in project.variables}
     parameters=studio.document().get('parameters',{}) if studio.document_kind=='faceplates' else {}
     element=project._concrete(studio.document_name,element,tags,roots,parameters,parameter_values(studio))

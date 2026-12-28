@@ -11,6 +11,7 @@ import math
 
 from . import button_actions, dynamics, structures
 from .drawing import PATH_KINDS, SHAPE_KINDS, validate_drawing
+from .geometry import MAX_COORDINATE, check_size
 from .i18n import tr
 from .operation_windows import validate_popup_button, validate_popup_writes, validate_window
 from .operational_config import number
@@ -59,7 +60,7 @@ class DocumentCheck:
         document, name = self.document, self.name
         for dimension in ("width", "height"):
             value = document.get(dimension)
-            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not 0 < value <= 10000:
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not 0 < value <= MAX_COORDINATE:
                 raise ValueError(tr("{name}: dimensiones inválidas", name=name))
         dynamics.validate_color(document.get("background", "#ffffff"))
         number(document.get("grid_size", 10), 1, 200)
@@ -93,7 +94,7 @@ class DocumentCheck:
     def _geometry(self, element):
         for key in ("x", "y", "w", "h"):
             value = element[key]
-            if isinstance(value, bool) or not isinstance(value, (float, int)) or not math.isfinite(value) or abs(value) > 10000:
+            if isinstance(value, bool) or not isinstance(value, (float, int)) or not math.isfinite(value) or abs(value) > MAX_COORDINATE:
                 raise ValueError(tr("{name}: geometría inválida", name=self.name))
         if element["w"] <= 0 or element["h"] <= 0:
             raise ValueError(tr("{name}: tamaño inválido", name=self.name))
@@ -176,8 +177,7 @@ class DocumentCheck:
             raise ValueError(tr("Configuración del visor inexistente"))
         if self.is_object:
             raise ValueError(tr("Los visores deben colocarse directamente en una pantalla"))
-        if element["w"] < 400 or element["h"] < 280:
-            raise ValueError(tr("El visor necesita al menos 400 × 280"))
+        check_size(element["kind"], element["w"], element["h"])
 
     def _instance(self, element):
         template = self.project.faceplates.get(element.get("template"))

@@ -31,6 +31,7 @@ def operational_studio(operational_project, monkeypatch):
     monkeypatch.setattr(window,"error",fail)
     window.show(); app.processEvents()
     yield window
+    window.drafts.discard()
     window.dirty=False; window.stop_runtime(); window.close(); app.processEvents()
 
 

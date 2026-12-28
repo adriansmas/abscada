@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QGraphicsObject, QGraphicsItem, QGraphicsView, QGr
 
 from .text_lists import display_text
 from .drawing import PATH_KINDS, SHAPE_KINDS, world_points, set_points
+from .geometry import minimum_size
 from .vector_graphics import element_path, paint_vector, DrawingInteraction
 from .i18n import tr, tr_existing, using_language
 
@@ -778,7 +779,7 @@ class ElementItem(QGraphicsObject):
             original = self.resize_origin
             delta = event.scenePos()-self.resize_start
             left,top,right,bottom = original["x"],original["y"],original["x"]+original["w"],original["y"]+original["h"]
-            minimum = (400,280) if self.element["kind"] in {"trend","alarm_view"} else (20,20)
+            minimum = minimum_size(self.element["kind"])
             if "w" in self.resizing: left = min(right-minimum[0],left+delta.x())
             if "e" in self.resizing: right = max(left+minimum[0],right+delta.x())
             if "n" in self.resizing: top = min(bottom-minimum[1],top+delta.y())

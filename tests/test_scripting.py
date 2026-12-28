@@ -63,7 +63,7 @@ def test_screen_open_once_per_open_shared_with_popup(operational_studio):
 
 
 def test_editor_source_save_and_undo(operational_studio):
-    w=operational_studio;w.project.scripts={'sample':'print(1)'};w.automation_editor.refresh()
+    w=operational_studio;w.project.scripts={'sample':'print(1)'};w.history.reset(w.project);w.automation_editor.refresh()
     w.navigate('automation');w.automation_editor.code.setPlainText('print(2)')
     assert w.dirty and w.project.scripts['sample']=='print(2)'
     w.undo();assert w.project.scripts['sample']=='print(1)'

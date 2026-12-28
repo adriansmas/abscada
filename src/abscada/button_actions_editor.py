@@ -134,7 +134,7 @@ class ButtonActionsDialog(EditorDialog):
 
     # --- form ------------------------------------------------------------------------------
     def tag_kind(self, tag):
-        tags = self.studio.project.tags()
+        tags = self.studio.index.tags()
         if tag in tags:
             return tags[tag]["type"]
         return self.studio.document_references().get(tag.lstrip("$"))
@@ -144,7 +144,7 @@ class ButtonActionsDialog(EditorDialog):
         project, action = self.studio.project, step.get("action", "set")
         self.type_field.setCurrentIndex(max(0, self.type_field.findData(action)))
         self.tag_field.clear()
-        options = [name for name, tag in project.tags().items() if tag.get("writable")
+        options = [name for name, tag in self.studio.index.tags().items() if tag.get("writable")
                    and (action != "toggle" or tag["type"] == "bool")]
         if self.studio.document_kind == "faceplates":
             options = ["$" + name for name, kind in self.studio.document_references().items()

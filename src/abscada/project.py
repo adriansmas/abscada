@@ -177,12 +177,13 @@ class Project:
         from .project_validation import validate
         validate(self)
 
-    def validate_screen(self, screen):
+    def validate_screen(self, screen, tags=None):
         """Quick check after a change inside one screen and nowhere else (Studio, while
         drawing): the same checks as ``validate`` for that screen and for what depends on
-        screens. ``validate`` still runs in full before saving and before operating."""
+        screens. ``validate`` still runs in full before saving and before operating. ``tags``
+        are the current ones, when the caller already has them: drawing does not change them."""
         from .project_validation import validate_screen
-        validate_screen(self, screen)
+        validate_screen(self, screen, tags)
 
     def binding_fits(self, source, kind, roots, references=None):
         """A faceplate parameter of ``kind`` can take ``source``.

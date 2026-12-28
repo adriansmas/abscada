@@ -48,7 +48,7 @@ def test_layout_navigation_preserves_header_and_shares_runtime(operational_studi
 
 
 def test_layout_persistence_editor_and_undo(operational_studio):
-    w=operational_studio; configure(w)
+    w=operational_studio; configure(w); w.history.reset(w.project)
     item=next(i for i in w.scene.items() if i.element['id']=='content')
     item.setSelected(True)
     assert w.container_group.isVisible()
