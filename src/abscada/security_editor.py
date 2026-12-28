@@ -1,11 +1,12 @@
 """Studio dialogs: users and roles, OPC UA server, certificates and connection passwords.
 
-Policy and roles are project data (undo, save, versions). Accounts, certificates and
-passwords belong to this installation (``runtime/``): they change immediately and never
-travel with the project.
+Policy and roles are project data (undo, save, versions). Accounts, certificates and passwords
+are files of the project folder too, but not documents of the model: they change immediately,
+without saving, and cannot be undone.
 """
 import copy
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QHeaderView, QInputDialog,
                                QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QSpinBox,
                                QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
@@ -273,8 +274,53 @@ def edit_opcua_server(studio):
 def certificates_dialog(studio):
     from . import pki
     root = studio.project.root
-    dialog = QDialog(studio); dialog.setWindowTitle(tr("Certificados OPC UA de este equipo")); dialog.resize(760, 460)
+    dialog = QDialog(studio); dialog.setWindowTitle(tr("Certificados OPC UA de este equipo")); dialog.resize(760, 600)
     layout = QVBoxLayout(dialog)
+    layout.addWidget(QLabel(tr("Propios de este proyecto")))
+    own = QListWidget(); own.setObjectName("certificates_own"); layout.addWidget(own)
+    renew_row = QHBoxLayout(); layout.addLayout(renew_row)
+    renew = QPushButton(tr("Renovar el seleccionado…")); renew.setObjectName("renew_certificate"); renew_row.addWidget(renew)
+    running = QLabel(tr("Detén el runtime para renovar un certificado")); running.setObjectName("muted"); renew_row.addWidget(running); renew_row.addStretch()
+    running.setVisible(studio.runtime_window is not None)
+
+    def show_own():
+        own.clear()
+        for info in pki.own_certificates(root):
+            role = tr("Cliente (conexiones a PLC)") if info["role"] == "client" else tr("Servidor OPC UA")
+            text = tr("{role} · válido hasta {date}\nHuella {fingerprint}", role=role, fingerprint=info["fingerprint"], date=info["valid_until"][:10])
+            message = pki.expiry_message(info)
+            item = QListWidgetItem("⚠ " + text + "\n" + message if message else text)
+            item.setData(Qt.ItemDataRole.UserRole, info["role"])
+            item.setToolTip(tr("{subject} · {uri}", subject=info["subject"], uri=info["uri"]))
+            if message:
+                item.setForeground(QColor("#ad3030"))
+            own.addItem(item)
+        if not own.count():
+            item = QListWidgetItem(tr("Todavía no hay ninguno: se crea en la primera conexión OPC UA segura o al arrancar el servidor"))
+            item.setFlags(Qt.ItemFlag.NoItemFlags); own.addItem(item)
+
+    def show_renew():
+        item = own.currentItem()
+        renew.setEnabled(studio.runtime_window is None and item is not None and bool(item.data(Qt.ItemDataRole.UserRole)))
+
+    def renew_selected():
+        role = own.currentItem().data(Qt.ItemDataRole.UserRole)
+        consequence = tr("Los PLC y servidores OPC UA a los que se conecta el proyecto dejarán de aceptarlo") if role == "client" else \
+            tr("Los clientes que leen o escriben por el servidor OPC UA de abSCADA dejarán de aceptarlo")
+        answer = QMessageBox.question(dialog, tr("Renovar certificado"),
+            tr("{consequence} hasta que en cada uno de ellos se confíe en el certificado nuevo. Hazlo en una parada planificada.\n\n"
+               "El certificado actual se guarda en pki/own/previous.\n\n¿Renovarlo ahora?", consequence=consequence),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Cancel)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            pki.renew_own_certificate(root, role)
+        except (OSError, ValueError) as exc:
+            studio.error(exc)
+        show_own(); show_renew()
+    own.currentItemChanged.connect(lambda *_: show_renew())
+    renew.clicked.connect(renew_selected)
+    show_own(); show_renew()
     note = QLabel(tr("Rechazados: servidores o clientes que intentaron conectar y aún no son de confianza. Comprueba la "
                   "huella con el otro equipo antes de aceptar."))
     note.setWordWrap(True); layout.addWidget(note)

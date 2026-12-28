@@ -37,7 +37,7 @@ Las escrituras pendientes de una conexión caída se descartan y no se repiten a
 | OPC UA | Hasta 500 nodos, o los que publique el servidor en `OperationLimits`; si rechaza ese tamaño sin haberlo anunciado, se reduce a la mitad hasta que lo acepte y se recuerda | No aplica |
 | Serie / TCP en bruto | Cada variable «Petición y respuesta» es una petición; el resto no envía nada | No aplica |
 
-Para reducir peticiones en S7 y Modbus, coloca juntos en la memoria del PLC los datos que se leen juntos. `connectors.read_plan(conexión, variables)` calcula sin conectar cuántas peticiones por ciclo salen y por qué se parten (otra zona, hueco o límite de tamaño).
+Para reducir peticiones en S7 y Modbus, coloca juntos en la memoria del PLC los datos que se leen juntos. Studio muestra en **Conexiones** cuántas peticiones por ciclo salen y por qué se parten (otra zona, hueco o límite de tamaño), calculadas sin conectar; en código, `connectors.read_plan(conexión, variables)`.
 
 **Direcciones rechazadas en S7 y Modbus.** Un bloque se lee entero o se rechaza entero. Ante un rechazo por dirección, abSCADA busca la causa por mitades, deja en *bad* solo las variables rechazadas y recuerda los tramos que funcionan:
 
@@ -180,7 +180,7 @@ Sin notificaciones ADS, WSTRING, arrays completos ni tipos de fecha. ADS no tien
 
 - **Seguridad**: Basic256Sha256 con firma y cifrado por defecto. Aes256-Sha256-RsaPss, Aes128-Sha256-RsaOaep y «solo firma» son opcionales; «Sin seguridad», solo para pruebas.
 - **Certificados**: cada proyecto crea el suyo en `pki/own` con el URI `urn:abscada:<carpeta>:client`. El certificado del servidor solo se acepta si está en `pki/trusted`: el primer intento lo deja en `pki/rejected` y falla mostrando su huella. Se acepta en **Proyecto → Certificados OPC UA**. Renombrar la carpeta del proyecto cambia el URI y genera un certificado nuevo que el PLC tendrá que aceptar otra vez.
-- **Caducidad**: los certificados del proyecto duran 5 años y **no se renuevan solos**, porque los demás equipos dejarían de confiar en el proyecto. Desde 90 días antes se avisa una vez al día en el registro de la aplicación y, para el del servidor, también en la auditoría (`opcua_certificate_expiring`). Procedimiento en [HARDENING.md](HARDENING.md#renovar-un-certificado-opc-ua).
+- **Caducidad**: los certificados del proyecto duran 5 años y **no se renuevan solos**, porque los demás equipos dejarían de confiar en el proyecto. Desde 90 días antes se avisa una vez al día en el registro de la aplicación y, para el del servidor, también en la auditoría (`opcua_certificate_expiring`). **Proyecto → Certificados OPC UA** muestra la fecha de cada uno y permite renovarlo. Procedimiento en [HARDENING.md](HARDENING.md#renovar-un-certificado-opc-ua).
 - **Credenciales**: el usuario va en la conexión y la contraseña en `secrets.json` del proyecto, codificada pero **no cifrada** (botón **Contraseña…**).
 
 Cada conexión lee por polling: aún no hay suscripciones ni explorador de nodos. La sesión se mantiene viva entre ciclos con una lectura pequeña, porque muchos servidores la cierran tras 30 s sin actividad. El **servidor OPC UA** propio de abSCADA se describe en [PROJECT_FORMAT.md](PROJECT_FORMAT.md#servidor-opc-ua).
