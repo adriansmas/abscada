@@ -178,8 +178,26 @@ Cada traducción vive junto a su texto; si falta, se usa el idioma por defecto. 
 
 **Ctrl+S** guarda todo el proyecto, incluidos scripts y traducciones. El asterisco del título indica cambios sin guardar.
 
-El guardado valida, bloquea guardados concurrentes, rechaza sobrescribir cambios hechos por otro editor y, si falla una escritura, restaura los archivos anteriores. No es una transacción frente a cortes de alimentación. Si la restauración también falla, deja una carpeta `.abscada-recovery-*` con tu trabajo; no la borres antes de recuperarlo. Si un cierre anormal deja `.abscada-save.lock`, bórralo solo tras comprobar que no hay otro guardado activo.
+El guardado valida todo el proyecto y lo escribe como una sola revisión: si algo falla a mitad (un archivo en uso, el disco lleno, un corte de luz, un cierre forzado), el proyecto vuelve a estar entero, con la versión anterior o con la nueva, nunca con una mezcla. Si otro proceso abre el proyecto mientras se guarda, espera a la revisión completa. Dos guardados simultáneos no se mezclan: el segundo espera y, si no puede, lo dice.
 
-Si otro programa cambia los archivos, revisa tus cambios y usa **Archivo → Recargar desde disco**; no hay fusión automática.
+Antes de escribir se compara el contenido de los archivos con el que se abrió. Si otro programa los ha cambiado, añadido o borrado, Studio dice cuáles y no guarda. Revisa tus cambios y usa **Archivo → Recargar desde disco**; no hay fusión automática.
 
-**Archivo → Versiones del proyecto… → Activar Git** (requiere Git en PATH) hace un commit en cada guardado con cambios. No configura remoto ni hace push. Se versiona todo salvo `runtime/`, incluidas cuentas, contraseñas de conexión y certificados: **protege la carpeta y el repositorio** ([HARDENING.md](HARDENING.md)).
+### Recuperar un guardado interrumpido
+
+Normalmente no hay que hacer nada: al abrir el proyecto (en Studio, en Runtime o con `--validate`), o al volver a guardar, se termina solo. En una carpeta de solo lectura también se abre completo, sin escribir nada.
+
+Solo si faltan copias, o si alguien ha modificado después uno de los archivos afectados, el proyecto **no se abre** y el mensaje indica la carpeta `.abscada-save-…`. Contiene `old/` (los archivos como estaban), `new/` (los que se estaban guardando) y la lista de cambios, `commit.json` o `rollback.json`: en cada documento, `before` o `after` en `null` significa que antes no existía o que se borraba. Para resolverlo:
+
+1. Cierra abSCADA y haz una copia de toda la carpeta del proyecto.
+2. Elige una versión y complétala a mano en la carpeta del proyecto. Para la nueva, copia el contenido de `new/` y borra los documentos con `after` en `null`. Para la anterior, copia el de `old/` y borra los que tengan `before` en `null`.
+3. Saca la carpeta `.abscada-save-…` del proyecto y ábrelo.
+
+Las carpetas `.abscada-save-*` y `.abscada-recovery-*` de versiones 0.5.0b5 y anteriores contienen los archivos previos en `backup/`. Si se reconoce un guardado de aquella versión que quedó a medias y nadie ha tocado el proyecto desde entonces, se termina al abrir; en otro caso no se tocan y puedes borrarlas cuando no las necesites.
+
+### Versiones Git
+
+**Archivo → Versiones del proyecto… → Activar Git** (requiere Git 2.25 o posterior en PATH) crea un commit por cada guardado con cambios, con el contenido exacto de ese guardado, incluidos los documentos que desaparecen. Se crean en segundo plano y en orden; el resultado de cada una queda en el registro de mensajes. Lo que tengas preparado (`git add`) de otros archivos se conserva como estaba. No configura remoto ni hace push.
+
+Si una versión falla (por ejemplo, hay una fusión a medias en el repositorio), Studio lo avisa, el proyecto queda guardado igualmente y la versión se reintenta, antes que las siguientes, en el próximo guardado y al cerrar. Al cerrar se espera a las pendientes; **No esperar** cierra la ventana y las termina en segundo plano. Las que sigan fallando al cerrar no se conservan: el siguiente guardado con Git disponible recoge el estado de ese momento.
+
+Se versionan los documentos del proyecto, las imágenes, las cuentas y los certificados de confianza. No se versionan `runtime/`, las contraseñas de conexión (`secrets.json`) ni las claves privadas. **Protege la carpeta y el repositorio** ([HARDENING.md](HARDENING.md)).

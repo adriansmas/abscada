@@ -17,13 +17,43 @@ El tipo de la variable (`int`, `float`…) es distinto de la codificación en el
 
 Cada conexión tiene su propio hilo, cliente y cola de escritura, de modo que un equipo lento o caído no afecta a los demás. `poll_ms` (50–60000) es un intervalo objetivo, no tiempo real: si una lectura tarda más, el siguiente ciclo empieza al terminar, sin solaparse.
 
-Si una lectura falla, **toda la conexión** pasa a calidad *bad*, conserva los últimos valores, cierra el cliente y reconecta a los 2 s. Excepción: en Modbus RTU, un esclavo que no responde o devuelve una excepción solo pone en *bad* sus variables, y el resto del bus sigue leyéndose. Las escrituras pendientes de una conexión caída se descartan y no se repiten al reconectar.
+Qué pasa cuando algo falla depende de quién falla:
 
-S7 y Modbus RTU agrupan las lecturas; Modbus TCP, ADS y OPC UA leen cada variable por separado. La capacidad en número de equipos y variables todavía no se ha medido.
+| Fallo | Efecto |
+| --- | --- |
+| El enlace (sin respuesta, conexión cortada, respuesta incompleta) | **Toda la conexión** pasa a *bad*, conserva los últimos valores y reconecta a los 2, 4, 8, 16 y luego cada 30 s |
+| El equipo rechaza una dirección (no existe, sin acceso, DB más corto) | Solo **esa variable** pasa a *bad* |
+| El equipo no puede atender (ocupado, función no admitida, esclavo de un bus que no responde) | Las variables de esa petición pasan a *bad*; la conexión sigue abierta |
+
+Las escrituras pendientes de una conexión caída se descartan y no se repiten al reconectar. Una orden cuyo valor no cabe en el tipo del equipo (40000 en un INT, un texto más largo que el STRING) falla con ese motivo y no se envía.
+
+### Lecturas agrupadas
+
+| Protocolo | Una petición lee | Huecos que se leen de más |
+| --- | --- | --- |
+| Siemens S7 | Un tramo de un DB, hasta el PDU negociado menos 18 bytes (222 o 462 bytes) | Hasta 32 bytes, configurable de 0 a 200 |
+| Modbus TCP y RTU | Un tramo de un área de un esclavo, hasta 125 registros o 2000 bits | Ninguno por defecto, configurable hasta 100 registros o bits |
+| TwinCAT ADS | Hasta 500 variables, estén donde estén (*sum read*) | No aplica |
+| OPC UA | Hasta 500 nodos, o los que publique el servidor en `OperationLimits`; si rechaza ese tamaño sin haberlo anunciado, se reduce a la mitad hasta que lo acepte y se recuerda | No aplica |
+| Serie / TCP en bruto | Cada variable «Petición y respuesta» es una petición; el resto no envía nada | No aplica |
+
+Para reducir peticiones en S7 y Modbus, coloca juntos en la memoria del PLC los datos que se leen juntos. `connectors.read_plan(conexión, variables)` calcula sin conectar cuántas peticiones por ciclo salen y por qué se parten (otra zona, hueco o límite de tamaño).
+
+**Direcciones rechazadas en S7 y Modbus.** Un bloque se lee entero o se rechaza entero. Ante un rechazo por dirección, abSCADA busca la causa por mitades, deja en *bad* solo las variables rechazadas y recuerda los tramos que funcionan:
+
+- Buscar cuesta como máximo **16 peticiones más por ciclo** en toda la conexión. Una dirección errónea en un bloque de 125 registros se aísla en el mismo ciclo; con muchas, se tarda varios, y las variables que aún no se han podido releer quedan con calidad *uncertain* y su último valor.
+- Después, cada dirección rechazada en medio de un bloque cuesta una petición más por ciclo. Lo mismo un hueco que el equipo no deja leer.
+- Lo rechazado se vuelve a probar a los 5, 10, 20, 40 y luego cada 60 s: si amplías el DB, se recupera solo.
+- Un fallo de enlace, un equipo ocupado o un esclavo que no responde nunca dividen un bloque.
+- La excepción Modbus 4 (fallo del equipo) es ambigua: algunos equipos la devuelven ante un registro que no existe. Se busca igual, con el mismo límite de 16 peticiones. Si algún tramo se lee, la culpa es de la dirección. Si fallan todos, es del equipo: el bloque pasa a *bad* entero, se le hace una sola petición por ciclo y la búsqueda no se repite hasta 5, 10… 60 s después. Con tantas direcciones inexistentes que ninguno de los tramos probados se lea, el bloque también cuenta como avería: separa esas variables o corrige sus direcciones.
+
+ADS y OPC UA no lo necesitan: su respuesta trae un resultado por variable. Un símbolo ADS que no existe se vuelve a buscar cada 10 s.
+
+La capacidad en número de equipos y variables todavía no se ha medido con equipos reales.
 
 ## Siemens S7
 
-Usa `python-snap7` 3.2 (extra `s7`) con `db_read`/`db_write`: comunicación S7 clásica, **sin cifrado ni autenticación**.
+Usa `python-snap7` (extra `s7`): comunicación S7 clásica, **sin cifrado ni autenticación**.
 
 | Dirección | Tipo | Formato |
 | --- | --- | --- |
@@ -35,9 +65,11 @@ Usa `python-snap7` 3.2 (extra `s7`) con `db_read`/`db_write`: comunicación S7 c
 
 Todo en big endian. En DBD, el tipo de la variable decide entre DINT y REAL. El `%` es opcional y no distingue mayúsculas; también se aceptan las formas antiguas `DB1.X0.0`, `DB1.W2`, `DB1.D4` y `DB1.R8`. No hay strings, arrays, áreas M/I/Q, acceso simbólico ni DB optimizados.
 
-Escribir un bit lee el byte, cambia el bit y lo escribe. Otro cliente puede cambiar ese byte entretanto: reserva bytes de mando o usa un handshake en el PLC.
+Escribir un bit envía solo ese bit: los demás bits del byte no se tocan, aunque el PLC los cambie a la vez.
 
-**Lecturas agrupadas.** Al conectar, las variables se agrupan por DB en bloques de bytes contiguos (sin leer huecos) y cada ciclo hace una petición por bloque. El bloque máximo es el PDU negociado menos 18 bytes (462 con PDU 480). Si un bloque devuelve menos bytes, falla la conexión entera como cualquier otra lectura. En localhost, 134 variables pasaron de 134 peticiones y 59 ms a 2 peticiones y 1 ms por ciclo; no indica el rendimiento con un PLC real.
+**Lecturas agrupadas.** Al conectar, las variables de cada DB se agrupan en bloques, leyendo también los huecos de hasta 32 bytes entre ellas (**Leer huecos de hasta**, en la conexión). Véase [Lecturas agrupadas](#lecturas-agrupadas).
+
+**Timeout.** Se aplica a cada petición con la conexión ya abierta. Al conectar, `python-snap7` espera siempre 5 s como máximo.
 
 **PLC real.** Edita IP, rack, slot y puerto en **Conexiones**. En S7-1200/1500 hay que habilitar PUT/GET y usar DB no optimizados; con DB optimizados, usa el servidor OPC UA de la CPU.
 
@@ -56,6 +88,10 @@ No es una CPU Siemens: sirve para probar el adaptador de punta a punta.
 
 Usa `pyModbusTCP` (extra `modbus`). Coils y discrete inputs son bits; holding e input registers, registros de 16 bits. Codificaciones uint16, int16, uint32, int32, float32 y float64, con orden de bytes y de registros configurable. Los offsets son **base 0**: el holding register documentado como 40001 es el offset 0. Las áreas de entrada no admiten escritura. No hay cadenas, arrays ni bits dentro de registros.
 
+Las lecturas se agrupan (funciones 1 a 4). Los coils se escriben con la función 5 y los registros con la 16. Las excepciones 2 (dirección) y 3 (valor) afectan solo a la variable; la 4 se trata como explica [Lecturas agrupadas](#lecturas-agrupadas); las demás, como 6 (ocupado) u 11 (el equipo detrás de la pasarela no responde), a las variables de esa petición.
+
+**Equipos que cierran la conexión por inactividad.** Si el equipo cerró la conexión entre dos ciclos lentos, abSCADA la reabre y repite la lectura una vez, sin marcar datos malos ni contar una reconexión. Una **orden nunca se repite**: si la conexión se corta al enviarla, falla y no se sabe si el equipo la aplicó; compruébalo en la lectura. Para evitarlo, con un equipo que ya ha cerrado conexiones inactivas se abre una nueva antes de enviar. Modbus RTU por conversor TCP también reabre, antes de enviar la petición.
+
 ## Puerto serie
 
 Modbus RTU y Serie/TCP en bruto usan `pyserial` (extra `serial`, incluido en el `.exe`). No necesita drivers propios, solo el del adaptador USB-RS232/485 si lo hay. El **medio** puede ser:
@@ -71,10 +107,10 @@ Maestro Modbus RTU con las mismas áreas, offsets base 0 y codificaciones que Mo
 
 - **Lecturas**: funciones 1-4, agrupando datos contiguos del mismo esclavo y área (hasta 125 registros o 2000 bits).
 - **Escrituras**: función 5 para coils y 16 para registros. Con la opción «FC06» de la conexión, un dato de un solo registro se escribe con la 6.
-- **Tramas**: respeta el silencio de 3,5 caracteres entre tramas y comprueba el CRC. *Pausa entre peticiones* añade más tiempo para equipos lentos.
+- **Tramas**: respeta el silencio de 3,5 caracteres entre tramas y comprueba el CRC, el esclavo, la función y, en las escrituras, que la confirmación sea de esa dirección. *Pausa entre peticiones* añade más tiempo para equipos lentos.
 - Sin broadcast (esclavo 0).
 
-Cada esclavo que no responde cuesta su *timeout* en cada ciclo. Con varios esclavos caídos, baja el timeout o separa los buses.
+Un esclavo que no responde cuesta un *timeout* y no se le vuelve a preguntar en 1, 2, 4… hasta 30 s, para no retrasar al resto del bus.
 
 ### Serie / TCP en bruto
 
@@ -129,12 +165,14 @@ Para una báscula de consulta, enlaza `BasculaTrama` con *Petición y respuesta*
 
 `ads.py` implementa AMS/TCP directamente: no necesita `pyads`, `TcAdsDll.dll` ni TwinCAT en el puesto SCADA. El PLC debe tener una ruta estática hacia el AMS Net ID del SCADA (por defecto, su IP + `.1.1`) y estar en RUN. Paso a paso: [ejemplo Beckhoff](../examples/beckhoff/README.md#conectar-un-plc-real).
 
-- **Por símbolo**: `MAIN.rVelocidad`, `GVL.aMotores[2].bMarcha`. No distingue mayúsculas. Los handles se guardan en caché y se piden de nuevo si el PLC cambia de programa.
+- **Por símbolo**: `MAIN.rVelocidad`, `GVL.aMotores[2].bMarcha`. No distingue mayúsculas. Los handles se guardan en caché, se piden de nuevo si el PLC cambia de programa y se devuelven al cerrar (durante 1 s como máximo).
 - **Por dirección**: `grupo:offset`, por ejemplo `0x4020:0` (%MB0), `0xF020:4` (%IB4) o `0xF030:4` (%QB4).
-- **Tipos**: BOOL, SINT, USINT, BYTE, INT, UINT, WORD, DINT, UDINT, DWORD, LINT, ULINT, REAL, LREAL y STRING(n) (80 por defecto), en little endian y cp1252. Las estructuras del PLC se enlazan campo a campo.
+- **Tipos**: BOOL, SINT, USINT, BYTE, INT, UINT, WORD, DINT, UDINT, DWORD, LINT, ULINT, REAL, LREAL y STRING(n) (80 por defecto), en little endian y cp1252. Un texto más largo que n o con caracteres fuera de cp1252 se rechaza, no se recorta. Las estructuras del PLC se enlazan campo a campo.
 - **Puerto ADS**: 851 en TwinCAT 3 y 801 en TwinCAT 2.
 
-Sin notificaciones ADS, lecturas agrupadas, WSTRING, arrays completos ni tipos de fecha. ADS no tiene autenticación ni cifrado. El simulador (`abscada --simulador ads`) tiene tabla de símbolos, handles, áreas %M/%I/%Q y estado del PLC, pero no es un runtime TwinCAT.
+**Lecturas.** Al conectar se comprueba si el PLC admite lecturas agrupadas (*sum read*, `0xF080`). Si las admite, el primer ciclo resuelve los símbolos (una petición por símbolo) y desde entonces cada ciclo hace una petición por cada 500 variables. Si no, cada variable es una petición. Los símbolos y las lecturas individuales van en tandas de 25 y las órdenes entran entre tanda y tanda.
+
+Sin notificaciones ADS, WSTRING, arrays completos ni tipos de fecha. ADS no tiene autenticación ni cifrado. El simulador (`abscada --simulador ads`) tiene tabla de símbolos, handles, lectura agrupada, áreas %M/%I/%Q y estado del PLC, pero no es un runtime TwinCAT.
 
 ## OPC UA
 
@@ -142,10 +180,11 @@ Sin notificaciones ADS, lecturas agrupadas, WSTRING, arrays completos ni tipos d
 
 - **Seguridad**: Basic256Sha256 con firma y cifrado por defecto. Aes256-Sha256-RsaPss, Aes128-Sha256-RsaOaep y «solo firma» son opcionales; «Sin seguridad», solo para pruebas.
 - **Certificados**: cada proyecto crea el suyo en `pki/own` con el URI `urn:abscada:<carpeta>:client`. El certificado del servidor solo se acepta si está en `pki/trusted`: el primer intento lo deja en `pki/rejected` y falla mostrando su huella. Se acepta en **Proyecto → Certificados OPC UA**. Renombrar la carpeta del proyecto cambia el URI y genera un certificado nuevo que el PLC tendrá que aceptar otra vez.
+- **Caducidad**: los certificados del proyecto duran 5 años y **no se renuevan solos**, porque los demás equipos dejarían de confiar en el proyecto. Desde 90 días antes se avisa una vez al día en el registro de la aplicación y, para el del servidor, también en la auditoría (`opcua_certificate_expiring`). Procedimiento en [HARDENING.md](HARDENING.md#renovar-un-certificado-opc-ua).
 - **Credenciales**: el usuario va en la conexión y la contraseña en `secrets.json` del proyecto, codificada pero **no cifrada** (botón **Contraseña…**).
 
-Cada conexión lee por polling: aún no hay suscripciones ni explorador de nodos. El **servidor OPC UA** propio de abSCADA se describe en [PROJECT_FORMAT.md](PROJECT_FORMAT.md#servidor-opc-ua).
+Cada conexión lee por polling: aún no hay suscripciones ni explorador de nodos. La sesión se mantiene viva entre ciclos con una lectura pequeña, porque muchos servidores la cierran tras 30 s sin actividad. El **servidor OPC UA** propio de abSCADA se describe en [PROJECT_FORMAT.md](PROJECT_FORMAT.md#servidor-opc-ua).
 
 ## Validación
 
-Las pruebas usan servidores TCP reales en localhost: `test_s7_integration.py` y `test_s7_reads.py` (S7), `test_modbus.py`, `test_ads.py` y `test_opcua.py`; los conectores serie, `test_serial.py`, contra equipos simulados por TCP y el puerto `loop://` de pyserial. **No se ha probado ningún PLC físico** ni el rendimiento con miles de variables.
+Las pruebas usan servidores TCP reales en localhost: `test_s7_integration.py` y `test_s7_reads.py` (S7), `test_modbus.py`, `test_ads.py`, `test_opcua.py` y `test_opcua_orders.py`; direcciones rechazadas en `test_block_reads.py` y equipos lentos, mudos o con respuestas corruptas en `test_connector_limits.py`; los conectores serie, `test_serial.py`, contra equipos simulados por TCP y el puerto `loop://` de pyserial. **No se ha probado ningún PLC físico** ni el rendimiento con miles de variables.

@@ -3,6 +3,7 @@ interprets them. Parsing a device's frames belongs to the project (a script)."""
 import threading
 import time
 from collections import deque
+from .block_reads import PlannedRead
 from .protocol_definition import AddressError, Field, ProtocolDefinition
 from .serial_link import Framer, Link, decode, encode, transport_fields, unescape
 from .i18n import tr
@@ -66,6 +67,13 @@ class SerialAscii:
         self.frames = deque(maxlen=64)
         self.last, self.count, self.sent, self.error = "", 0, "", None
         self.received_at = 0.0
+        self.transport_requests = 0
+
+    @classmethod
+    def plan_reads(cls, config, requests):
+        """Only «request» sends something every cycle; the rest is what the line already delivered."""
+        addresses = [cls.definition.validate_binding(address, kind, False) for address, kind in requests]
+        return [PlannedRead((index,), describe(a, None)) for index, a in enumerate(addresses) if a["function"] == "request"], ()
 
     def _bytes(self, text):
         return encode(text, self.encoding) + self.suffix
@@ -127,6 +135,7 @@ class SerialAscii:
         command = self._bytes(a["command"])
         with self.lock:
             self.frames.clear()
+        self.transport_requests += 1
         self.link.write(command)
         deadline = time.monotonic() + self.config.get("timeout_ms", 1000) / 1000
         with self.lock:
@@ -141,7 +150,9 @@ class SerialAscii:
     def write(self, address, kind, value):
         self.definition.validate_binding(address, kind, True)
         self._check()
-        self.link.write(self._bytes(str(value)))
+        data = self._bytes(str(value))
+        self.transport_requests += 1
+        self.link.write(data)
         self.sent = str(value)
 
     def close(self):

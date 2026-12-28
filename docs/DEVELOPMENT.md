@@ -29,11 +29,13 @@ Monolito modular. El dominio y las comunicaciones no importan Qt; los adaptadore
 
 | Módulos | Responsabilidad |
 | --- | --- |
-| `project`, `project_storage`, `validation`, `versioning` | Carga, validación, guardado con recuperación y versiones Git |
-| `connectors`, `protocol_definition`, `modbus`, `modbus_rtu`, `serial_link`, `serial_ascii`, `ads`, `opcua` | Transporte y esquemas de conexión y enlace (S7 está en `connectors`; `serial_link` es el puerto serie o TCP en bruto común) |
+| `project`, `variable_links`, `structures` | Modelo del proyecto, enlaces y tipos |
+| `project_documents`, `project_storage`, `versioning` | Inventario de documentos, lectura y guardado como una transacción, versiones Git |
+| `project_validation`, `screen_validation`, `operational_config`, `validation` | Reglas del proyecto por dominios y nombres de archivo |
+| `connectors`, `protocol_definition`, `block_reads`, `modbus`, `modbus_rtu`, `serial_link`, `serial_ascii`, `ads`, `opcua` | Transporte y esquemas de conexión y enlace (S7 está en `connectors`; `serial_link` es el puerto serie o TCP en bruto común; `block_reads` planifica y divide los bloques de S7 y Modbus) |
 | `runtime` | Almacén de muestras, órdenes y un trabajador por conexión |
 | `operations`, `alarms`, `storage`, `recording` | Motor de alarmas y escritor SQLite; consultas aparte |
-| `security`, `pki`, `opcua_server` | Usuarios y roles, certificados y servidor OPC UA |
+| `security`, `pki`, `opcua_server`, `opcua_service` | Usuarios y roles, certificados y servidor OPC UA (`opcua_service` separa lo que se publica de las órdenes de los clientes) |
 | `scripting`, `script_runner` | Cola de eventos y proceso Python por ejecución |
 | `ui`, `studio_shell`, `graphics`, `graphic_properties`, `*_editor` | Studio |
 | `history`, `drafts`, `project_index`, `variable_tree`, `geometry` | Base de Studio: deshacer, texto sin confirmar, datos derivados de las variables, lista de variables y límites de tamaño |
@@ -54,15 +56,30 @@ Monolito modular. El dominio y las comunicaciones no importan Qt; los adaptadore
 - `project_index.ProjectIndex` (`studio.index`) calcula una vez por estado `tags()` y los demás datos derivados. En Studio úsalo en lugar de `project.tags()`, sin modificar lo que devuelve.
 - **Un campo de texto nuevo se adscribe a un `drafts.Draft`** con `watch`, y su función `apply` lanza una excepción si no puede aplicarlo. No conectes `editingFinished` ni aplaces el alta con un temporizador. Las órdenes de menú se envuelven en `Window.guarded`. Los diálogos modales confirman al aceptar (`EditorDialog.accept`).
 
+### Persistencia del proyecto
+
+`project_documents.DOCUMENTS` y `FOLDERS` son el único inventario de lo que es un proyecto. De él salen la carga, el guardado, la recuperación, la detección de cambios externos y las bajas en Git. Para añadir un documento basta con declararlo ahí (y con `omit` si solo se escribe cuando difiere de su valor por defecto) y añadir su atributo a `Project`.
+
+- Un guardado prepara las copias y publica un diario en `.abscada-save-<revisión>/`; desde ese momento está decidido. El nombre del diario es la fase: `commit.json` (completar) o `rollback.json` (deshacer). El detalle está en `project_storage.py`.
+- Quien escribe tiene el bloqueo del sistema operativo. Quien lee no bloquea: comprueba que nada cambió mientras leía.
+- `Project.disk` guarda los bytes leídos o escritos por última vez. Lo comparten todas las copias del proyecto (deshacer, borradores), porque describe la carpeta y no el modelo.
+- `tests/crash_driver.py` mata un proceso antes y después de cada operación de disco de un guardado, y otra vez en cada paso de su recuperación. Pásalo si cambias algo de esto.
+
+Las reglas nuevas van en el módulo de su dominio, dentro de `with located("documento.json"):`, que asocia el error a su archivo y convierte un dato con otra forma en un mensaje. `Project.tags()` recorre el modelo en cada llamada: el modelo son diccionarios que Studio modifica directamente, así que no hay un momento fiable para invalidar una caché. Quien lo necesite varias veces, que lo llame una y pase el resultado.
+
 ## Añadir un protocolo
 
 1. Crea un módulo con un adaptador que implemente `connect()`, `read(address, kind)`, `write(address, kind, value)` y `close()` (idempotente). Importa la biblioteca de red dentro de `connect()`, no al abrir Studio.
-2. Opcional, `prepare_reads(requests)` para agrupar lecturas: recibe `[(address, kind), ...]` tras conectar y devuelve funciones sin argumentos que leen un bloque y devuelven `{índice: valor}`. Ejemplo: el adaptador S7 y `read_groups` en `connectors.py`. Si un bloque falla solo por sus datos (un esclavo del bus que no responde), lanza `GroupError(índices, mensaje)` de `protocol_definition`: esas variables pasan a *bad* y la conexión sigue abierta (ejemplo: `modbus_rtu.py`).
+2. Opcional, `prepare_reads(requests)` para agrupar lecturas: recibe `[(address, kind), ...]` tras conectar y devuelve una lista fija de funciones sin argumentos; cada una devuelve `{índice: valor}` (contrato completo en `read_groups`, `connectors.py`). Las órdenes entran entre función y función: que ninguna haga muchas peticiones.
+   - Si el protocolo lee rangos de direcciones, usa `BlockReader` de `block_reads.py`: planifica, aísla las direcciones rechazadas y las reintenta. Solo hay que darle cómo leer un rango y cómo decodificar un valor.
+   - Errores (`protocol_definition`): `AddressError` si el equipo rechaza la dirección, `DeviceError` si no puede atender, `ValueRangeError` si el valor de una orden no cabe (usa `pack`). Cualquier otro es un fallo de la conexión. Un grupo entero que falla sin caer la conexión lanza `GroupError(índices, mensaje)`.
+   - `plan_reads(config, requests)`, método de clase: las mismas peticiones calculadas sin conectar, para `connectors.read_plan`.
+   - `transport_requests`: entero creciente con las peticiones enviadas al equipo desde que se creó el adaptador. Un adaptador nuevo (cada reconexión) empieza en 0.
 3. Publica `Factory.definition` como `ProtocolDefinition`: campos de conexión y de enlace con tipos, límites y etiquetas, normalización, validación, resumen y versión del enlace. Studio genera los formularios a partir de ella.
 4. Regístralo con `register("protocol_id", Factory)` y añade la dependencia como extra opcional.
 5. Prueba contra un servidor TCP real, incluidos fallos de conexión.
 
-No añadas condiciones por protocolo en `project.py` ni en el editor: todo pasa por la definición. Si cambia el formato de enlace, sube su versión y añade una migración probada. No hay descubrimiento automático de plugins.
+No añadas condiciones por protocolo en la validación del proyecto ni en el editor: todo pasa por la definición. Si cambia el formato de enlace, sube su versión y añade una migración probada. No hay descubrimiento automático de plugins.
 
 ## Añadir un elemento gráfico
 

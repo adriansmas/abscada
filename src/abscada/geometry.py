@@ -15,10 +15,8 @@ def minimum_size(kind):
 
 
 def check_size(kind, width, height):
-    """Raise if an element cannot be that size. Fractions of a pixel in old projects are
-    accepted; Studio does not create them."""
-    if width <= 0 or height <= 0:
-        raise ValueError(tr("El ancho y el alto deben ser mayores que cero"))
+    """Raise if a viewer does not fit in that size. The other elements of old projects may
+    measure less than a pixel; Studio does not create them."""
     least = minimum_size(kind)
     if kind in VIEWERS and (width < least[0] or height < least[1]):
         raise ValueError(tr("El visor necesita al menos {width} × {height}", width=least[0], height=least[1]))

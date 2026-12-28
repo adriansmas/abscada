@@ -20,7 +20,9 @@ mi-proyecto/
   runtime/                históricos y auditoría (no se versiona)
 ```
 
-Los documentos opcionales que faltan se cargan vacíos. Los nombres de pantallas, faceplates y scripts son los de sus archivos sin extensión; usa letras, números, `-` y `_`. Abrir un proyecto no modifica nada hasta guardar.
+Son obligatorios el manifiesto, `types.json`, `variables.json` y `connections.json`. Los demás documentos, si faltan, toman su valor por defecto; `libraries.json`, `security.json` y `opcua_server.json` solo existen mientras difieren de él. Los archivos van en UTF-8 (se admite BOM al leer). Los nombres de pantallas, faceplates y scripts son los de sus archivos sin extensión; usa letras, números, `-` y `_`. Los nombres reservados de Windows (`CON`, `NUL`, `COM1`…, también con extensión) no se admiten en ningún documento, proyecto ni fichero de registro. Abrir un proyecto no modifica nada hasta guardar, salvo para terminar un guardado interrumpido.
+
+`.abscada-save-*` y `.abscada-save.lock` son archivos de trabajo de un guardado: no forman parte del proyecto ni de sus versiones. No los borres si el proyecto no se abre; véase [Recuperar un guardado interrumpido](STUDIO.md#recuperar-un-guardado-interrumpido).
 
 ## Manifiesto
 
@@ -71,7 +73,7 @@ Los documentos opcionales que faltan se cargan vacíos. Los nombres de pantallas
 - `"folder": "PLC/Valvulas"` coloca la variable en una carpeta del Studio; las carpetas vacías se guardan en `variable_folders` del manifiesto. Son solo organización: no cambian el nombre de la variable.
 - En una estructura, `initial` contiene exactamente los campos del tipo; `bindings` usa nombres completos y `overrides` rutas relativas (`temps[2]`, o `[1].running` en un array).
 - Cada elemento de un array es una hoja con su propio enlace: los protocolos leen y escriben elemento a elemento.
-- `writable` es `false` por defecto y los campos lo heredan salvo override. Un campo sin enlace es una variable interna.
+- `writable` es `false` por defecto y los campos lo heredan salvo override. Una variable o un campo sin enlace es local.
 - No se admiten NaN, infinitos ni enteros con decimales.
 
 ## Conexiones y enlaces
@@ -105,6 +107,15 @@ Un enlace guarda la conexión, la versión del formato de enlace y una direcció
 - **ADS** y **OPC UA**: véase [PROTOCOLS.md](PROTOCOLS.md).
 
 Un enlace sin `version` es versión 1; las versiones desconocidas se rechazan.
+
+Dónde se escribe un enlace:
+
+| Variable | Clave | Contenido |
+| --- | --- | --- |
+| Simple (`bool`, `int`, `float`, `string`) | `binding` | El enlace |
+| Estructura o array | `bindings` | Un enlace por hoja, con su nombre completo |
+
+Para que una variable sea local, no pongas la clave. Un enlace presente necesita `connection` y `address`: uno vacío (`{}`) o incompleto, `bindings` en una variable simple, `binding` en una estructura y un nombre parecido mal escrito (`bindng`) se rechazan indicando la variable. Una dirección tampoco puede omitir el símbolo ADS ni el NodeId, ni estar vacía si el protocolo necesita datos; `serial_ascii` sí admite `{}`, que recibe la trama completa.
 
 ## Pantallas
 
@@ -338,7 +349,7 @@ Con `enabled: false` (por defecto) todo está permitido.
 - `secrets.json`: contraseñas de conexión (`connection:<id>:password`, valor `plain:<base64>`), **codificadas, no cifradas**.
 - `pki/own`, `pki/trusted`, `pki/rejected`: certificados OPC UA.
 
-Todo esto viaja y se versiona con el proyecto. Protégelo como información confidencial ([HARDENING.md](HARDENING.md)).
+Todo esto viaja con la carpeta del proyecto. Las versiones Git incluyen `users.json` y `pki/trusted`, pero no `secrets.json`, `pki/own` ni `pki/rejected`. Protégelo como información confidencial ([HARDENING.md](HARDENING.md)).
 
 ## Servidor OPC UA
 
@@ -349,6 +360,28 @@ Todo esto viaja y se versiona con el proyecto. Protégelo como información conf
 ```
 
 Publica `opc.tcp://<equipo>:<port>/abscada`, namespace `urn:abscada:<proyecto>`, con un nodo `ns=<índice>;s=<variable>` por variable dentro de `Objects/abSCADA` y la calidad como StatusCode.
+
+**Lo que se lee es siempre lo que comunicó el origen.** Escribir en un nodo envía una orden; el valor publicado solo cambia cuando Runtime lee el nuevo valor en el equipo, también para quien lo escribió y para los suscriptores.
+
+| Calidad | StatusCode | Valor |
+| --- | --- | --- |
+| Buena | `Good` | El leído |
+| Incierta | `Uncertain`; en una variable interna sin motivo indicado, `UncertainInitialValue` | El último |
+| Sin leer todavía del equipo | `BadWaitingForInitialData` | Nulo |
+| Mala | `BadCommunicationError` | Nulo: OPC UA no admite valor con un código malo (parte 4, 7.7.1) |
+| Entero que no cabe en Int64 | `BadOutOfRange` | Nulo |
+
+Una petición Write se comprueba entera antes de enviar nada: si se rechaza un nodo, no se envía ninguno. Cada nodo recibe su código:
+
+| Código | Significado |
+| --- | --- |
+| `Good` | El equipo aceptó la orden (o la variable interna ya tiene el valor). No dice que la aplique: eso lo dice la lectura |
+| `GoodCompletesAsynchronously` | Orden admitida; el equipo no ha contestado en 1 s |
+| `BadOperationAbandoned` | No enviada porque se rechazó otro nodo de la misma petición |
+| `BadNodeIdUnknown`, `BadNotWritable`, `BadUserAccessDenied` | El nodo no existe, es de solo lectura o la cuenta no tiene permiso |
+| `BadTypeMismatch`, `BadOutOfRange` | El tipo no es el del nodo (Boolean, Int64, Double, String) o el valor no cabe |
+| `BadWriteNotSupported`, `BadIndexRangeNoData` | Se intenta escribir la calidad, otro atributo o parte del valor |
+| `BadNoCommunication`, `BadCommunicationError`, `BadDeviceFailure` | La conexión no acepta órdenes, falló al enviar o el equipo la rechazó |
 
 - Los clientes inician sesión con cuentas de abSCADA con permiso `opcua`; para escribir necesitan también `operate`. Sus escrituras son órdenes auditadas.
 - El acceso anónimo, si `allow_anonymous` es true, es siempre de solo lectura.
@@ -399,6 +432,6 @@ consumer.save()
 
 ## Compatibilidad
 
-Se cargan sin cambios en disco y se guardan en el formato actual: el manifiesto `project.json`, los enlaces S7 de texto y sin `version`, las paletas `@nombre` (se convierten a HEX y se retira `palette`), la marca antigua `layout`, los registros por variable (pasan a `files`; sus históricos se siguen leyendo) y las cuentas, secretos y certificados de 0.5.0b2 en `runtime/` (se mueven a la raíz del proyecto la primera vez).
+Se cargan sin cambios en disco y se guardan en el formato actual: el manifiesto `project.json`, los enlaces S7 de texto y sin `version`, las paletas `@nombre` (se convierten a HEX y se retira `palette`), la marca antigua `layout`, `"binding": null` (variable local), el enlace de una variable simple escrito en `bindings` con su propio nombre (pasa a `binding`; si hay otro distinto en `binding` el proyecto no se abre hasta elegir uno), los registros por variable (pasan a `files`; sus históricos se siguen leyendo) y las cuentas, secretos y certificados de 0.5.0b2 en `runtime/` (se mueven a la raíz del proyecto la primera vez).
 
 Antes de cambiar el formato, lee [DEVELOPMENT.md](DEVELOPMENT.md#cambiar-el-formato).

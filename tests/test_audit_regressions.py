@@ -2,12 +2,13 @@
 import copy
 import os
 import time
+from pathlib import Path
 from concurrent.futures import Future
 import pytest
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
-from abscada.project import coerce
+from abscada.project import Project, coerce
 from abscada.runtime import Runtime, Sample
 from abscada.storage import Repository, ProjectSampleReader, database_path, ArchiveReader
 from abscada.alarms import AlarmEngine
@@ -110,13 +111,16 @@ def test_failed_rollback_keeps_recovery_copy(operational_project,monkeypatch):
     p.manifest['name']='changed';p.scripts={'new':'print(1)'}
     replace=os.replace
     def fail(source,target):
-        if str(target).endswith('new.py') or 'backup' in str(source):raise OSError('injected failure')
+        if str(target).endswith('new.py') or 'old' in Path(source).parts:raise OSError('injected failure')
         return replace(source,target)
     monkeypatch.setattr(os,'replace',fail)
     with pytest.raises(OSError,match='Copias recuperables'):p.save()
-    recovery=list(p.root.glob('.abscada-recovery-*'))
+    recovery=list(p.root.glob('.abscada-save-*/'))
     assert len(recovery)==1
-    assert (recovery[0]/'backup'/p.manifest_file).read_bytes()==before
+    assert (recovery[0]/'old'/p.manifest_file).read_bytes()==before
+    monkeypatch.setattr(os,'replace',replace)
+    assert Project.load(p.root).scripts=={} and p.manifest_path.read_bytes()==before
+    assert not list(p.root.glob('.abscada-save-*'))
 
 
 def test_releasing_outside_runtime_button_cancels_command(operational_studio):

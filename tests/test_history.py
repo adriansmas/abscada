@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def documents(project):
     """Everything saved, with order and exact types."""
-    names = [n for n in project.__dataclass_fields__ if n != "root"]
+    names = [n for n in project.__dataclass_fields__ if n not in ("root", "disk")]
     return json.dumps({n: getattr(project, n) for n in names}, ensure_ascii=False)
 
 
@@ -187,13 +187,7 @@ def test_returning_to_the_saved_state():
 
 def test_what_the_session_knows_of_the_files_is_not_history(tmp_path):
     """The project carries an object about its files on disk: it is not compared, copied or restored."""
-    from dataclasses import dataclass
-
-    @dataclass
-    class OnDisk(Project):
-        disk: object = None
-
-    project = OnDisk(tmp_path, dict(name="a"), {}, [], [], {}, {}, disk=object())
+    project = Project(tmp_path, dict(name="a"), {}, [], [], {}, {}, disk=object())
     history, disk = History(project), project.disk
     project.manifest["name"] = "b"
     history.record(history.changes(project))

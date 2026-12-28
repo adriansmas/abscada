@@ -4,9 +4,10 @@ import struct
 import threading
 import time
 import pytest
-from abscada.modbus_rtu import DEFINITION as RTU, ModbusRTU, crc16, frame, plan_reads
+from abscada.modbus import plan
+from abscada.modbus_rtu import DEFINITION as RTU, ModbusRTU, crc16, frame
 from abscada.project import Project
-from abscada.protocol_definition import AddressError, GroupError
+from abscada.protocol_definition import AddressError, DeviceError, GroupError
 from abscada.runtime import Runtime
 from abscada.serial_ascii import DEFINITION as RAW, SerialAscii
 from abscada.serial_link import Framer, decode, encode, unescape
@@ -295,14 +296,13 @@ def slaves():
 
 
 def test_rtu_plan_groups_contiguous_data_of_one_slave():
-    binding = lambda **a: RTU.validate_binding(a, "float" if a.get("encoding") == "float32" else "int", False)
-    addresses = [(binding(unit_id=1, offset=0, encoding="float32"), "float"),
-                 (binding(unit_id=1, offset=2, encoding="int16"), "int"),
-                 (binding(unit_id=1, offset=10, encoding="int16"), "int"),
-                 (binding(unit_id=2, offset=3, encoding="int16"), "int")]
-    plan = [(unit, area, start, count, [m[0] for m in members]) for unit, area, start, count, members in plan_reads(addresses)]
-    assert plan == [(1, "holding_registers", 0, 3, [0, 1]), (1, "holding_registers", 10, 1, [2]),
-                    (2, "holding_registers", 3, 1, [3])]
+    addresses = [(dict(unit_id=1, offset=0, encoding="float32"), "float"),
+                 (dict(unit_id=1, offset=2, encoding="int16"), "int"),
+                 (dict(unit_id=1, offset=10, encoding="int16"), "int"),
+                 (dict(unit_id=2, offset=3, encoding="int16"), "int")]
+    _, blocks = plan(RTU, {}, addresses)
+    assert [(*block.area, block.start, block.size, block.indices) for block in blocks] == [
+        (1, "holding_registers", 0, 3, [0, 1]), (1, "holding_registers", 10, 1, [2]), (2, "holding_registers", 3, 1, [3])]
 
 
 def test_rtu_reads_writes_and_reports_slave_errors(slaves):
@@ -318,9 +318,9 @@ def test_rtu_reads_writes_and_reports_slave_errors(slaves):
         coil = dict(unit_id=1, area="coils", offset=11, encoding="bool")
         adapter.write(coil, "bool", True)
         assert adapter.read(coil, "bool") is True and slaves.coils[1][11]
-        with pytest.raises(ConnectionError, match="no responde"):
+        with pytest.raises(DeviceError, match="no responde"):
             adapter.read(dict(unit_id=2, offset=0, encoding="int16"), "int")
-        with pytest.raises(ConnectionError, match="excepción Modbus 2"):
+        with pytest.raises(AddressError, match="excepción Modbus 2"):
             adapter.read(dict(unit_id=3, offset=0, encoding="int16"), "int")
         groups = adapter.prepare_reads([(level, "float"), (dict(unit_id=2, offset=0, encoding="int16"), "int")])
         assert groups[0]() == {0: 12.5}
