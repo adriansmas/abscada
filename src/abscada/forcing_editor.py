@@ -86,6 +86,7 @@ class ForcingPage(QWidget):
         self.unsent = {}           # variable -> text typed and not sent yet
         self.rows = {}             # variable -> row shown
         self.pending = []          # (row name, Future) of PLC writes waiting for the answer
+        self.outcomes = {}         # row name -> how its last order ended, or that it takes none
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         top = QHBoxLayout()
@@ -151,13 +152,12 @@ class ForcingPage(QWidget):
             del self.unsent[name]
         rows = [(name, tag) for name, tag in tags.items() if query in name.casefold()]
         self.rows = {name: row for row, (name, tag) in enumerate(rows)}
+        self.outcomes = {name: tr("Solo lectura") for name, tag in rows if not tag.get("writable", False)}
         self.table.setRowCount(len(rows))
         order = self.host.index.variables()
         for row, (name, tag) in enumerate(rows):
             writable = bool(tag.get("writable", False))
-            unsent = self.unsent.get(name, "")
-            cells = [str(order[name] + 1) if name in order else "", name, tag["type"], "", unsent,
-                     tr("Sin enviar: pulsa Intro") if unsent else "" if writable else tr("Solo lectura")]
+            cells = [str(order[name] + 1) if name in order else "", name, tag["type"], "", self.unsent.get(name, ""), ""]
             for column, text in enumerate(cells):
                 item = QTableWidgetItem(text)
                 flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
@@ -167,6 +167,7 @@ class ForcingPage(QWidget):
                     item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
                 item.setFlags(flags)
                 self.table.setItem(row, column, item)
+            self.show_state(row, name)
         self.draft.drafts.refresh()
         self.update_values()
 
@@ -185,7 +186,7 @@ class ForcingPage(QWidget):
             item = self.table.item(row, CURRENT)
             if item.text() != text:
                 item.setText(text)
-            item.setToolTip("" if sample is None else sample.quality)
+            self.show_state(row, name)
 
     def tick(self):
         if not self.isVisible():
@@ -209,19 +210,31 @@ class ForcingPage(QWidget):
 
     # --- writing -------------------------------------------------------------------------------
 
+    def show_state(self, row, name):
+        """How the last order ended, or that one is typed and not sent, and, while it lasts, why the present value is not valid: that
+        does not prevent forcing another one, which is how it is put right."""
+        runtime, item = self.runtime(), self.table.item(row, STATE)
+        texts = [self.outcomes.get(name) or (tr("Sin enviar: pulsa Intro") if name in self.unsent else "")]
+        if runtime is not None and name in runtime.tags:
+            texts.append(runtime.value_problem(name))
+        text = " · ".join(filter(None, texts))
+        if item.text() != text:
+            item.setText(text)
+            item.setToolTip(text)
+
     def set_state(self, name, text):
+        self.outcomes[name] = text
         row = self.rows.get(name)
         if row is not None:
-            self.table.item(row, STATE).setText(text)
+            self.show_state(row, name)
 
     def typed(self, name, text):
         """The text of a cell while it is being written."""
         if text.strip():
             self.unsent[name] = text
-            self.set_state(name, tr("Sin enviar: pulsa Intro"))
         else:
             self.unsent.pop(name, None)
-            self.set_state(name, "")
+        self.set_state(name, "")
         self.draft.drafts.refresh()
 
     def force(self, name, text):

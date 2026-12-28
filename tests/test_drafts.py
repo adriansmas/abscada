@@ -363,11 +363,12 @@ def test_discarding_and_then_cancelling_the_file_dialog_loses_nothing(studio, mo
 
 def test_discarding_and_a_runtime_that_does_not_close_loses_nothing(studio, monkeypatch):
     answer(monkeypatch, QMessageBox.StandardButton.Discard)
-    monkeypatch.setattr(studio, "stop_runtime", lambda: False)
     typing(studio.new_variable_field, "Aun_No")
-    assert not studio.close()
-    assert studio.isVisible() and studio.new_variable_field.text() == "Aun_No"
-    studio.reload_project()
+    with monkeypatch.context() as busy:
+        busy.setattr(studio, "stop_runtime", lambda: False)
+        assert not studio.close()
+        assert studio.isVisible() and studio.new_variable_field.text() == "Aun_No"
+        studio.reload_project()
     assert studio.new_variable_field.text() == "Aun_No"
 
 

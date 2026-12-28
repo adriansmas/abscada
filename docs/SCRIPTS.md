@@ -73,7 +73,7 @@ for nombre, muestra in ctx.samples.items():
 `ctx.write()` añade una solicitud; no escribe en ese momento ni devuelve confirmación.
 
 1. El script acumula hasta **1000** solicitudes entre aplicaciones.
-2. Si termina bien, o al llamar a `ctx.commit()` o `ctx.sleep()`, Runtime valida todas: que existan, tipo, permiso de escritura y, si están enlazadas, calidad buena.
+2. Si termina bien, o al llamar a `ctx.commit()` o `ctx.sleep()`, Runtime valida todas: que existan, tipo, permiso de escritura y, si están enlazadas, que su conexión admita la orden: el equipo ha respondido con esa variable y su última lectura no falló. Puede escribirse aunque su valor no sea válido, para corregirlo.
 3. Si una falla, no se aplica ninguna.
 4. Si pasan, se aplican en orden: las internas al momento y las enlazadas a la cola de su conexión. Después se aplica el cambio de idioma y se guarda `ctx.state`.
 

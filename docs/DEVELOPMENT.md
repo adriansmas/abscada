@@ -33,8 +33,11 @@ Monolito modular. El dominio y las comunicaciones no importan Qt; los adaptadore
 | `project_documents`, `project_storage`, `versioning` | Inventario de documentos, lectura y guardado como una transacción, versiones Git |
 | `project_validation`, `screen_validation`, `operational_config`, `validation` | Reglas del proyecto por dominios y nombres de archivo |
 | `connectors`, `protocol_definition`, `block_reads`, `modbus`, `modbus_rtu`, `serial_link`, `serial_ascii`, `ads`, `opcua` | Transporte y esquemas de conexión y enlace (S7 está en `connectors`; `serial_link` es el puerto serie o TCP en bruto común; `block_reads` planifica y divide los bloques de S7 y Modbus) |
-| `runtime` | Almacén de muestras, órdenes y un trabajador por conexión |
-| `operations`, `alarms`, `storage`, `recording` | Motor de alarmas y escritor SQLite; consultas aparte |
+| `runtime` | Punto de entrada: variables, órdenes, arranque y parada de los servicios |
+| `tag_store` | Muestras y secuencia única de cambios; suscripciones |
+| `acquisition` | Un trabajador por conexión: sesiones, órdenes, ciclos y métricas |
+| `operations`, `alarms` | Motor de alarmas en memoria y escritor de alarmas y auditoría |
+| `recorder`, `recording`, `storage` | Registro cíclico, ficheros diarios, esquema SQLite y consultas |
 | `security`, `pki`, `opcua_server`, `opcua_service` | Usuarios y roles, certificados y servidor OPC UA (`opcua_service` separa lo que se publica de las órdenes de los clientes) |
 | `scripting`, `script_runner` | Cola de eventos y proceso Python por ejecución |
 | `ui`, `studio_shell`, `graphics`, `graphic_properties`, `*_editor` | Studio |
@@ -44,8 +47,14 @@ Monolito modular. El dominio y las comunicaciones no importan Qt; los adaptadore
 | `faceplate_libraries`, `system_library`, `standard_library/` | Librerías publicadas y estándar |
 
 - Cada muestra tiene valor, calidad (good, uncertain, bad), hora de recepción y error.
-- Una escritura valida tipo, permiso y calidad y entra en la cola de su conexión. Las acciones de la interfaz pasan por `Runtime.write`; nunca llaman a una conexión desde un evento Qt.
-- `Operations` es el único escritor de alarmas, registros y auditoría. Un bloqueo de archivo impide dos Runtime sobre el mismo proyecto.
+- **Una secuencia.** Todo cambio pasa por `TagStore.set_many`, que en una sola sección crítica lo numera, le pone hora, lo guarda y se lo entrega a sus observadores. Lo que corre ahí dentro no puede bloquear ni usar el almacén.
+- **Alarmas.** `AlarmEngine` evalúa cada transición dentro de esa sección, en memoria. Antes de aplicarla resuelve los retardos vencidos hasta su reloj monotónico, con la hora en que vencieron. Solo sus eventos esperan al disco.
+- **Tres caminos.** Eventos de alarma, auditoría y registro no comparten cola ni capacidad. `Recorder` no recibe cambios: al vencer cada fichero lee las muestras actuales y las escribe en una transacción.
+- **Inserciones agrupadas.** `sqlite3` suelta el bloqueo del intérprete en cada fila, también con `executemany`; con hilos de adquisición ocupados recuperarlo cuesta milisegundos. Usa `storage.insert_rows` para más de unas pocas filas.
+- **Órdenes.** `Runtime.write` lanza `OrderRejected` si no se admite; `Runtime.refusal(nombre)` da el motivo sin ordenar nada. La orden lleva el número de sesión de su conexión y se comprueba otra vez antes de enviarla. Se admite si el equipo ha respondido con un dato de esa variable en la sesión y su última lectura no falló, **aunque el valor no sirva**: escribir es lo que lo arregla. Si la orden se calcula a partir del valor actual, comprueba además que `Runtime.value_problem(nombre)` esté vacío. `Runtime.release` solo exige conexión y es para soltar pulsadores.
+- **Bloqueo del proyecto.** `Runtime.stop` lo suelta cuando no queda ningún hilo de comunicaciones o archivo; si alguno no termina a tiempo, lo suelta un supervisor cuando acaba.
+- Las acciones de la interfaz pasan por `Runtime.write`; nunca llaman a una conexión desde un evento Qt.
+- `Operations` es el único escritor de alarmas y auditoría, y `Recorder` el de los registros. Un bloqueo de archivo impide dos Runtime sobre el mismo proyecto.
 - Studio y Prueba visual usan el mismo renderizador que Runtime, sin adquisición.
 - Los simuladores de `tools/plc_simulators/` corren siempre en otro proceso; Runtime no los importa. Viajan dentro del `.exe` (`abscada --simulador <id>`).
 
@@ -55,6 +64,19 @@ Monolito modular. El dominio y las comunicaciones no importan Qt; los adaptadore
 - `history.History` guarda diferencias en bytes, sin objetos compartidos con el modelo. Al deshacer se sustituyen las colecciones afectadas: no guardes referencias a documentos entre cambios. `Changes.fields` dice qué vistas refrescar.
 - `project_index.ProjectIndex` (`studio.index`) calcula una vez por estado `tags()` y los demás datos derivados. En Studio úsalo en lugar de `project.tags()`, sin modificar lo que devuelve.
 - **Un campo de texto nuevo se adscribe a un `drafts.Draft`** con `watch`, y su función `apply` lanza una excepción si no puede aplicarlo. No conectes `editingFinished` ni aplaces el alta con un temporizador. Las órdenes de menú se envuelven en `Window.guarded`. Los diálogos modales confirman al aceptar (`EditorDialog.accept`).
+
+### Consumir cambios
+
+| Necesidad | API de `Runtime` |
+| --- | --- |
+| Valor actual de una variable, o de todas | `sample(nombre)`, `snapshot()` |
+| Qué variables han cambiado desde la última vez | `changes(revisión)` → `(revisión, nombres o None)` |
+| Lo mismo con sus muestras, del mismo instante | `updates(revisión)` → `(revisión, {nombre: Sample}, completo)` |
+| **Todas** las transiciones de unas variables, sin fundir ninguna | `subscribe(nombres, capacity=50000)` → `Subscription` |
+| Antigüedad de una lectura y último cambio | `reading(nombre)` |
+| Variables enlazadas sin dato válido, con su motivo | `invalid_variables(limit=500)` → `(total, filas)` |
+
+`Subscription.read()` devuelve y retira lo acumulado: `items` (cada uno con `sequence`, `name` y `sample`, por orden), `lost` y `gap`. La primera lectura empieza con la muestra actual de cada variable. Si se llena, conserva lo ya guardado, cuenta en `lost` lo que no cupo y termina con la muestra actual de las variables afectadas, desde el índice `gap`: entre `items[gap-1]` e `items[gap]` falta algo. Llama a `close()` al dejar de usarla.
 
 ### Persistencia del proyecto
 

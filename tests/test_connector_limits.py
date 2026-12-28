@@ -96,10 +96,7 @@ def test_ads_orders_are_served_while_the_symbols_are_being_read(tmp_path):
     runtime.start()
     try:
         assert started.wait(5)
-        # Straight into the queue: whether an order is admitted this early is up to the runtime.
-        from concurrent.futures import Future
-        done = Future()
-        runtime._writes["plc"].put(("V499", 7, done))
+        done = runtime.release("V499", 7)   # admitted without a reading of its variable
         queued.set()
         done.result(5)
         assert plc.commands[:plc.commands.index("write")].count("read") <= SLICE

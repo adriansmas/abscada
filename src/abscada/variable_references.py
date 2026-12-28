@@ -90,8 +90,6 @@ def slots(project):
     for file in project.historian.get("files", []):
         variables = file.get("variables", [])
         result.extend((tr("Registro {name}", name=file.get("name", file.get("id", ""))), variables, index) for index in range(len(variables)))
-    for log in project.historian.get("tags", []):
-        result.append((tr("Registro"), log, "tag"))
     for name, trend in project.trends.items():
         for curve in trend.get("curves", []):
             result.append((tr("Tendencia {name}", name=trend.get("title", name) if isinstance(trend.get("title"), str) else name), curve, "tag"))

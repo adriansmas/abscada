@@ -10,7 +10,7 @@ from abscada.ui import Window
 from abscada.storage import ArchiveReader, database_path, Repository
 from abscada.runtime import Sample
 from abscada.viewers import TrendViewer, AlarmViewer
-from test_operations import operational_project
+from test_operations import enter_alarm, operational_project
 
 
 def pump_until(predicate, timeout=4):
@@ -150,7 +150,7 @@ def test_multi_axis_curve_style_visibility_and_bad_quality_gap(operational_proje
 def test_alarm_history_filter_and_csv(operational_project, monkeypatch, tmp_path):
     app=QApplication.instance() or QApplication([])
     repo=Repository(database_path(operational_project))
-    key=repo.enter(operational_project.alarms["items"][0],90,time.time()-2)
+    key=enter_alarm(repo, operational_project.alarms["items"][0],90,time.time()-2)
     repo.acknowledge([key],time.time()-1,"Ana","Revisado"); repo.connection.commit(); repo.close()
     viewer=AlarmViewer(operational_project)
     viewer.resize(1100,500); viewer.show()
@@ -217,7 +217,7 @@ def test_trend_redraw_of_thousands_of_points_is_fast(operational_project):
 def test_alarm_table_keeps_a_multiple_selection(operational_project):
     repo = Repository(database_path(operational_project))
     for value in (81, 82, 83):
-        repo.enter(dict(operational_project.alarms["items"][0], id=f"high{value}"), value, time.time())
+        enter_alarm(repo, dict(operational_project.alarms["items"][0], id=f"high{value}"), value, time.time())
     repo.connection.commit(); repo.close()
     QApplication.instance() or QApplication([])
     viewer = AlarmViewer(operational_project)
@@ -236,7 +236,7 @@ def test_alarm_table_keeps_a_multiple_selection(operational_project):
 def test_alarm_priorities_sort_as_numbers(operational_project):
     repo = Repository(database_path(operational_project))
     for priority in (700, 250, 1000):
-        repo.enter(dict(operational_project.alarms["items"][0], id=f"p{priority}", priority=priority), 90, time.time())
+        enter_alarm(repo, dict(operational_project.alarms["items"][0], id=f"p{priority}", priority=priority), 90, time.time())
     repo.connection.commit(); repo.close()
     QApplication.instance() or QApplication([])
     viewer = AlarmViewer(operational_project)

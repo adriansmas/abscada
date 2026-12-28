@@ -184,11 +184,11 @@ def test_lost_quality_cancels_gesture_without_replaying_release(operational_stud
     w=operational_studio;e=command('hold');e['action']='momentary';w.project.screens['main']['elements']=[e];w.start_runtime();r=w.runtime_window
     item=find(r,'hold');r.actuate(item.element,phase='press');item.pressed=True
     r.runtime.tags['Fault']['binding']={'connection':'offline'}
-    r.runtime._set('Fault',True,'bad');messages=[];r.diagnostic.connect(messages.append)
+    r.runtime.store.set_many([('Fault',True,'bad','')]);messages=[];r.diagnostic.connect(messages.append)
     r.refresh()
     assert not item.pressed and not r.momentary and any('liberación' in m for m in messages)
     r.runtime.tags['Fault'].pop('binding')
-    r.runtime._set('Fault',True,'good');r.refresh()
+    r.runtime.store.set_many([('Fault',True,'good','')]);r.refresh()
     assert r.runtime.snapshot()['Fault'].value is True
 
 
