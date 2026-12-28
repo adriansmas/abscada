@@ -29,7 +29,9 @@ Monolito modular. El dominio y las comunicaciones no importan Qt; los adaptadore
 
 | Módulos | Responsabilidad |
 | --- | --- |
-| `project`, `project_storage`, `validation`, `versioning` | Carga, validación, guardado con recuperación y versiones Git |
+| `project`, `variable_links`, `structures` | Modelo del proyecto, enlaces y tipos |
+| `project_documents`, `project_storage`, `versioning` | Inventario de documentos, lectura y guardado como una transacción, versiones Git |
+| `project_validation`, `screen_validation`, `operational_config`, `validation` | Reglas del proyecto por dominios y nombres de archivo |
 | `connectors`, `protocol_definition`, `modbus`, `modbus_rtu`, `serial_link`, `serial_ascii`, `ads`, `opcua` | Transporte y esquemas de conexión y enlace (S7 está en `connectors`; `serial_link` es el puerto serie o TCP en bruto común) |
 | `runtime` | Almacén de muestras, órdenes y un trabajador por conexión |
 | `operations`, `alarms`, `storage`, `recording` | Motor de alarmas y escritor SQLite; consultas aparte |
@@ -46,6 +48,17 @@ Monolito modular. El dominio y las comunicaciones no importan Qt; los adaptadore
 - Studio y Prueba visual usan el mismo renderizador que Runtime, sin adquisición.
 - Los simuladores de `tools/plc_simulators/` corren siempre en otro proceso; Runtime no los importa. Viajan dentro del `.exe` (`abscada --simulador <id>`).
 
+### Persistencia del proyecto
+
+`project_documents.DOCUMENTS` y `FOLDERS` son el único inventario de lo que es un proyecto. De él salen la carga, el guardado, la recuperación, la detección de cambios externos y las bajas en Git. Para añadir un documento basta con declararlo ahí (y con `omit` si solo se escribe cuando difiere de su valor por defecto) y añadir su atributo a `Project`.
+
+- Un guardado prepara las copias y publica un diario en `.abscada-save-<revisión>/`; desde ese momento está decidido. El nombre del diario es la fase: `commit.json` (completar) o `rollback.json` (deshacer). El detalle está en `project_storage.py`.
+- Quien escribe tiene el bloqueo del sistema operativo. Quien lee no bloquea: comprueba que nada cambió mientras leía.
+- `Project.disk` guarda los bytes leídos o escritos por última vez. Lo comparten todas las copias del proyecto (deshacer, borradores), porque describe la carpeta y no el modelo.
+- `tests/crash_driver.py` mata un proceso antes y después de cada operación de disco de un guardado, y otra vez en cada paso de su recuperación. Pásalo si cambias algo de esto.
+
+Las reglas nuevas van en el módulo de su dominio, dentro de `with located("documento.json"):`, que asocia el error a su archivo y convierte un dato con otra forma en un mensaje. `Project.tags()` recorre el modelo en cada llamada: el modelo son diccionarios que Studio modifica directamente, así que no hay un momento fiable para invalidar una caché. Quien lo necesite varias veces, que lo llame una y pase el resultado.
+
 ## Añadir un protocolo
 
 1. Crea un módulo con un adaptador que implemente `connect()`, `read(address, kind)`, `write(address, kind, value)` y `close()` (idempotente). Importa la biblioteca de red dentro de `connect()`, no al abrir Studio.
@@ -54,7 +67,7 @@ Monolito modular. El dominio y las comunicaciones no importan Qt; los adaptadore
 4. Regístralo con `register("protocol_id", Factory)` y añade la dependencia como extra opcional.
 5. Prueba contra un servidor TCP real, incluidos fallos de conexión.
 
-No añadas condiciones por protocolo en `project.py` ni en el editor: todo pasa por la definición. Si cambia el formato de enlace, sube su versión y añade una migración probada. No hay descubrimiento automático de plugins.
+No añadas condiciones por protocolo en la validación del proyecto ni en el editor: todo pasa por la definición. Si cambia el formato de enlace, sube su versión y añade una migración probada. No hay descubrimiento automático de plugins.
 
 ## Añadir un elemento gráfico
 
