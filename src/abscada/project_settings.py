@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QListWidget, QListWidgetItem, QComboBox, QFormLay
                                QSpinBox, QTabWidget, QVBoxLayout, QWidget)
 
 from .dialogs import EditorDialog
+from .geometry import minimum_size
 from .i18n import tr
 
 DEFAULT_SIZE = (1280, 720)
@@ -37,10 +38,9 @@ def scale_screens(project, width, height, names):
         fx, fy = width / document["width"], height / document["height"]
         document.update(width=width, height=height)
         for element in document["elements"]:
+            least = minimum_size(element["kind"])      # the points of a path are fractions of its box
             element.update(x=round(element["x"] * fx, 1), y=round(element["y"] * fy, 1),
-                           w=round(element["w"] * fx, 1), h=round(element["h"] * fy, 1))
-            if "points" in element:
-                element["points"] = [[round(x * fx, 1), round(y * fy, 1)] for x, y in element["points"]]
+                           w=max(least[0], round(element["w"] * fx, 1)), h=max(least[1], round(element["h"] * fy, 1)))
 
 
 def edit_project_settings(studio):
@@ -168,6 +168,7 @@ def edit_project_settings(studio):
             scale_screens(target, width.value(), height.value(), scale_request[0])
 
     def validate():
+        add_other()      # a language typed and not confirmed with Enter also counts
         candidate = copy.deepcopy(project); apply(candidate); candidate.validate()
     dialog.validator = validate
     studio.dialog_buttons(dialog, layout)
@@ -175,7 +176,6 @@ def edit_project_settings(studio):
         candidate = copy.deepcopy(project); apply(candidate)
         if candidate != project:
             studio.mutate(lambda: apply(studio.project))
-            studio.project_label.setText(studio.project.manifest["name"])
             studio.editing_language = studio.editing_language if studio.editing_language in languages(studio.project) else default_language(studio.project)
             studio.fill_language_field()
             studio.render_scene(); studio.show_properties()

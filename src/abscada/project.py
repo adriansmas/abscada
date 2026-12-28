@@ -16,6 +16,7 @@ from . import structures
 PRIMITIVES = {"bool", "int", "float", "string"}
 from .text_lists import validate_text_list
 from .drawing import PATH_KINDS, SHAPE_KINDS, validate_drawing
+from .geometry import MAX_COORDINATE, check_size
 from .security import default_security
 from .opcua_server import default_server
 
@@ -178,15 +179,16 @@ class Project:
         validate(self)
         resolved_project(self, default_language(self))._validate()
 
-    def validate_screen(self, screen):
+    def validate_screen(self, screen, tags=None):
         """Quick check after a change inside one screen and nowhere else (Studio, while
         drawing): the same checks as ``validate`` for that screen and for what depends on
-        screens. ``validate`` still runs in full before saving and before operating."""
+        screens. ``validate`` still runs in full before saving and before operating. ``tags``
+        are the current ones, when the caller already has them: drawing does not change them."""
         from .project_languages import validate, resolved_project, default_language
         validate(self, only=("screens", screen))
-        resolved_project(self, default_language(self), only=screen)._validate(only=screen)
+        resolved_project(self, default_language(self), only=screen)._validate(only=screen, tags=tags)
 
-    def _validate(self, only=None):
+    def _validate(self, only=None, tags=None):
         from .validation import filenames
         for collection in (self.screens, self.faceplates, self.scripts):
             filenames(collection)
@@ -196,7 +198,7 @@ class Project:
         if len(names) != len(set(names)) or any(not structures.valid_name(n) for n in names):
             raise ValueError(tr("Nombres de variables vacíos, duplicados o con puntos"))
         structures.check_definitions(self.types)
-        tags = self.tags()
+        tags = self.tags() if tags is None else tags
         for variable in ([] if only else self.variables):
             name = variable["name"]
             if variable["type"] not in PRIMITIVES and variable.get("binding"):
@@ -274,10 +276,10 @@ class Project:
                     raise ValueError(tr("{name}: elemento duplicado o desconocido", name=name))
                 ids.add(element["id"])
                 for key in ("x", "y", "w", "h"):
-                    if isinstance(element[key],bool) or not isinstance(element[key], (float, int)) or not math.isfinite(element[key]) or abs(element[key]) > 10000:
+                    if isinstance(element[key],bool) or not isinstance(element[key], (float, int)) or not math.isfinite(element[key]) or abs(element[key]) > MAX_COORDINATE:
                         raise ValueError(tr("{name}: geometría inválida", name=name))
-                if element["w"] <= 0 or element["h"] <= 0:
-                    raise ValueError(tr("{name}: tamaño inválido", name=name))
+                try: check_size(element["kind"], element["w"], element["h"])
+                except ValueError as exc: raise ValueError(f'{name} / {element["id"]}: {exc}') from exc
                 if element.get("text_align", "center") not in {"left", "center", "right"} or not isinstance(element.get("bold",False),bool):
                     raise ValueError(tr("Formato de texto inválido"))
                 try: dynamics.validate(element,tags,values)
@@ -331,8 +333,6 @@ class Project:
                         raise ValueError(tr("Configuración del visor inexistente"))
                     if name.startswith("faceplate:"):
                         raise ValueError(tr("Los visores deben colocarse directamente en una pantalla"))
-                    if element["w"] < 400 or element["h"] < 280:
-                        raise ValueError(tr("El visor necesita al menos 400 × 280"))
                 if not isinstance(element.get("font_size", 15), int) or not 8 <= element.get("font_size", 15) <= 72:
                     raise ValueError(tr("font_size debe ser un entero entre 8 y 72"))
                 if element["kind"] in {"text", "input"} and (not isinstance(element.get("decimals", 2), int) or not 0 <= element.get("decimals", 2) <= 10):
