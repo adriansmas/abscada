@@ -227,7 +227,7 @@ class OpcUaClient:
             value = float(value)
         # No timestamps: many servers (S7-1500 among them) reject writes that carry one.
         try:
-            self._run(node.write_value(ua.DataValue(ua.Variant(value, variant_type))))
+            self._run(node.write_data_value(ua.DataValue(ua.Variant(value, variant_type))))
         except Exception as exc:
             error = self._node_error(exc)
             if error is None:

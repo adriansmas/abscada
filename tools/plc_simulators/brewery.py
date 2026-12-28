@@ -569,13 +569,14 @@ class BreweryServer:
         variant = {"bool": ua.VariantType.Boolean, "int": ua.VariantType.Int32,
                    "float": ua.VariantType.Float, "string": ua.VariantType.String}
         nodes, writable = {}, {}
-        top = await server.nodes.objects.add_folder(ua.NodeId("LaTolva", index), "LaTolva")
+        top = await server.nodes.objects.add_folder_with_id(ua.NodeId("LaTolva", index), ua.QualifiedName("LaTolva", index))
         values = self.plant.published()
         for obj, fields in OBJECTS:
-            parent = await top.add_object(ua.NodeId(obj, index), obj)
+            parent = await top.add_object_with_id(ua.NodeId(obj, index), ua.QualifiedName(obj, index))
             for name, kind, *rest in fields:
                 key = f"{obj}.{name}"
-                node = await parent.add_variable(ua.NodeId(key, index), name, ua.Variant(values[key], variant[kind]))
+                node = await parent.add_variable_with_id(ua.NodeId(key, index), ua.QualifiedName(name, index),
+                                                    ua.Variant(values[key], variant[kind]))
                 if rest and rest[0]:
                     await node.set_writable()
                     writable[key] = values[key]
