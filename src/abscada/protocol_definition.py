@@ -65,6 +65,11 @@ class Field:
         return [(value, label) for value, label, kinds in self.choices
                 if kind is None or not kinds or kind in kinds]
 
+    def usual(self, kind=None):
+        """The value of a field that is not indicated."""
+        options = [value for value, _ in self.options(kind)]
+        return self.default if not options or self.default in options else options[0]
+
     def parse(self, text, kind=None):
         """The value written in a cell: a number, or an option by its value or its label."""
         if self.choices:
@@ -167,9 +172,7 @@ class ProtocolDefinition:
         if not isinstance(address, dict) or set(address) - {f.key for f in fields}:
             raise ValueError(tr("Campos de enlace desconocidos o incompatibles"))
         for field in fields:
-            options = field.options(kind)
-            default = field.default if not options or field.default in [v for v, _ in options] else options[0][0]
-            address.setdefault(field.key, default)
+            address.setdefault(field.key, field.usual(kind))
             field.validate(address.get(field.key, field.default), kind)
         self.check_binding(address, kind, writable)
         return address

@@ -92,6 +92,7 @@ class VariableForms:
         if value in (None, NEW_ROW):
             menu.addAction(tr("Nueva variable"), self.add_variable)
             menu.addAction(tr("Nueva carpeta…"), lambda: self.new_variable_folder(""))
+            menu.addAction(tr("Importar tabla…"), self.import_variables)
             menu.addAction(tr("Importar DB de TIA Portal…"), self.import_tia_db)
         elif value.startswith(FOLDER_ROW):
             folder = value[len(FOLDER_ROW):]
@@ -171,6 +172,18 @@ class VariableForms:
         target = self.choose_variable_folder(tr("Mover «{name}»", name=name))
         if target is not None:
             self.mutate(lambda: move_variable(self.project, name, target))
+
+    def import_variables(self):
+        from .variable_import_dialog import import_variables
+        import_variables(self)
+
+    def export_variables(self):
+        from .variable_import_dialog import export_variables
+        export_variables(self)
+
+    def copy_variables(self):
+        from .variable_import_dialog import copy_variables
+        copy_variables(self)
 
     def import_tia_db(self, folder=""):
         from .tia_import_dialog import TiaImportDialog

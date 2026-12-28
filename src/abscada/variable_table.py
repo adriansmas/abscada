@@ -70,6 +70,39 @@ def definitions():
     return [factory.definition for factory in REGISTRY.values()]
 
 
+def choices(column, project):
+    """Usual texts for the cells of a column, for the editors: the options of its field, or what the
+    project has. Empty if anything may be written."""
+    if column == "type":
+        return [*sorted(PRIMITIVES), *project.types]
+    if column == "connection":
+        return [connection["id"] for connection in project.connections]
+    if column == "recording":
+        return [file["id"] for file in recording.files(project)]
+    if column == "writable":
+        return [yes_no(True), yes_no(False)]
+    if column == "folder":
+        from .screen_tree import folders
+        return folders(project, "variables")
+    from .connectors import definition
+    result, key = {}, column.removeprefix(LINK)
+    for spec in {connection["protocol"]: definition(connection["protocol"]) for connection in project.connections}.values():
+        for f in spec.binding_fields:
+            if f.key == key:
+                # When one text settles several fields it is the one that says it all («CDAB»).
+                several = [text for text, found in spec.synonyms.get(key, {}).items() if len(found) > 1]
+                result.update(dict.fromkeys(several or [str(value) for value, _ in f.options()]))
+    return list(result)
+
+
+def settled_by(column, text, project):
+    """Other columns that the text of this one already decides («CDAB» in the order of bytes)."""
+    from .connectors import definition
+    key = column.removeprefix(LINK)
+    found = [definition(c["protocol"]).synonyms.get(key, {}).get(text.strip().upper(), {}) for c in project.connections]
+    return {LINK + other for several in found for other in several} - {column}
+
+
 def title(column):
     """How a column is called, in the language of the application."""
     if column in FIXED:
@@ -99,17 +132,29 @@ def _translations(text):
     return found
 
 
-def titles():
-    """{folded title: column} of everything recognised in the first row of a table."""
+@lru_cache(maxsize=1)
+def _titles(protocols):
     result = {}
     for column, (source, words) in FIXED.items():
         for word in (*_translations(source), column, *words):
             result.setdefault(fold(word), column)
-    for spec in definitions():
+    for spec in protocols:
         for f in spec.binding_fields:
             for word in (*_translations(f.label), f.key, *EXTRA_TITLES.get(f.key, ())):
                 result.setdefault(fold(word), LINK + f.key)
     return result
+
+
+def titles():
+    """{folded title: column} of everything recognised in the first row of a table."""
+    from .connectors import REGISTRY
+    return _titles(tuple(_Fields(f.definition.binding_fields) for f in REGISTRY.values()))
+
+
+@dataclass(frozen=True)
+class _Fields:
+    """The part of a ProtocolDefinition that the titles depend on (the whole one has no hash)."""
+    binding_fields: tuple
 
 
 # --- values as text ---------------------------------------------------------------------------------
@@ -194,8 +239,14 @@ class Table:
             self.rows[row] = tuple(cells)
 
 
-def table_of(rows, connections=()):
-    """Rows of text, with their titles in the first one or without them, as a Table."""
+def recognised(text):
+    """Whether a cell is the title of a column."""
+    return fold(text) in titles()
+
+
+def table_of(rows, connections=(), titled=None):
+    """Rows of text as a Table. ``titled`` says whether the first one has the titles; None: it does
+    if one of them is that of the name."""
     rows = [row for row in rows if any(cell.strip() for cell in row)]
     if not rows:
         return Table()
@@ -205,7 +256,7 @@ def table_of(rows, connections=()):
     for cell in rows[0]:
         column = known.get(fold(cell), "")
         columns.append(column if column not in columns else "")
-    if "name" in columns:
+    if titled or titled is None and "name" in columns:
         return Table(columns, [cell.strip() for cell in rows[0]], rows[1:])
     # Without titles only what cannot be anything else is guessed; the rest is for the user.
     columns, ids = [""] * width, {connection["id"].casefold() for connection in connections}
@@ -508,7 +559,7 @@ class Importer:
         for f in fields.values():
             if f.key not in address:
                 options = [value for value, _ in f.options(kind)]
-                address[f.key] = f.default if not options or f.default in options else options[0]
+                address[f.key] = f.usual(kind)
                 if len(options) > 1 and any(kinds for _, _, kinds in f.choices) or not options and isinstance(f.default, int):
                     assumed.append((LINK + f.key, f.label, str(address[f.key])))
         for f in fields.values():
@@ -917,8 +968,9 @@ def number_addresses(table, plan, chosen):
         written = spec.notation.keys if spec.notation else ()
         if spec.notation:
             texts["address"] = spec.notation.write(address, kind)
+        usual = {f.key: f.usual(kind) for f in spec.fields_for(kind)}
         for key, value in address.items():
-            texts[LINK + key] = "" if key in written else str(value)
+            texts[LINK + key] = "" if key in written or value == usual[key] and LINK + key not in table.columns else str(value)
         for column, text in texts.items():
             if text or column in table.columns:
                 changes[number_, column] = text
