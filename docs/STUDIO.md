@@ -6,11 +6,22 @@ Studio edita el proyecto; Runtime lo opera en otra ventana sobre una copia tomad
 
 Sin argumentos, abSCADA muestra proyectos recientes y ejemplos. **Archivo → Nuevo proyecto…** crea una carpeta con un manifiesto `.abscada` y sus documentos JSON.
 
+Un proyecto vacío muestra **Primeros pasos** sobre el lienzo: conectar, crear una variable, dibujar y probar. Se marcan solos y la guía desaparece al terminarlos o al cerrarla.
+
+- **+ Pantalla**, encima del árbol, crea una pantalla.
 - Clic derecho en **Proyecto → Pantallas**: nueva pantalla o carpeta, renombrar, duplicar, eliminar y **Usar como pantalla de inicio**. Arrastra pantallas entre carpetas.
 - **Librerías → Proyecto**: objetos reutilizables, con el mismo menú.
 - **Elementos**: objetos de la pantalla abierta, del fondo al frente. Sirve para seleccionar objetos solapados, bloquearlos, ocultarlos solo en diseño, describirlos y agruparlos.
 
 **Proyecto → Ajustes del proyecto…** reúne nombre, pantalla inicial, idiomas, tamaño propuesto para pantallas nuevas, escalado de las existentes, monitores y retención.
+
+## Texto sin confirmar
+
+Lo que escribes en un campo de Studio pasa al proyecto al pulsar **Intro** o al salir del campo; **Esc** lo descarta. Si no es válido (un nombre repetido, un color mal escrito) se queda en su campo y no se pierde.
+
+Mientras quede texto sin confirmar, un aviso en la barra superior dice dónde está y, si se ha rechazado, por qué. Púlsalo para ir al campo. Guardar, abrir Runtime, deshacer, cambiar de sección o de pantalla y las órdenes de los menús confirman antes ese texto. Si no es válido, la acción no se hace y Studio explica el motivo. Al cerrar, abrir otro proyecto o recargar, puedes guardar, descartar o cancelar.
+
+La pestaña **Forzado** es distinta porque escribe en el proceso en marcha: solo envía el valor al pulsar **Intro** en su celda. Lo que no se ha enviado se conserva marcado «Sin enviar».
 
 ## Dibujar
 
@@ -26,15 +37,19 @@ Inserta con clic o arrastra una herramienta al lienzo. El inspector muestra las 
 | Ctrl+rueda / botón central | Zoom / desplazar |
 | Esc o clic en el fondo | Volver a las propiedades de pantalla |
 
+**Ver → Ampliar el lienzo** (F11) pliega los paneles laterales; cada uno se puede mostrar u ocultar también por separado y Studio recuerda la elección. Las gráficas y los visores de alarmas miden como mínimo 400 × 280, tanto con los tiradores como en el inspector.
+
 Líneas: clic en origen y destino. Polilíneas y tuberías: clic por vértice; Enter, doble clic o botón derecho termina, Retroceso quita el último punto y Shift restringe a horizontal/vertical. Las tuberías conservan tramos ortogonales y no crean enlaces de proceso.
 
-**Orden**, **Alinear**, **Duplicar**, copiar/pegar y deshacer/rehacer actúan sobre la selección. Con selección múltiple, el inspector muestra las propiedades comunes; un campo vacío no sobrescribe nada hasta que lo editas. **Orden → Copiar formato / Pegar formato** repite un estilo sin tocar variables ni acciones.
+**Orden**, **Alinear**, **Duplicar**, copiar/pegar y deshacer/rehacer actúan sobre la selección. Con selección múltiple, el inspector muestra las propiedades comunes; un campo vacío no sobrescribe nada hasta que lo editas. Se pueden deshacer los últimos 100 cambios (menos si son muy grandes); deshacer hasta el estado guardado quita el aviso de cambios. **Orden → Copiar formato / Pegar formato** repite un estilo sin tocar variables ni acciones.
 
 Los colores son explícitos en cada objeto y estado: `#RRGGBB` o `#AARRGGBB`. No hay paleta compartida; los proyectos antiguos con paleta se convierten a HEX al abrirlos.
 
 ## Variables y conexiones
 
 **Variables** y su pestaña **Tipos de datos** definen primitivas (`bool`, `int`, `float`, `string`), estructuras anidadas y arrays. Un array se escribe en el campo Tipo como `float[8]` o `Motor[4]`, tanto en un campo de un tipo como en una variable; sus elementos aparecen como `Motores[2].marcha`. Un tipo se renombra desde su editor o con clic derecho → **Renombrar…**: cambia en las variables, en otros tipos y en los parámetros de los objetos. Cada hoja tiene valor inicial, acceso, enlace y registro propios. **Enlace…** elige conexión y dirección con un formulario propio de cada protocolo. **Duplicar** crea la copia sin enlaces para que asignes sus direcciones.
+
+Para crear variables, escribe el nombre en la última fila de la lista y pulsa Intro; puedes encadenar varias. **Insertar variable encima** o **debajo**, en el menú contextual, abre esa fila entre otras dos.
 
 Las variables se ordenan en **carpetas** (clic derecho → Nueva carpeta, Mover a carpeta, Renombrar, Mover o Eliminar carpeta). Son solo organización: el nombre de una variable no cambia y debe ser único en todo el proyecto. Eliminar una carpeta sube su contenido a la carpeta superior.
 
