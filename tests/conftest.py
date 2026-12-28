@@ -1,4 +1,5 @@
 """Test-only PLC server. Application transport is always real S7 TCP."""
+import gc
 import os
 import socket
 from pathlib import Path
@@ -8,6 +9,18 @@ import pytest
 os.environ["ABSCADA_LANG"] = "es"
 from abscada.project import Project
 from plc_simulators.s7 import create_server
+
+
+# Python may collect garbage in any thread, and destroying a forgotten Qt window outside the
+# main one crashes the process, often many tests later. Here only the main thread collects.
+gc.disable()
+
+
+@pytest.fixture(autouse=True)
+def collect_on_the_main_thread():
+    yield
+    if gc.get_count()[0] > 20_000:
+        gc.collect()
 
 
 @pytest.fixture(scope='session',autouse=True)

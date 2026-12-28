@@ -32,10 +32,10 @@ Monolito modular. El dominio y las comunicaciones no importan Qt; los adaptadore
 | `project`, `variable_links`, `structures` | Modelo del proyecto, enlaces y tipos |
 | `project_documents`, `project_storage`, `versioning` | Inventario de documentos, lectura y guardado como una transacción, versiones Git |
 | `project_validation`, `screen_validation`, `operational_config`, `validation` | Reglas del proyecto por dominios y nombres de archivo |
-| `connectors`, `protocol_definition`, `modbus`, `modbus_rtu`, `serial_link`, `serial_ascii`, `ads`, `opcua` | Transporte y esquemas de conexión y enlace (S7 está en `connectors`; `serial_link` es el puerto serie o TCP en bruto común) |
+| `connectors`, `protocol_definition`, `block_reads`, `modbus`, `modbus_rtu`, `serial_link`, `serial_ascii`, `ads`, `opcua` | Transporte y esquemas de conexión y enlace (S7 está en `connectors`; `serial_link` es el puerto serie o TCP en bruto común; `block_reads` planifica y divide los bloques de S7 y Modbus) |
 | `runtime` | Almacén de muestras, órdenes y un trabajador por conexión |
 | `operations`, `alarms`, `storage`, `recording` | Motor de alarmas y escritor SQLite; consultas aparte |
-| `security`, `pki`, `opcua_server` | Usuarios y roles, certificados y servidor OPC UA |
+| `security`, `pki`, `opcua_server`, `opcua_service` | Usuarios y roles, certificados y servidor OPC UA (`opcua_service` separa lo que se publica de las órdenes de los clientes) |
 | `scripting`, `script_runner` | Cola de eventos y proceso Python por ejecución |
 | `ui`, `studio_shell`, `graphics`, `graphic_properties`, `*_editor` | Studio |
 | `runtime_window`, `screen_container`, `operation_windows`, `viewers` | Runtime |
@@ -62,7 +62,11 @@ Las reglas nuevas van en el módulo de su dominio, dentro de `with located("docu
 ## Añadir un protocolo
 
 1. Crea un módulo con un adaptador que implemente `connect()`, `read(address, kind)`, `write(address, kind, value)` y `close()` (idempotente). Importa la biblioteca de red dentro de `connect()`, no al abrir Studio.
-2. Opcional, `prepare_reads(requests)` para agrupar lecturas: recibe `[(address, kind), ...]` tras conectar y devuelve funciones sin argumentos que leen un bloque y devuelven `{índice: valor}`. Ejemplo: el adaptador S7 y `read_groups` en `connectors.py`. Si un bloque falla solo por sus datos (un esclavo del bus que no responde), lanza `GroupError(índices, mensaje)` de `protocol_definition`: esas variables pasan a *bad* y la conexión sigue abierta (ejemplo: `modbus_rtu.py`).
+2. Opcional, `prepare_reads(requests)` para agrupar lecturas: recibe `[(address, kind), ...]` tras conectar y devuelve una lista fija de funciones sin argumentos; cada una devuelve `{índice: valor}` (contrato completo en `read_groups`, `connectors.py`). Las órdenes entran entre función y función: que ninguna haga muchas peticiones.
+   - Si el protocolo lee rangos de direcciones, usa `BlockReader` de `block_reads.py`: planifica, aísla las direcciones rechazadas y las reintenta. Solo hay que darle cómo leer un rango y cómo decodificar un valor.
+   - Errores (`protocol_definition`): `AddressError` si el equipo rechaza la dirección, `DeviceError` si no puede atender, `ValueRangeError` si el valor de una orden no cabe (usa `pack`). Cualquier otro es un fallo de la conexión. Un grupo entero que falla sin caer la conexión lanza `GroupError(índices, mensaje)`.
+   - `plan_reads(config, requests)`, método de clase: las mismas peticiones calculadas sin conectar, para `connectors.read_plan`.
+   - `transport_requests`: entero creciente con las peticiones enviadas al equipo desde que se creó el adaptador. Un adaptador nuevo (cada reconexión) empieza en 0.
 3. Publica `Factory.definition` como `ProtocolDefinition`: campos de conexión y de enlace con tipos, límites y etiquetas, normalización, validación, resumen y versión del enlace. Studio genera los formularios a partir de ella.
 4. Regístralo con `register("protocol_id", Factory)` y añade la dependencia como extra opcional.
 5. Prueba contra un servidor TCP real, incluidos fallos de conexión.

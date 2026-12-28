@@ -47,6 +47,16 @@ Para el integrador o el responsable de la planta. Aplica la defensa en profundid
 
 Todo lo que define el proyecto viaja con él, como en TIA Portal: cuentas, contraseñas de conexión, certificado OPC UA y listas de confianza. Al copiar el proyecto a otro puesto, los PLC siguen confiando en él y no hay que volver a escribir contraseñas. A cambio, **quien tenga una copia del proyecto o de su repositorio tiene las huellas de las cuentas, las contraseñas de los PLC y la clave privada OPC UA**. Trata la carpeta y el repositorio como información confidencial, exige contraseñas largas (`password_min_length`) y no publiques proyectos reales. Solo `runtime\` (histórico, alarmas y auditoría) queda fuera de Git.
 
+### Renovar un certificado OPC UA
+
+Los certificados del proyecto (`pki\own\client.der` y `server.der`) duran 5 años; abSCADA avisa desde 90 días antes. Al renovar uno, **los equipos que confiaban en el anterior rechazan la conexión hasta que acepten el nuevo**: hazlo en una parada planificada y de uno en uno.
+
+1. Detén Runtime y cierra el proyecto. Haz una copia de `pki\own\`.
+2. Retira de `pki\own\` los dos archivos del certificado: `client.der` y `client.pem` (conexiones a PLC), o `server.der` y `server.pem` (servidor OPC UA de abSCADA).
+3. Abre Runtime: crea el nuevo, con el mismo URI de aplicación, en el primer intento de conexión o al arrancar el servidor.
+4. Acéptalo en los otros equipos después de comprobar la huella: en el PLC (TIA Portal, clientes de confianza) para `client`; en cada cliente externo para `server`.
+5. Comprueba que las conexiones vuelven a calidad buena y quita el certificado viejo de esas listas de confianza. Si algo falla, repón la copia: el anterior vale hasta su fecha.
+
 ## 5. Desmantelamiento
 
 Al retirar un puesto, borra la carpeta del proyecto (después de guardar las copias del archivo `runtime\` que deban conservarse). Si el proyecto deja de usarse, quita su certificado de las listas de confianza de los servidores y PLC con los que hablaba y revoca las cuentas de OPC UA que usaban otros sistemas. Si sigue en uso en otros puestos y crees que la copia retirada pudo filtrarse, cambia las contraseñas de los PLC y regenera el certificado borrando `pki\own\`.
