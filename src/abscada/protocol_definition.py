@@ -1,6 +1,7 @@
 """Protocol-owned configuration schemas, independent of Qt and network libraries."""
+import re
 import struct
-from dataclasses import dataclass
+from dataclasses import dataclass, field as dataclass_field
 from typing import Callable
 from .i18n import tr
 
@@ -64,6 +65,27 @@ class Field:
         return [(value, label) for value, label, kinds in self.choices
                 if kind is None or not kinds or kind in kinds]
 
+    def parse(self, text, kind=None):
+        """The value written in a cell: a number, or an option by its value or its label."""
+        if self.choices:
+            text = text.strip()
+            options = self.options(kind)
+            for match in (lambda value, label: text == str(value),
+                          lambda value, label: text.casefold() in (str(value).casefold(), label.casefold())):
+                found = [value for value, label in options if match(value, label)]
+                if found:
+                    return found[0]
+            raise ValueError(tr("{label}: «{text}» no vale; se admite {options}", label=self.label, text=text,
+                                options=", ".join(label for _, label in options)))
+        if isinstance(self.default, int):
+            if not re.fullmatch(r"\s*[0-9]+\s*", text):
+                raise ValueError(tr("{label}: se esperaba un entero", label=self.label))
+            value = int(text)
+        else:
+            value = text
+        self.validate(value, kind)
+        return value
+
     def validate(self, value, kind=None):
         if isinstance(self.default, int):
             if isinstance(value, bool) or not isinstance(value, int):
@@ -77,6 +99,37 @@ class Field:
 
 
 @dataclass(frozen=True)
+class AddressNotation:
+    """How the address of a link is written in one cell of a table of variables.
+
+    ``write(address, kind)`` gives the text and ``read(text, kind)`` the fields in ``keys`` it
+    settles (``ValueError`` if it is malformed). The other fields go in a column each.
+    """
+    keys: frozenset
+    write: Callable
+    read: Callable
+
+    @classmethod
+    def of(cls, field):
+        """The cell is the value of one field, as it is."""
+        def read(text, kind):
+            return {field.key: field.parse(text, kind)}
+        return cls(frozenset({field.key}), lambda address, kind: str(address[field.key]), read)
+
+
+@dataclass(frozen=True)
+class Extent:
+    """What a datum takes in the device: positions ``start`` to ``end`` (excluded) of ``area``.
+
+    The unit (bits, bytes, registers) is up to the protocol. Two data of one connection overlap
+    when their areas are equal and their positions intersect. ``text`` is for the user."""
+    area: tuple
+    start: int
+    end: int
+    text: str = dataclass_field(default="", compare=False)
+
+
+@dataclass(frozen=True)
 class ProtocolDefinition:
     label: str
     connection_fields: tuple[Field, ...]
@@ -85,6 +138,16 @@ class ProtocolDefinition:
     check_binding: Callable
     describe: Callable
     version: int = 1
+    # Optional, for tables of variables (variable_table); addresses arrive complete and valid.
+    notation: AddressNotation | None = None
+    # (address, kind) -> Extent, or None when the address is a name: finds overlaps.
+    extent: Callable | None = None
+    # (address, kind, position) -> the address moved to the first position, from ``position`` on,
+    # where the datum may begin: numbers consecutive data according to their width.
+    place: Callable | None = None
+    # {field: {TEXT: {field: value}}}: other usual ways to write a choice, in capitals. One text
+    # may settle several fields («CDAB»). They are also recognised as the type of a variable.
+    synonyms: dict = dataclass_field(default_factory=dict)
 
     def fields_for(self, kind):
         return tuple(f for f in self.binding_fields if not f.kinds or kind in f.kinds)
