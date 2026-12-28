@@ -445,7 +445,6 @@
  "El fichero necesita un nombre": "The file needs a name",
  "Las variables del fichero deben ser una lista": "The file's variables must be a list",
  "Variable histórica inexistente o duplicada": "Logged variable does not exist or is duplicated",
- "Modo de registro desconocido": "Unknown logging mode",
  "La tendencia necesita nombre y título": "The trend needs a name and a title",
  "Una tendencia necesita entre 1 y {max} ejes": "A trend needs between 1 and {max} axes",
  "Visor de alarmas inválido": "Invalid alarm viewer",

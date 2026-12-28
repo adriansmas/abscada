@@ -1,4 +1,5 @@
 import copy
+import json
 import time
 import pytest
 from abscada.alarms import AlarmEngine, Occurrence, condition, state
@@ -21,8 +22,8 @@ def operational_project(tmp_path):
     project.alarms = dict(retention_days=30, categories=[dict(id="process", name="Proceso", color="#d74c4c")],
         items=[dict(id="high", message="Nivel alto", tag="Level", category="process", condition="high", threshold=80,
             hysteresis=5, priority=800, ack_required=True, enabled=True, on_delay_ms=0, off_delay_ms=0)])
-    project.historian = dict(retention_days=7, tags=[dict(tag="Level", interval_ms=50, mode="cyclic", deadband=0),
-                                                  dict(tag="Fault", interval_ms=50, mode="change", deadband=0)])
+    project.historian = dict(retention_days=7, files=[
+        dict(id="both", name="Registro 50 ms", interval_ms=50, variables=["Level", "Fault"])])
     project.trends = dict(process=dict(title="Proceso", window_seconds=60,
         axes=[dict(id="level", title="Nivel (%)", side="left", auto=False, min=0, max=100, visible=True),
               dict(id="digital", title="Estado", side="right", auto=False, min=0, max=1, visible=False)],
@@ -168,12 +169,38 @@ def test_runtime_archive_ack_and_restart(operational_project):
     assert not runtime.operations.thread.is_alive()
 
 
+def write_historian(project, document):
+    """historian.json as an older version left it."""
+    (project.root / "historian.json").write_text(json.dumps(document), encoding="utf-8")
+
+
+def test_the_old_logging_format_exists_only_until_it_is_loaded(operational_project):
+    write_historian(operational_project, dict(retention_days=7, tags=[dict(tag="Level", interval_ms=50)]))
+    project = Project.load(operational_project.root)
+    project.save()
+    saved = json.loads((project.root / "historian.json").read_text(encoding="utf-8"))
+    assert "tags" not in saved and saved["files"][0]["variables"] == ["Level"]
+    # An empty leftover of the old list is dropped; both forms together are not guessed.
+    write_historian(project, dict(saved, tags=[]))
+    assert "tags" not in Project.load(project.root).historian
+    write_historian(project, dict(saved, tags=[dict(tag="Fault", interval_ms=50)]))
+    with pytest.raises(ValueError, match="historian.json.*formato antiguo"):
+        Project.load(project.root)
+    for wrong in ([dict(tag="Level"), dict(tag="Level", interval_ms=50)], [dict(tag="Nada")]):
+        write_historian(project, dict(tags=wrong))
+        with pytest.raises(ValueError, match="historian.json.*inexistente o duplicada"):
+            Project.load(project.root)
+    # And nothing in memory takes it back to disk.
+    operational_project.historian = dict(tags=[dict(tag="Level", interval_ms=50)])
+    with pytest.raises(ValueError, match="files"):
+        operational_project.validate()
+
+
 def test_legacy_tag_logging_is_converted_on_loading_and_recorded_in_files(operational_project):
     """The old historian["tags"] (with «on change» and deadband) no longer reaches the Runtime:
     loading a project turns it into recording files, which are cyclic, and keeps the old rows."""
-    operational_project.historian = dict(retention_days=7, tags=[
-        dict(tag="Level", mode="change", interval_ms=50, deadband=2), dict(tag="Fault", interval_ms=200)])
-    operational_project.save()
+    write_historian(operational_project, dict(retention_days=7, tags=[
+        dict(tag="Level", mode="change", interval_ms=50, deadband=2), dict(tag="Fault", interval_ms=200)]))
     old = Repository(database_path(operational_project))
     old.sample("Level", Sample(5.0, "good", time.time()-60), time.time()-60)
     old.connection.commit(); old.close()
@@ -232,7 +259,7 @@ def test_s7_alarm_and_historian_use_acquired_values(plc_project, tmp_path):
     project = copy.deepcopy(plc_project); project.root=tmp_path
     project.alarms=dict(categories=[dict(id="equipment",name="Equipo",color="#d74c4c")],
         items=[dict(id="setpoint_high",message="Consigna alta",tag="Pump1.setpoint",category="equipment",condition="high",threshold=55,priority=700,ack_required=True)])
-    project.historian=dict(tags=[dict(tag="Pump1.setpoint",interval_ms=50,mode="cyclic",deadband=0)],retention_days=7)
+    project.historian=dict(files=[dict(id="setpoint",name="Consigna",interval_ms=50,variables=["Pump1.setpoint"])],retention_days=7)
     project.connections[0]["poll_ms"]=50
     runtime=Runtime(project); reader=ArchiveReader(database_path(project)); records=ProjectSampleReader(project); runtime.start()
     try:

@@ -6,21 +6,23 @@ from .validation import is_reserved
 
 
 def files(project):
-    if "files" in project.historian:
-        return project.historian["files"]
-    # Compatibility with projects created before recording files existed.
-    groups = {}
-    for tag in project.historian.get("tags", []):
-        cycle = tag.get("interval_ms", 1000)
-        key = "legacy_" + str(cycle).replace(".", "_")
-        groups.setdefault(key, dict(id=key, name=f"Registro {cycle} ms", interval_ms=cycle, variables=[]))["variables"].append(tag["tag"])
-    return list(groups.values())
+    return project.historian["files"]
 
 
 def migrate(project):
-    if "files" not in project.historian:
-        project.historian["files"] = files(project)
+    """Projects created before recording files existed listed variables in ``tags``, each with its
+    interval: one file per interval. Runs on loading; nothing else knows that form."""
+    if "files" in project.historian:
+        if project.historian.get("tags"):
+            raise ValueError(tr("No mezcles files y el formato antiguo tags"))
         project.historian.pop("tags", None)
+        return
+    groups = {}
+    for tag in project.historian.pop("tags", []):
+        cycle = tag.get("interval_ms", 1000)
+        key = "legacy_" + str(cycle).replace(".", "_")
+        groups.setdefault(key, dict(id=key, name=f"Registro {cycle} ms", interval_ms=cycle, variables=[]))["variables"].append(tag["tag"])
+    project.historian["files"] = list(groups.values())
 
 
 def assignment(project, tag):
@@ -28,7 +30,6 @@ def assignment(project, tag):
 
 
 def assign(project, tag, file_id):
-    migrate(project)
     if file_id and file_id not in {f["id"] for f in files(project)}:
         raise ValueError(tr("Fichero de registro inexistente"))
     if tag not in project.tags():
@@ -112,10 +113,3 @@ def prune(project, identifiers, timestamp, retention_days):
                 directory.rmdir()   # only when nothing is left in it
             except OSError:
                 pass
-
-
-def logs(project):
-    if "files" not in project.historian:
-        return [dict(item, file_id="") for item in project.historian.get("tags", [])]
-    return [dict(tag=tag, interval_ms=file["interval_ms"], file_id=file["id"], mode="cyclic")
-            for file in files(project) for tag in file["variables"]]
