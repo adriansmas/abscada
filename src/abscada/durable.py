@@ -1,7 +1,13 @@
 """Writes that survive a power cut, and a lock shared by processes. No GUI dependencies."""
 import os
+import time
 from contextlib import contextmanager
 from pathlib import Path
+from .i18n import tr
+
+# Windows refuses to replace or delete a file while another program (an antivirus, a backup,
+# a reader) has it open; those programs let go of it in a moment.
+_SHARING_SECONDS = 2
 
 
 def sync(stream):
@@ -33,61 +39,85 @@ def sync_directory(path):
         os.close(descriptor)
 
 
-def exact_exists(path):
-    """The file exists with exactly this name, letter case included (Windows ignores case)."""
-    path = Path(path)
+def _patiently(action, *arguments):
+    """``action``, repeated for a moment on Windows while another program holds the file."""
+    deadline = time.monotonic() + _SHARING_SECONDS
+    while True:
+        try:
+            return action(*arguments)
+        except PermissionError:
+            if os.name != "nt" or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.05)
+
+
+def replace(source, target):
+    _patiently(os.replace, source, target)
+
+
+def remove(path):
+    _patiently(os.unlink, path)
+
+
+def _try_lock(stream):
     try:
-        return path.name in os.listdir(path.parent)
-    except OSError:
+        if os.name == "nt":
+            import msvcrt
+            stream.seek(0)
+            msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except (BlockingIOError, PermissionError):
+        return False
+
+
+def _still_there(stream, path):
+    """The locked file is the one with that name: its last owner may have deleted it while this
+    process waited. Windows does not delete a file that somebody has open."""
+    if os.name == "nt":
+        return True
+    try:
+        return os.path.samestat(os.fstat(stream.fileno()), os.stat(path))
+    except FileNotFoundError:
         return False
 
 
 @contextmanager
-def file_lock(path):
-    """Exclusive lock between processes (Studio and the Runtime) around a read-modify-write."""
+def file_lock(path, timeout=10, transient=False):
+    """Exclusive lock between processes, and between threads, while the block runs.
+
+    The operating system holds it and releases it when its process dies, so a file left
+    behind by a crash never blocks anybody. A ``transient`` lock deletes its file at the end.
+    Raises TimeoutError when another owner keeps it longer than ``timeout`` seconds."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a+b") as stream:
-        stream.seek(0, 2)
-        if not stream.tell():
-            stream.write(b"0"); stream.flush()
-        stream.seek(0)
-        if os.name == "nt":
-            import msvcrt
-            msvcrt.locking(stream.fileno(), msvcrt.LK_LOCK, 1)   # retries for up to 10 s
-            try:
-                yield
-            finally:
-                stream.seek(0)
-                msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(stream, fcntl.LOCK_EX)
-            try:
-                yield
-            finally:
-                fcntl.flock(stream, fcntl.LOCK_UN)
-
-
-def process_alive(pid):
-    """A process with this id is still running (a lock left by a crash is not)."""
-    if pid <= 0:
-        return False
-    if os.name == "nt":
-        import ctypes
-        handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
-        if not handle:
-            return False
+    deadline = time.monotonic() + timeout
+    while True:
+        stream = _patiently(lambda: open(path, "a+b", buffering=0))
         try:
-            code = ctypes.c_ulong()
-            ctypes.windll.kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
-            return code.value == 259  # STILL_ACTIVE
-        finally:
-            ctypes.windll.kernel32.CloseHandle(handle)
+            if _try_lock(stream) and _still_there(stream, path):
+                break
+        except BaseException:
+            stream.close()
+            raise
+        stream.close()
+        if time.monotonic() >= deadline:
+            raise TimeoutError(tr("Otro programa mantiene bloqueado {path}", path=path))
+        time.sleep(0.02)
     try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
+        yield
+    finally:
+        if transient and os.name != "nt":
+            _discard(path)   # while it is still ours: nobody else can have locked it
+        stream.close()
+        if transient and os.name == "nt":
+            _discard(path)
+
+
+def _discard(path):
+    try:
+        os.unlink(path)
+    except OSError:
+        pass

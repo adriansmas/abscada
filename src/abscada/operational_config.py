@@ -30,7 +30,7 @@ def color(value):
         raise ValueError(tr("El color debe tener formato #RRGGBB o #AARRGGBB"))
 
 
-def validate_operations(project, tags):
+def validate_alarms(project, tags):
     categories = identifiers(project.alarms["categories"])
     identifiers(project.alarms["items"])
     for category in project.alarms["categories"]:
@@ -59,10 +59,13 @@ def validate_operations(project, tags):
         for key in ("enabled", "ack_required"):
             if not isinstance(alarm.get(key, True), bool):
                 raise ValueError(tr("{key} debe ser booleano", key=key))
+    number(project.alarms.get("retention_days", 365), 1, 36500)
+
+
+def validate_recording(project, tags):
     number(project.historian.get("retention_days", 90), 1, 36500)
     from .variable_references import validate as validate_renames
     validate_renames(project)
-    number(project.alarms.get("retention_days", 365), 1, 36500)
     from . import recording
     if "files" in project.historian and project.historian.get("tags"):
         raise ValueError(tr("No mezcles files y el formato antiguo tags"))
@@ -86,6 +89,9 @@ def validate_operations(project, tags):
         number(log.get("deadband", 0), 0)
         if log.get("mode", "cyclic") not in {"cyclic", "change"}:
             raise ValueError(tr("Modo de registro desconocido"))
+
+
+def validate_trends(project, tags):
     for name, trend in project.trends.items():
         if not name or not trend.get("title", "").strip():
             raise ValueError(tr("La tendencia necesita nombre y título"))
@@ -113,6 +119,10 @@ def validate_operations(project, tags):
             number(curve.get("width", 2), 1, 10)
             if not isinstance(curve.get("visible", True), bool):
                 raise ValueError(tr("La visibilidad de la curva debe ser booleana"))
+
+
+def validate_alarm_views(project, tags):
+    categories = {category["id"] for category in project.alarms["categories"]}
     for name, view in project.alarm_views.items():
         if not name or not view.get("title", "").strip() or not set(view.get("categories", [])) <= categories:
             raise ValueError(tr("Visor de alarmas inválido"))
@@ -123,3 +133,8 @@ def validate_operations(project, tags):
             raise ValueError(tr("Columnas del visor desconocidas"))
         if view.get("mode", "pending") not in {"pending", "active", "history", "events"}:
             raise ValueError(tr("Modo de visor de alarmas inválido"))
+
+
+# In the order they are checked, with the document each one reads.
+OPERATIONS = (("alarms", validate_alarms), ("historian", validate_recording), ("trends", validate_trends),
+              ("alarm_views", validate_alarm_views))
