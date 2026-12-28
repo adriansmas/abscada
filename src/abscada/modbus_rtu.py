@@ -80,7 +80,13 @@ class ModbusRTU:
         wait = self.last_io + self.gap - time.monotonic()
         if wait > 0:
             time.sleep(wait)
-        self.link.discard_input()
+        try:
+            self.link.discard_input()
+        except ConnectionError:
+            # The converter closed the connection for being idle. Nothing was sent yet: a new
+            # one serves for reads and orders alike.
+            self.link.close()
+            self.link.open()
         self.transport_requests += 1
         self.link.write(frame(unit, function, payload))
         deadline = time.monotonic() + self.config.get("timeout_ms", 1000) / 1000

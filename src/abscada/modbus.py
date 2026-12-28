@@ -1,7 +1,8 @@
 """Modbus TCP plugin. Register offsets are always zero-based, never 4xxxx references."""
 import struct
+import time
 from .block_reads import BlockReader, Span, describe_blocks, plan_blocks
-from .protocol_definition import AddressError, DeviceError, Field, ProtocolDefinition, pack
+from .protocol_definition import AddressError, DeviceError, DoubtfulError, Field, ProtocolDefinition, pack
 from .i18n import tr
 
 
@@ -11,9 +12,13 @@ ENCODINGS = {"uint16": ("H", 1, "int"), "int16": ("h", 1, "int"),
              "bool": (None, 1, "bool")}
 AREAS = ("coils", "discrete_inputs", "holding_registers", "input_registers")
 BIT_AREAS = AREAS[:2]
+# A connection quiet for longer is not trusted for an order if the device closes idle ones.
+IDLE_SECONDS = 1.0
 # Most units one request may ask for, and the exceptions that blame the address or the data.
 BITS_LIMIT, REGISTERS_LIMIT = 2000, 125
 ADDRESS_EXCEPTIONS = {2, 3}
+# "Slave device failure": a fault, or what some devices answer for a register they do not have.
+DOUBTFUL_EXCEPTION = 4
 
 
 def normalize(address, kind):
@@ -80,7 +85,9 @@ def encode(a, value):
 
 def request_error(code, message):
     """The error for a Modbus exception: only some of them are about the address."""
-    return AddressError(message) if code in ADDRESS_EXCEPTIONS else DeviceError(message)
+    if code in ADDRESS_EXCEPTIONS:
+        return AddressError(message)
+    return DoubtfulError(message) if code == DOUBTFUL_EXCEPTION else DeviceError(message)
 
 
 def plan(definition, config, requests):
@@ -115,6 +122,8 @@ class ModbusTCP:
     def __init__(self, config):
         self.config, self.client = config, None
         self.transport_requests = 0
+        self.closes_idle = False   # the device has closed the connection between two requests
+        self.last_answer = 0.0
 
     def connect(self):
         from pyModbusTCP.client import ModbusClient
@@ -123,6 +132,16 @@ class ModbusTCP:
                                    timeout=self.config.get("timeout_ms", 1000)/1000, auto_open=False)
         if not self.client.open():
             raise ConnectionError(tr("No se pudo conectar con Modbus TCP"))
+
+    def _reopen(self):
+        """A new connection in place of the one the device closed for being idle."""
+        self.client.close()
+        return self.client.open()
+
+    def _closed_by_device(self):
+        """The last request found the connection closed: no timeout, no answer."""
+        from pyModbusTCP.constants import MB_RECV_ERR, MB_SEND_ERR, MB_SOCK_CLOSE_ERR
+        return self.client.last_error in (MB_RECV_ERR, MB_SEND_ERR, MB_SOCK_CLOSE_ERR) and not self.client.is_open
 
     def _failure(self, message):
         """The device refused this request (a Modbus exception) or the link failed."""
@@ -134,8 +153,16 @@ class ModbusTCP:
     def _read(self, unit, area, start, count):
         self.transport_requests += 1
         values = getattr(self.client, "read_" + area)(start, count)
+        if values is None and self.last_answer and self._closed_by_device():
+            # Many devices drop a connection idle for a few seconds. Reading again is harmless;
+            # once only, and only on a connection that had answered.
+            self.closes_idle, self.last_answer = True, 0.0
+            if self._reopen():
+                self.transport_requests += 1
+                values = getattr(self.client, "read_" + area)(start, count)
         if values is None:
             raise self._failure(tr("Lectura Modbus fallida: {last_error_as_txt}; {last_except_as_txt}", last_error_as_txt=self.client.last_error_as_txt, last_except_as_txt=self.client.last_except_as_txt))
+        self.last_answer = time.monotonic()
         if area not in BIT_AREAS:
             return struct.pack(f">{count}H", *values)
         data = bytearray((count + 7) // 8)
@@ -158,15 +185,20 @@ class ModbusTCP:
 
     def write(self, address, kind, value):
         a = self.definition.validate_binding(address, kind, True)
+        data = None if kind == "bool" else encode(a, value)
+        # An order is sent once: if the connection breaks nobody knows whether it was applied.
+        # So with a device that closes idle connections, open a new one before sending.
+        if self.closes_idle and time.monotonic() - self.last_answer > IDLE_SECONDS and not self._reopen():
+            raise ConnectionError(tr("No se pudo conectar con Modbus TCP"))
         if kind == "bool":
             self.transport_requests += 1
             success = self.client.write_single_coil(a["offset"], value)
         else:
-            data = encode(a, value)
             self.transport_requests += 1
             success = self.client.write_multiple_registers(a["offset"], list(struct.unpack(f">{len(data) // 2}H", data)))
         if not success:
             raise self._failure(tr("Escritura Modbus fallida: {last_error_as_txt}; {last_except_as_txt}", last_error_as_txt=self.client.last_error_as_txt, last_except_as_txt=self.client.last_except_as_txt))
+        self.last_answer = time.monotonic()
 
     def close(self):
         if self.client:

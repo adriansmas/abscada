@@ -12,6 +12,10 @@ how much fits in a request and how to read and decode a range; everything else i
 Requests per pass over the groups: the readable pieces, plus at most ``EXTRA_PER_PASS`` spent
 on finding out (halves, retries and attempts to join pieces back). Pieces left over for the next
 pass deliver their last value as uncertain: they were not read, and nobody refused them.
+
+A general fault (``DoubtfulError``) may also mean a missing address in some devices. The same
+search decides: if some piece can be read, the address is to blame; if every piece fails, the
+device is, the group is left as it was, and the search is not repeated for 5, 10... 60 s.
 """
 from __future__ import annotations
 
@@ -19,7 +23,7 @@ import time
 from collections import deque
 from dataclasses import dataclass
 
-from .protocol_definition import AddressError, DeviceError, GroupError, Uncertain
+from .protocol_definition import AddressError, DeviceError, DoubtfulError, GroupError, Uncertain
 from .i18n import tr
 
 # Requests per pass spent on finding refused addresses, for the whole connection. One bad
@@ -134,6 +138,10 @@ class _Group:
         self.refused = {}
         self.cuts = {}
         self.previous = {}
+        # Doubtful faults: whether this pass has seen an answer that is about addresses, how
+        # many doubtful ones, and when the next search is allowed.
+        self.evidence, self.doubts = False, 0
+        self.search_at, self.search_wait = 0.0, 0
 
     def _read(self, part, result):
         """Read one run of cells into ``result``; the device's refusal, or None."""
@@ -142,7 +150,17 @@ class _Group:
         try:
             data = self.reader.read(self.area, start, max(end for _, end, _ in cells) - start)
         except AddressError as exc:
+            self.evidence = True
             return exc
+        except DoubtfulError as exc:
+            # Start a search only when it is due and there are requests for it.
+            if not self.evidence and not self.doubts and (
+                    self.reader.clock() < self.search_at or not self.reader.budget.left):
+                raise
+            self.doubts += 1
+            self.fault = str(exc)
+            return exc
+        self.evidence = True
         for _, _, indices in cells:
             for index in indices:
                 result[index] = self.reader.decode(index, self.area, start, data)
@@ -157,20 +175,31 @@ class _Group:
             return
         known = self.refused.get(first)
         wait = min(RETRY_MAX, known.wait * 2) if known else RETRY_FIRST
+        if not isinstance(error, AddressError):
+            error = AddressError(str(error))
         self.refused[first] = _Refusal(error, self.reader.clock() + wait, wait)
 
     def read(self):
         """One pass over the block: {request index: value or error}."""
         budget = self.reader.budget
         budget.enter(self.number)
+        self.evidence, self.doubts = False, 0
+        known = list(self.parts), deque(self.pending), dict(self.refused), dict(self.cuts)
         try:
             result = {}
             self._read_parts(result, budget)
             self._retry_refused()
             self._read_pending(result, budget)
+            if self.doubts and not self.evidence:
+                self.search_wait = min(RETRY_MAX, self.search_wait * 2) or RETRY_FIRST
+                self.search_at = self.reader.clock() + self.search_wait
+                raise DeviceError(self.fault)
         except DeviceError as exc:
-            # The device is busy, silent or lacks the function: no address is to blame.
+            # The device is busy, faulty, silent or lacks the function: no address is to blame.
+            self.parts, self.pending, self.refused, self.cuts = known
             raise GroupError(self.indices, str(exc)) from None
+        if self.doubts == 0:
+            self.search_wait = 0
         for cell, refusal in self.refused.items():
             for index in self.cells[cell][2]:
                 result[index] = refusal.error
@@ -221,8 +250,7 @@ class _Group:
             self.parts.sort()
             if part[0] == part[1] and self.refused.pop(part[0], None):
                 # The device got it back (a longer DB, a restarted module): so may the others.
-                for refusal in self.refused.values():
-                    refusal.retry_at, refusal.wait = 0, RETRY_FIRST
+                self.refused = {cell: _Refusal(refusal.error, 0, RETRY_FIRST) for cell, refusal in self.refused.items()}
 
     def _postpone(self, index, result):
         value = self.previous.get(index)

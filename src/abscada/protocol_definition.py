@@ -25,6 +25,11 @@ class DeviceError(Exception):
     on a shared bus, function not supported). The link is fine and stays open."""
 
 
+class DoubtfulError(DeviceError):
+    """The device answered with a general fault that some makers also use for an address that
+    does not exist (Modbus exception 4). A grouped read finds out which of the two it is."""
+
+
 class ValueRangeError(ValueError):
     """The value of an order does not fit in the type the device stores."""
 

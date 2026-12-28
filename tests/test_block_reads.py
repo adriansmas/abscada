@@ -33,6 +33,7 @@ class Table:
 
     def __init__(self):
         self.bad, self.walls, self.requests, self.fault = set(), set(), [], None
+        self.refusal = 2
 
     def serve(self, start, count):
         """The values, or the Modbus exception code."""
@@ -40,7 +41,7 @@ class Table:
         if self.fault:
             return self.fault
         if self.bad & set(range(start, start + count)) or any(start < wall < start + count for wall in self.walls):
-            return 2
+            return self.refusal
         return [1000 + offset for offset in range(start, start + count)]
 
 
@@ -225,6 +226,57 @@ def test_a_device_fault_does_not_split_anything(bench):
         assert sorted(failed.value.indices) == list(range(50)) and len(bench.table.requests) == 1
     bench.table.fault = None
     assert bench.good(bench.cycle()[0]) == set(range(50)) and bench.table.requests == [(0, 50)]
+
+
+@pytest.fixture(params=[ModbusTcpDevice, ModbusRtuDevice])
+def modbus(request, clock):
+    bench = Bench(request.param)
+    yield bench
+    bench.close()
+
+
+def test_general_fault_for_a_missing_register_is_told_from_a_faulty_device(modbus, clock):
+    """Exception 4: some devices answer it for a register they do not have."""
+    table = modbus.table
+    table.bad, table.refusal = {37}, 4
+    modbus.prepare(*range(100))
+    values, requests = modbus.cycle()
+    assert modbus.good(values) == set(range(100)) - {37} and isinstance(values[37], AddressError)
+    assert requests <= 1 + EXTRA_PER_PASS
+    for _ in range(8):
+        values, _ = modbus.cycle()
+    assert table.requests == [(0, 37), (38, 62)]
+
+    # Now the device breaks down: everything fails and no address gets the blame.
+    table.fault = 4
+
+    def failing():
+        table.requests.clear()
+        with pytest.raises(GroupError) as failed:
+            modbus.groups[0]()
+        assert sorted(failed.value.indices) == list(range(100))
+        return len(table.requests)
+    assert failing() <= 2 + EXTRA_PER_PASS
+    assert [failing() for _ in range(5)] == [1] * 5      # and it is not searched again...
+    clock.now += RETRY_FIRST
+    assert failing() > 1
+    clock.now += RETRY_FIRST
+    assert failing() == 1                                # ...but after longer and longer waits
+    table.fault = None
+    values, _ = modbus.cycle()                           # what was learnt is still valid
+    assert modbus.good(values) == set(range(100)) - {37} and (0, 37) in table.requests
+
+
+def test_faulty_device_from_the_start_blames_no_address(modbus):
+    modbus.table.fault = 4
+    modbus.prepare(*range(100))
+    for expected in (1 + EXTRA_PER_PASS, 1, 1):
+        modbus.table.requests.clear()
+        with pytest.raises(GroupError, match="(?i)fallo del esclavo|slave device failure"):
+            modbus.groups[0]()
+        assert len(modbus.table.requests) == expected
+    modbus.table.fault = None
+    assert modbus.good(modbus.cycle()[0]) == set(range(100)) and modbus.table.requests == [(0, 100)]
 
 
 def test_a_lost_link_does_not_split_anything(bench):
