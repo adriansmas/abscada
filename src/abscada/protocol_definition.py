@@ -1,12 +1,13 @@
 """Protocol-owned configuration schemas, independent of Qt and network libraries."""
+import struct
 from dataclasses import dataclass
 from typing import Callable
 from .i18n import tr
 
 
 class GroupError(Exception):
-    """A grouped read failed for its own requests only (a slave that does not answer on a
-    shared bus); the connection stays open and the other groups keep their values."""
+    """A grouped read failed for its own requests only (``DeviceError`` in the whole group);
+    the connection stays open and the other groups keep their values."""
     def __init__(self, indices, message):
         super().__init__(message)
         self.indices = list(indices)
@@ -17,6 +18,23 @@ class AddressError(Exception):
     value): only its variable goes bad; the connection is fine and stays open.
 
     ``adapter.read`` raises it; a grouped read may also return it as the value of an index."""
+
+
+class DeviceError(Exception):
+    """The device cannot serve a request now, whatever its address (busy, internal fault, silent
+    on a shared bus, function not supported). The link is fine and stays open."""
+
+
+class ValueRangeError(ValueError):
+    """The value of an order does not fit in the type the device stores."""
+
+
+def pack(fmt, value, encoding):
+    """``struct.pack`` for an order: a value that does not fit is a ``ValueRangeError``."""
+    try:
+        return struct.pack(fmt, value)
+    except (struct.error, OverflowError):
+        raise ValueRangeError(tr("{value} no cabe en {encoding}", value=value, encoding=encoding)) from None
 
 
 @dataclass(frozen=True)
