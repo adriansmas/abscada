@@ -1410,14 +1410,15 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         it becomes one undo step and the views it touches are refreshed. If not, the project goes
         back to how it was and the reason is raised."""
         self.settle_edits()
+        selected = [item.element["id"] for item in self.scene.selectedItems()]
         if selected_ids is None:
-            selected_ids = [item.element["id"] for item in self.scene.selectedItems()]
+            selected_ids = selected
         try:
             callback()
             changes = self.history.changes(self.project)
             self.check_project(changes)
         except Exception:
-            self.restore_project(selected_ids)
+            self.restore_project(selected)
             raise
         if changes:
             self.record(changes)

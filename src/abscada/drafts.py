@@ -71,6 +71,7 @@ class Draft(QObject):
         line.returnPressed.connect(self.confirm_or_explain)
         (widget if isinstance(widget, QAbstractSpinBox) else line).editingFinished.connect(self.leave)
         if isinstance(widget, QComboBox):
+            widget.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)     # Enter confirms: it does not add an option
             widget.activated.connect(self.confirm_or_explain)
         line.installEventFilter(self)
         if widget is not line:
