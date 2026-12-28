@@ -8,10 +8,14 @@ import time
 def s7_server():
     """A python-snap7 server that writes single bits like a real CPU (WordLen.Bit).
 
-    python-snap7's own server drops the bit number of the address and writes the whole byte,
-    which would clear the neighbouring bits that abSCADA now leaves alone.
+    Before 3.9 python-snap7's own server dropped the bit number of the address and wrote the
+    whole byte, which would clear the neighbouring bits that abSCADA now leaves alone. From 3.9
+    it writes the bit itself and takes only bit 0 of the data, so the patch must not run there.
     """
     from snap7.server import Server
+
+    if hasattr(Server, "_write_bit_to_memory_area"):
+        return Server(log=False)
 
     class BitServer(Server):
         def _parse_address_specification(self, addr_spec):
