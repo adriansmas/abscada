@@ -54,43 +54,49 @@ class DailyArchive:
     """One writer per configured file; rotate only at UTC calendar boundaries."""
     def __init__(self, project, identifier):
         self.project, self.identifier = project, identifier
-        self.repository = None
+        self.repository, self.day = None, None
 
-    def sample(self, tag, sample, timestamp):
+    def write(self, items, timestamp):
+        """Record the ``(tag, sample)`` pairs of one cycle, all or none, under one timestamp."""
+        day = int(timestamp // 86400)
+        if self.repository is None or day != self.day:
+            self.open(timestamp)
+            self.day = day
+        with self.repository.connection:
+            self.repository.samples(items, timestamp)
+
+    def open(self, timestamp):
         from .storage import Repository
         target = path(self.project, self.identifier, timestamp)
-        if self.repository is None or self.repository.path != target:
-            self.close()
-            if not target.exists():
-                # Publish only after the schema exists, so readers at midnight
-                # cannot observe an empty SQLite database during initialization.
-                temporary = target.with_suffix(".initializing")
-                initialized = Repository(temporary)
-                initialized.close()
-                temporary.replace(target)
-            self.repository = Repository(target)
-        self.repository.sample(tag, sample, timestamp)
-
-    def commit(self):
-        if self.repository:
-            self.repository.connection.commit()
+        self.close()
+        if not target.exists():
+            # Publish only after the schema exists, so readers at midnight
+            # cannot observe an empty SQLite database during initialization.
+            temporary = target.with_suffix(".initializing")
+            initialized = Repository(temporary)
+            initialized.close()
+            temporary.replace(target)
+        self.repository = Repository(target)
 
     def close(self):
         if self.repository:
-            try:
-                self.commit()
-            finally:
-                self.repository.close()
-                self.repository = None
+            repository, self.repository = self.repository, None
+            repository.close()
 
-    def prune(self, timestamp, retention_days):
-        cutoff = datetime.fromtimestamp(timestamp, timezone.utc) - timedelta(days=retention_days)
-        for target in path(self.project, self.identifier).glob("*.sqlite3"):
+
+def prune(project, identifiers, timestamp, retention_days):
+    """Delete the expired days of these recording files, also of those no longer configured.
+    The day being written never expires: retention is at least one complete day."""
+    cutoff = datetime.fromtimestamp(timestamp, timezone.utc) - timedelta(days=retention_days)
+    current = {file["id"] for file in files(project)}
+    for identifier in identifiers:
+        directory = path(project, identifier)
+        for target in directory.glob("*.sqlite3"):
             try:
                 day = datetime.strptime(target.stem, "%Y-%m-%d").replace(tzinfo=timezone.utc)
             except ValueError:
                 continue
-            if day + timedelta(days=1) > cutoff or (self.repository and self.repository.path == target):
+            if day + timedelta(days=1) > cutoff:
                 continue
             try:
                 target.unlink()
@@ -100,6 +106,11 @@ class DailyArchive:
                 # A historical query or backup can hold the file open on Windows.
                 # Retention will retry on the next pass.
                 continue
+        if identifier not in current:
+            try:
+                directory.rmdir()   # only when nothing is left in it
+            except OSError:
+                pass
 
 
 def logs(project):

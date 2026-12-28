@@ -106,7 +106,7 @@ def test_runtime_is_an_independent_snapshot_and_editor_stays_editable(studio):
     model = runtime_window.runtime
     assert runtime_window.close()
     assert window.runtime_window is None
-    assert not model._thread.is_alive()
+    assert not model._threads()
     assert window.isVisible()
     window.start_runtime()
     assert len(window.runtime_window.scene.items()) == 15
