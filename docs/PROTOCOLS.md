@@ -34,7 +34,7 @@ Las escrituras pendientes de una conexión caída se descartan y no se repiten a
 | Siemens S7 | Un tramo de un DB, hasta el PDU negociado menos 18 bytes (222 o 462 bytes) | Hasta 32 bytes, configurable de 0 a 200 |
 | Modbus TCP y RTU | Un tramo de un área de un esclavo, hasta 125 registros o 2000 bits | Ninguno por defecto, configurable hasta 100 registros o bits |
 | TwinCAT ADS | Hasta 500 variables, estén donde estén (*sum read*) | No aplica |
-| OPC UA | Hasta 500 nodos, o los que admita el servidor | No aplica |
+| OPC UA | Hasta 500 nodos, o los que publique el servidor en `OperationLimits`; si rechaza ese tamaño sin haberlo anunciado, se reduce a la mitad hasta que lo acepte y se recuerda | No aplica |
 | Serie / TCP en bruto | Cada variable «Petición y respuesta» es una petición; el resto no envía nada | No aplica |
 
 Para reducir peticiones en S7 y Modbus, coloca juntos en la memoria del PLC los datos que se leen juntos. `connectors.read_plan(conexión, variables)` calcula sin conectar cuántas peticiones por ciclo salen y por qué se parten (otra zona, hueco o límite de tamaño).
@@ -45,6 +45,7 @@ Para reducir peticiones en S7 y Modbus, coloca juntos en la memoria del PLC los 
 - Después, cada dirección rechazada en medio de un bloque cuesta una petición más por ciclo. Lo mismo un hueco que el equipo no deja leer.
 - Lo rechazado se vuelve a probar a los 5, 10, 20, 40 y luego cada 60 s: si amplías el DB, se recupera solo.
 - Un fallo de enlace, un equipo ocupado o un esclavo que no responde nunca dividen un bloque.
+- La excepción Modbus 4 (fallo del equipo) es ambigua: algunos equipos la devuelven ante un registro que no existe. Se busca igual, con el mismo límite de 16 peticiones. Si algún tramo se lee, la culpa es de la dirección. Si fallan todos, es del equipo: el bloque pasa a *bad* entero, se le hace una sola petición por ciclo y la búsqueda no se repite hasta 5, 10… 60 s después. Con tantas direcciones inexistentes que ninguno de los tramos probados se lea, el bloque también cuenta como avería: separa esas variables o corrige sus direcciones.
 
 ADS y OPC UA no lo necesitan: su respuesta trae un resultado por variable. Un símbolo ADS que no existe se vuelve a buscar cada 10 s.
 
@@ -87,7 +88,9 @@ No es una CPU Siemens: sirve para probar el adaptador de punta a punta.
 
 Usa `pyModbusTCP` (extra `modbus`). Coils y discrete inputs son bits; holding e input registers, registros de 16 bits. Codificaciones uint16, int16, uint32, int32, float32 y float64, con orden de bytes y de registros configurable. Los offsets son **base 0**: el holding register documentado como 40001 es el offset 0. Las áreas de entrada no admiten escritura. No hay cadenas, arrays ni bits dentro de registros.
 
-Las lecturas se agrupan (funciones 1 a 4). Los coils se escriben con la función 5 y los registros con la 16. Las excepciones 2 (dirección) y 3 (valor) afectan solo a la variable; las demás, como 6 (ocupado) u 11 (el equipo detrás de la pasarela no responde), a las variables de esa petición.
+Las lecturas se agrupan (funciones 1 a 4). Los coils se escriben con la función 5 y los registros con la 16. Las excepciones 2 (dirección) y 3 (valor) afectan solo a la variable; la 4 se trata como explica [Lecturas agrupadas](#lecturas-agrupadas); las demás, como 6 (ocupado) u 11 (el equipo detrás de la pasarela no responde), a las variables de esa petición.
+
+**Equipos que cierran la conexión por inactividad.** Si el equipo cerró la conexión entre dos ciclos lentos, abSCADA la reabre y repite la lectura una vez, sin marcar datos malos ni contar una reconexión. Una **orden nunca se repite**: si la conexión se corta al enviarla, falla y no se sabe si el equipo la aplicó; compruébalo en la lectura. Para evitarlo, con un equipo que ya ha cerrado conexiones inactivas se abre una nueva antes de enviar. Modbus RTU por conversor TCP también reabre, antes de enviar la petición.
 
 ## Puerto serie
 
@@ -177,6 +180,7 @@ Sin notificaciones ADS, WSTRING, arrays completos ni tipos de fecha. ADS no tien
 
 - **Seguridad**: Basic256Sha256 con firma y cifrado por defecto. Aes256-Sha256-RsaPss, Aes128-Sha256-RsaOaep y «solo firma» son opcionales; «Sin seguridad», solo para pruebas.
 - **Certificados**: cada proyecto crea el suyo en `pki/own` con el URI `urn:abscada:<carpeta>:client`. El certificado del servidor solo se acepta si está en `pki/trusted`: el primer intento lo deja en `pki/rejected` y falla mostrando su huella. Se acepta en **Proyecto → Certificados OPC UA**. Renombrar la carpeta del proyecto cambia el URI y genera un certificado nuevo que el PLC tendrá que aceptar otra vez.
+- **Caducidad**: los certificados del proyecto duran 5 años y **no se renuevan solos**, porque los demás equipos dejarían de confiar en el proyecto. Desde 90 días antes se avisa una vez al día en el registro de la aplicación y, para el del servidor, también en la auditoría (`opcua_certificate_expiring`). Procedimiento en [HARDENING.md](HARDENING.md#renovar-un-certificado-opc-ua).
 - **Credenciales**: el usuario va en la conexión y la contraseña en `secrets.json` del proyecto, codificada pero **no cifrada** (botón **Contraseña…**).
 
 Cada conexión lee por polling: aún no hay suscripciones ni explorador de nodos. La sesión se mantiene viva entre ciclos con una lectura pequeña, porque muchos servidores la cierran tras 30 s sin actividad. El **servidor OPC UA** propio de abSCADA se describe en [PROJECT_FORMAT.md](PROJECT_FORMAT.md#servidor-opc-ua).
