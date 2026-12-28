@@ -86,8 +86,10 @@ class VersionDialog(EditorDialog):
     def initialize(self):
         try:
             if not self.host.save_project(): return
-            ProjectGit(self.host.project).initialize(); self.refresh()
+            ProjectGit(self.host.project).prepare(); self.host.commit_version(tr('Proyecto inicial'))
+            self.host.wait_for_version(); self.refresh()
         except Exception as exc: self.host.error(exc)
 
     def save(self):
-        self.host.save_project(); self.refresh()
+        if self.host.save_project(): self.host.wait_for_version()
+        self.refresh()
