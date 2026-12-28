@@ -34,13 +34,15 @@ class ScriptSyntaxError(ValueError):
 
 
 def validate_scripts(project):
+    from .validation import located
     for name, source in project.scripts.items():
-        if not re.fullmatch(r'[A-Za-z0-9_-]+', name) or not isinstance(source, str):
-            raise ValueError(tr('Nombre o contenido de script inválido'))
-        try:
-            compile(source, f'scripts/{name}.py', 'exec')
-        except SyntaxError as exc:
-            raise ScriptSyntaxError(name, exc.lineno, exc.msg) from exc
+        with located(f'scripts/{name}.py'):
+            if not re.fullmatch(r'[A-Za-z0-9_-]+', name) or not isinstance(source, str):
+                raise ValueError(tr('Nombre o contenido de script inválido'))
+            try:
+                compile(source, f'scripts/{name}.py', 'exec')
+            except SyntaxError as exc:
+                raise ScriptSyntaxError(name, exc.lineno, exc.msg) from exc
     def references(items):
         if not isinstance(items, list) or any(not isinstance(n, str) or n not in project.scripts for n in items):
             raise ValueError(tr('Referencia a script inexistente'))

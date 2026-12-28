@@ -21,15 +21,6 @@ def screen_size(project):
     return defaults.get("width", DEFAULT_SIZE[0]), defaults.get("height", DEFAULT_SIZE[1])
 
 
-def validate_settings(project):
-    defaults = project.manifest.get("screen_defaults", {})
-    if not isinstance(defaults, dict) or set(defaults) - {"width", "height"}:
-        raise ValueError(tr("screen_defaults admite width y height"))
-    for value in defaults.values():
-        if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 10000:
-            raise ValueError(tr("El tamaño de las pantallas nuevas debe estar entre 1 y 10000 px"))
-
-
 def scale_screens(project, width, height, names):
     """Resize screens to a new canvas size, scaling the position and size of their elements."""
     for name in names:

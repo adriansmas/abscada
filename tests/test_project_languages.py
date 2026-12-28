@@ -153,11 +153,14 @@ def test_historic_messages_and_trends_follow_language(bilingual):
     runtime = Runtime(bilingual)
     alarm = AlarmViewer(bilingual, runtime)
     trend = TrendViewer(bilingual, bilingual.trends['trend'], runtime)
+    def stored(**fields):   # a row as the archive returns it
+        return dict(dict(id=1, category='process', priority=500, tag='Level', entered_at=1.0, returned_at=None, ack_at=None,
+                         ack_by=None, ack_required=1, value='90'), **fields)
     try:
-        alarm.rows = [dict(alarm_id='high', message='Old saved Spanish text')]
+        alarm.rows = [stored(alarm_id='high', message='Old saved Spanish text')]
         runtime.set_language('en')
         assert alarm.translated_rows()[0]['message'] == 'High temperature'
-        alarm.rows = [dict(alarm_id='removed', message='{"es":"Retirada","en":"Removed"}')]
+        alarm.rows = [stored(alarm_id='removed', message='{"es":"Retirada","en":"Removed"}')]
         assert alarm.translated_rows()[0]['message'] == 'Removed'
         trend.poll()
         assert trend.chart.title() == 'Temperatures'

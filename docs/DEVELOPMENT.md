@@ -29,14 +29,16 @@ Monolito modular. El dominio y las comunicaciones no importan Qt; los adaptadore
 
 | Módulos | Responsabilidad |
 | --- | --- |
-| `project`, `project_storage`, `validation`, `versioning` | Carga, validación, guardado con recuperación y versiones Git |
-| `connectors`, `protocol_definition`, `modbus`, `modbus_rtu`, `serial_link`, `serial_ascii`, `ads`, `opcua` | Transporte y esquemas de conexión y enlace (S7 está en `connectors`; `serial_link` es el puerto serie o TCP en bruto común) |
+| `project`, `variable_links`, `structures` | Modelo del proyecto, enlaces y tipos |
+| `project_documents`, `project_storage`, `versioning` | Inventario de documentos, lectura y guardado como una transacción, versiones Git |
+| `project_validation`, `screen_validation`, `operational_config`, `validation` | Reglas del proyecto por dominios y nombres de archivo |
+| `connectors`, `protocol_definition`, `block_reads`, `modbus`, `modbus_rtu`, `serial_link`, `serial_ascii`, `ads`, `opcua` | Transporte y esquemas de conexión y enlace (S7 está en `connectors`; `serial_link` es el puerto serie o TCP en bruto común; `block_reads` planifica y divide los bloques de S7 y Modbus) |
 | `runtime` | Punto de entrada: variables, órdenes, arranque y parada de los servicios |
 | `tag_store` | Muestras y secuencia única de cambios; suscripciones |
 | `acquisition` | Un trabajador por conexión: sesiones, órdenes, ciclos y métricas |
 | `operations`, `alarms` | Motor de alarmas en memoria y escritor de alarmas y auditoría |
 | `recorder`, `recording`, `storage` | Registro cíclico, ficheros diarios, esquema SQLite y consultas |
-| `security`, `pki`, `opcua_server` | Usuarios y roles, certificados y servidor OPC UA |
+| `security`, `pki`, `opcua_server`, `opcua_service` | Usuarios y roles, certificados y servidor OPC UA (`opcua_service` separa lo que se publica de las órdenes de los clientes) |
 | `scripting`, `script_runner` | Cola de eventos y proceso Python por ejecución |
 | `ui`, `studio_shell`, `graphics`, `graphic_properties`, `*_editor` | Studio |
 | `runtime_window`, `screen_container`, `operation_windows`, `viewers` | Runtime |
@@ -50,7 +52,7 @@ Monolito modular. El dominio y las comunicaciones no importan Qt; los adaptadore
 - **Inserciones agrupadas.** `sqlite3` suelta el bloqueo del intérprete en cada fila, también con `executemany`; con hilos de adquisición ocupados recuperarlo cuesta milisegundos. Usa `storage.insert_rows` para más de unas pocas filas.
 - **Órdenes.** `Runtime.write` lanza `OrderRejected` si no se admite; `Runtime.refusal(nombre)` da el motivo sin ordenar nada. La orden lleva el número de sesión de su conexión y se comprueba otra vez antes de enviarla. No se admite sin una lectura válida; si el equipo rechazó la dirección (`AddressError`) el motivo es ese. `Runtime.release` solo exige conexión y es para soltar pulsadores.
 - **Bloqueo del proyecto.** `Runtime.stop` lo suelta cuando no queda ningún hilo de comunicaciones o archivo; si alguno no termina a tiempo, lo suelta un supervisor cuando acaba.
-- Una escritura valida tipo, permiso y calidad y entra en la cola de su conexión. Las acciones de la interfaz pasan por `Runtime.write`; nunca llaman a una conexión desde un evento Qt.
+- Las acciones de la interfaz pasan por `Runtime.write`; nunca llaman a una conexión desde un evento Qt.
 - `Operations` es el único escritor de alarmas y auditoría, y `Recorder` el de los registros. Un bloqueo de archivo impide dos Runtime sobre el mismo proyecto.
 - Studio y Prueba visual usan el mismo renderizador que Runtime, sin adquisición.
 - Los simuladores de `tools/plc_simulators/` corren siempre en otro proceso; Runtime no los importa. Viajan dentro del `.exe` (`abscada --simulador <id>`).
@@ -68,15 +70,30 @@ Monolito modular. El dominio y las comunicaciones no importan Qt; los adaptadore
 
 `Subscription.read()` devuelve y retira lo acumulado: `items` (cada uno con `sequence`, `name` y `sample`, por orden), `lost` y `gap`. La primera lectura empieza con la muestra actual de cada variable. Si se llena, conserva lo ya guardado, cuenta en `lost` lo que no cupo y termina con la muestra actual de las variables afectadas, desde el índice `gap`: entre `items[gap-1]` e `items[gap]` falta algo. Llama a `close()` al dejar de usarla.
 
+### Persistencia del proyecto
+
+`project_documents.DOCUMENTS` y `FOLDERS` son el único inventario de lo que es un proyecto. De él salen la carga, el guardado, la recuperación, la detección de cambios externos y las bajas en Git. Para añadir un documento basta con declararlo ahí (y con `omit` si solo se escribe cuando difiere de su valor por defecto) y añadir su atributo a `Project`.
+
+- Un guardado prepara las copias y publica un diario en `.abscada-save-<revisión>/`; desde ese momento está decidido. El nombre del diario es la fase: `commit.json` (completar) o `rollback.json` (deshacer). El detalle está en `project_storage.py`.
+- Quien escribe tiene el bloqueo del sistema operativo. Quien lee no bloquea: comprueba que nada cambió mientras leía.
+- `Project.disk` guarda los bytes leídos o escritos por última vez. Lo comparten todas las copias del proyecto (deshacer, borradores), porque describe la carpeta y no el modelo.
+- `tests/crash_driver.py` mata un proceso antes y después de cada operación de disco de un guardado, y otra vez en cada paso de su recuperación. Pásalo si cambias algo de esto.
+
+Las reglas nuevas van en el módulo de su dominio, dentro de `with located("documento.json"):`, que asocia el error a su archivo y convierte un dato con otra forma en un mensaje. `Project.tags()` recorre el modelo en cada llamada: el modelo son diccionarios que Studio modifica directamente, así que no hay un momento fiable para invalidar una caché. Quien lo necesite varias veces, que lo llame una y pase el resultado.
+
 ## Añadir un protocolo
 
 1. Crea un módulo con un adaptador que implemente `connect()`, `read(address, kind)`, `write(address, kind, value)` y `close()` (idempotente). Importa la biblioteca de red dentro de `connect()`, no al abrir Studio.
-2. Opcional, `prepare_reads(requests)` para agrupar lecturas: recibe `[(address, kind), ...]` tras conectar y devuelve funciones sin argumentos que leen un bloque y devuelven `{índice: valor}`. Ejemplo: el adaptador S7 y `read_groups` en `connectors.py`. Si un bloque falla solo por sus datos (un esclavo del bus que no responde), lanza `GroupError(índices, mensaje)` de `protocol_definition`: esas variables pasan a *bad* y la conexión sigue abierta (ejemplo: `modbus_rtu.py`).
+2. Opcional, `prepare_reads(requests)` para agrupar lecturas: recibe `[(address, kind), ...]` tras conectar y devuelve una lista fija de funciones sin argumentos; cada una devuelve `{índice: valor}` (contrato completo en `read_groups`, `connectors.py`). Las órdenes entran entre función y función: que ninguna haga muchas peticiones.
+   - Si el protocolo lee rangos de direcciones, usa `BlockReader` de `block_reads.py`: planifica, aísla las direcciones rechazadas y las reintenta. Solo hay que darle cómo leer un rango y cómo decodificar un valor.
+   - Errores (`protocol_definition`): `AddressError` si el equipo rechaza la dirección, `DeviceError` si no puede atender, `ValueRangeError` si el valor de una orden no cabe (usa `pack`). Cualquier otro es un fallo de la conexión. Un grupo entero que falla sin caer la conexión lanza `GroupError(índices, mensaje)`.
+   - `plan_reads(config, requests)`, método de clase: las mismas peticiones calculadas sin conectar, para `connectors.read_plan`.
+   - `transport_requests`: entero creciente con las peticiones enviadas al equipo desde que se creó el adaptador. Un adaptador nuevo (cada reconexión) empieza en 0.
 3. Publica `Factory.definition` como `ProtocolDefinition`: campos de conexión y de enlace con tipos, límites y etiquetas, normalización, validación, resumen y versión del enlace. Studio genera los formularios a partir de ella.
 4. Regístralo con `register("protocol_id", Factory)` y añade la dependencia como extra opcional.
 5. Prueba contra un servidor TCP real, incluidos fallos de conexión.
 
-No añadas condiciones por protocolo en `project.py` ni en el editor: todo pasa por la definición. Si cambia el formato de enlace, sube su versión y añade una migración probada. No hay descubrimiento automático de plugins.
+No añadas condiciones por protocolo en la validación del proyecto ni en el editor: todo pasa por la definición. Si cambia el formato de enlace, sube su versión y añade una migración probada. No hay descubrimiento automático de plugins.
 
 ## Añadir un elemento gráfico
 

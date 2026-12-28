@@ -1,13 +1,20 @@
 """Protocol adapters; called only from the runtime worker thread.
 
 An adapter offers connect(), read(address, kind), write(address, kind, value) and close().
-It may also offer prepare_reads(requests): see ``read_groups``.
+It may also offer:
+
+- ``prepare_reads(requests)``: grouped reads, see ``read_groups``.
+- ``plan_reads(config, requests)`` (class method): the same grouping without connecting, as
+  ``([PlannedRead, ...], [note, ...])``, see ``read_plan``.
+- ``transport_requests``: requests sent to the device since the adapter was created, reads,
+  writes and any other, as an increasing int. The difference between two moments is the real load.
 """
 from __future__ import annotations
 from dataclasses import dataclass
 import re
 import struct
-from .protocol_definition import AddressError, Field, GroupError, ProtocolDefinition
+from .block_reads import BlockReader, PlannedRead, ReadPlan, Span, describe_blocks, plan_blocks
+from .protocol_definition import AddressError, DeviceError, Field, ProtocolDefinition, pack
 from .i18n import tr
 
 
@@ -46,7 +53,7 @@ def _decode(a, data, start):
     position = a.offset - start
     if a.kind == "X":
         return bool(data[position] & (1 << a.bit))
-    return struct.unpack_from({"B": ">B", "W": ">h", "D": ">i", "R": ">f"}[a.kind], data, position)[0]
+    return struct.unpack_from(S7_FORMATS[a.kind], data, position)[0]
 
 
 # Smallest PDU a S7 CPU negotiates; python-snap7 answers (pdu_length - 18) data bytes per request.
@@ -56,75 +63,75 @@ S7_READ_OVERHEAD = 18
 S7_GAP = 32
 
 
-def plan_s7_reads(addresses, max_block, gap=0):
-    """Group S7 addresses into blocks of one DB.
+# Item codes of the CPU that blame the address: access denied, invalid address, data type not
+# supported or inconsistent, object does not exist.
+S7_ADDRESS_CODES = {0x03, 0x05, 0x06, 0x07, 0x0A}
+S7_FORMATS = {"B": ">B", "W": ">h", "D": ">i", "R": ">f"}
 
-    Returns ``[(db, start, size, [(index, address), ...]), ...]``. Overlapping or contiguous
-    ranges, or ranges separated by at most ``gap`` unrequested bytes, share a block while it
-    stays within ``max_block`` bytes; a value is never split.
-    """
-    spans = sorted(((a.db, a.offset, a.offset + a.size, index, a) for index, a in enumerate(addresses)),
-                   key=lambda s: s[:3])
-    blocks = []
-    for db, begin, end, index, a in spans:
-        last = blocks[-1] if blocks else None
-        if last and last[0] == db and begin <= last[2] + gap and max(end, last[2]) - last[1] <= max_block:
-            last[2] = max(end, last[2])
-            last[3].append((index, a))
-        else:
-            blocks.append([db, begin, end, [(index, a)]])
-    return [(db, begin, end - begin, members) for db, begin, end, members in blocks]
+
+def plan_s7(config, requests, pdu):
+    """``(addresses, blocks)``: the parsed addresses and the requests that read them."""
+    addresses = [parse_address(address, kind) for address, kind in requests]
+    spans = [Span(a.db, a.offset, a.offset + a.size, index) for index, a in enumerate(addresses)]
+    limit = max(4, pdu - S7_READ_OVERHEAD)
+    return addresses, plan_blocks(spans, lambda db: limit, int(config.get("gap_bytes", S7_GAP)))
+
+
+def s7_error(exc, message):
+    """What a python-snap7 exception means: the CPU answered with an item code, or the link failed."""
+    match = re.match(r"(?:Read|Write) operation failed.*\(0x([0-9a-f]{2})\)$", str(exc))
+    if match:
+        return (AddressError if int(match[1], 16) in S7_ADDRESS_CODES else DeviceError)(message)
+    if str(exc).startswith("Write operation failed"):
+        return AddressError(message)   # code in the header: S7-1200/1500 refusing a write
+    return None
 
 
 class S7:
     def __init__(self, config):
         self.config = config
         self.client = None
+        self.transport_requests = 0
 
     def connect(self):
         import snap7
         self.client = snap7.Client()
-        timeout = int(self.config.get("timeout_ms", 5000))
-        try:
-            from snap7.type import Parameter
-            for parameter in (Parameter.PingTimeout, Parameter.SendTimeout, Parameter.RecvTimeout):
-                self.client.set_param(parameter, timeout)
-        except Exception:
-            pass  # a client without these parameters keeps its own timeouts
         self.client.connect(self.config["host"], int(self.config.get("rack", 0)),
                             int(self.config.get("slot", 1)), int(self.config.get("port", 102)))
+        # python-snap7 connects with a fixed 5 s and ignores its own timeout parameters: the
+        # configured time applies to the open connection.
+        connection = self.client.connection
+        connection.timeout = int(self.config.get("timeout_ms", 5000)) / 1000
+        connection.socket.settimeout(connection.timeout)
 
     def read(self, address, kind):
         a = parse_address(address, kind)
         return _decode(a, self._db_read(a.db, a.offset, a.size), a.offset)
 
-    def max_block(self):
-        """Bytes per read that python-snap7 sends as a single request with the negotiated PDU."""
-        pdu = getattr(self.client, "pdu_length", 0) or S7_MIN_PDU
-        return max(4, pdu - S7_READ_OVERHEAD)
-
     def prepare_reads(self, requests):
-        """One read per block of contiguous bytes; bits of one byte are read once."""
-        addresses = [parse_address(address, kind) for address, kind in requests]
-        gap = int(self.config.get("gap_bytes", S7_GAP))
-        return [lambda db=db, start=start, size=size, members=members: self._read_block(db, start, size, members)
-                for db, start, size, members in plan_s7_reads(addresses, self.max_block(), gap)]
+        """One read per block of nearby bytes, as large as the negotiated PDU allows."""
+        addresses, blocks = plan_s7(self.config, requests, self.client.pdu_length or S7_MIN_PDU)
+        return BlockReader(blocks, self._db_read,
+                           lambda index, db, start, data: _decode(addresses[index], data, start)).groups()
 
-    def _read_block(self, db, start, size, members):
-        try:
-            data = self._db_read(db, start, size)
-        except AddressError as exc:
-            raise GroupError([index for index, _ in members], str(exc)) from None
-        return {index: _decode(a, data, start) for index, a in members}
+    @classmethod
+    def plan_reads(cls, config, requests):
+        _, blocks = plan_s7(config, requests, S7_MIN_PDU)
+        reads = describe_blocks(blocks, lambda block: f"DB{block.area} · {block.start}…{block.end - 1}",
+                                lambda db: tr("bytes"), int(config.get("gap_bytes", S7_GAP)))
+        notes = [tr("Calculado para el PDU más pequeño (240 bytes, S7-1200); con uno mayor pueden ser menos peticiones")] \
+            if any(block.split == "limit" for block in blocks) else []
+        return reads, notes
 
     def _db_read(self, db, start, size):
+        self.transport_requests += 1
         try:
             data = self.client.db_read(db, start, size)
         except Exception as exc:
-            # The CPU answered, but refuses this area (DB missing or too short, no access).
-            if str(exc).startswith("Read operation failed"):
-                raise AddressError(tr("DB{db}, byte {start}: {error}", db=db, start=start, error=exc)) from None
-            raise
+            error = s7_error(exc, tr("DB{db}, byte {start}: {error}", db=db, start=start, error=exc))
+            if error is None:
+                raise
+            raise error from None
         if len(data) != size:
             raise ConnectionError(tr("Respuesta S7 incompleta: DB{db}, byte {start}, {got} de {size} bytes",
                                      db=db, start=start, got=len(data), size=size))
@@ -132,18 +139,21 @@ class S7:
 
     def write(self, address, kind, value):
         a = parse_address(address, kind)
+        data = bytearray([1 if value else 0] if a.kind == "X" else
+                         pack(S7_FORMATS[a.kind], value, {"B": "BYTE", "W": "INT", "D": "DINT", "R": "REAL"}[a.kind]))
+        self.transport_requests += 1
         try:
             if a.kind == "X":
                 # One bit on its own: the PLC may change the other bits of the byte meanwhile.
                 from snap7.type import Area, WordLen
-                self.client.write_area(Area.DB, a.db, a.offset * 8 + a.bit, bytearray([1 if value else 0]), WordLen.Bit)
-                return
-            data = bytearray(struct.pack({"B": ">B", "W": ">h", "D": ">i", "R": ">f"}[a.kind], value))
-            self.client.db_write(a.db, a.offset, data)
+                self.client.write_area(Area.DB, a.db, a.offset * 8 + a.bit, data, WordLen.Bit)
+            else:
+                self.client.db_write(a.db, a.offset, data)
         except Exception as exc:
-            if str(exc).startswith("Write operation failed"):
-                raise AddressError(tr("DB{db}, byte {start}: {error}", db=a.db, start=a.offset, error=exc)) from None
-            raise
+            error = s7_error(exc, tr("DB{db}, byte {start}: {error}", db=a.db, start=a.offset, error=exc))
+            if error is None:
+                raise
+            raise error from None
 
     def close(self):
         if self.client:
@@ -211,9 +221,12 @@ def create(config, project_root=None):
 def read_groups(adapter, requests):
     """Reads for one acquisition cycle over ``requests`` = [(address, kind), ...].
 
-    Returns callables; each performs one read and returns {request index: value}. Adapters
-    with ``prepare_reads`` group requests themselves; the rest read one request per call.
-    Prepare once per connection and reuse every cycle.
+    Returns callables, always the same ones for the life of the connection: prepare once and
+    call them in order every cycle, or only some of them to read their variables again. Each
+    returns ``{request index: value | Exception | Uncertain}``. An index that is missing was not
+    read this time (its quality does not change). ``GroupError`` marks the whole group; any other
+    exception is a failure of the connection. Adapters with ``prepare_reads`` group the requests
+    themselves; the rest read one variable per call.
     """
     prepare = getattr(adapter, "prepare_reads", None)
     if prepare:
@@ -221,10 +234,26 @@ def read_groups(adapter, requests):
     def read(index, address, kind):
         try:
             return {index: adapter.read(address, kind)}
-        except AddressError as exc:
+        except (AddressError, DeviceError) as exc:
             return {index: exc}
     return [lambda index=index, address=address, kind=kind: read(index, address, kind)
             for index, (address, kind) in enumerate(requests)]
+
+
+def read_plan(connection, tags):
+    """Requests that ``connection`` will send every cycle for ``tags`` (``Project.tags()``) and why
+    they are not fewer. It does not connect; it uses the same planner as the acquisition.
+    An invalid binding raises ``ValueError``."""
+    names = [name for name, tag in tags.items() if (tag.get("binding") or {}).get("connection") == connection["id"]]
+    requests = [(tags[name]["binding"]["address"], tags[name]["type"]) for name in names]
+    plan = getattr(REGISTRY[connection["protocol"]], "plan_reads", None)
+    if plan:
+        reads, notes = plan(connection, requests)
+    else:
+        spec = definition(connection["protocol"])
+        reads, notes = [PlannedRead((index,), spec.describe(spec.validate_binding(address, kind, False), kind))
+                        for index, (address, kind) in enumerate(requests)], ()
+    return ReadPlan(tuple(names), tuple(reads), tuple(notes))
 
 
 def binding_summary(binding, connections, kind):

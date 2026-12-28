@@ -2,6 +2,7 @@
 import re
 from datetime import datetime, timezone, timedelta
 from .i18n import tr
+from .validation import is_reserved
 
 
 def files(project):
@@ -41,7 +42,7 @@ def assign(project, tag, file_id):
 def path(project, identifier, timestamp=None):
     if not isinstance(identifier, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", identifier):
         raise ValueError(tr("El ID del fichero solo admite letras, números, _ y -"))
-    if identifier.upper().split(".")[0] in {"CON", "PRN", "AUX", "NUL", *[f"COM{i}" for i in range(1, 10)], *[f"LPT{i}" for i in range(1, 10)]}:
+    if is_reserved(identifier):
         raise ValueError(tr("Nombre de fichero reservado"))
     directory = project.root / "runtime" / "records" / identifier
     if timestamp is None:
