@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QCheckBox, QDialog, QFileDialog, QHBoxLayout, QIn
 
 from . import __version__
 from .app_paths import documents_root, examples_root
-from .project_files import SUFFIX, is_project, locate, new_project_location
+from .project_files import SUFFIX, WORKING_FILES, is_project, locate, new_project_location
 from .i18n import tr
 
 MAX_RECENT = 10
@@ -50,7 +50,7 @@ def example_copy(folder):
     if not is_project(target):
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copytree(source, target, dirs_exist_ok=True,
-                        ignore=shutil.ignore_patterns("runtime", "pki", "__pycache__", ".git"))
+                        ignore=shutil.ignore_patterns("runtime", "pki", "__pycache__", ".git", *WORKING_FILES))
     root, manifest = locate(target)
     return root / manifest
 
