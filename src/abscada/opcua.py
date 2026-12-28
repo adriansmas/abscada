@@ -15,9 +15,13 @@ namespace URI form survives servers that reorder their namespace table.
 from __future__ import annotations
 
 import asyncio
+import math
 import re
+import threading
+import time
 
-from .protocol_definition import AddressError, Field, ProtocolDefinition, Uncertain
+from .block_reads import describe_chunks
+from .protocol_definition import AddressError, Field, ProtocolDefinition, Uncertain, pack
 from .i18n import tr
 
 SECURITY = (
@@ -57,13 +61,24 @@ DEFINITION = ProtocolDefinition(
     (Field("node", tr("NodeId"), 'ns=3;s="DB".Variable'),),
     normalize, check_binding, describe)
 
-_INTEGERS = {"SByte", "Byte", "Int16", "UInt16", "Int32", "UInt32", "Int64", "UInt64"}
+_INTEGERS = {"SByte": "b", "Byte": "B", "Int16": "h", "UInt16": "H", "Int32": "i", "UInt32": "I", "Int64": "q", "UInt64": "Q"}
+_REALS = {"Float": "f", "Double": "d"}
+# The namespace table is asked for again, at most this often, for a URI that is not in it.
+NAMESPACE_RETRY = 10
 # Nodes per Read request when the server does not say (OperationLimits/MaxNodesPerRead).
 READ_CHUNK = 500
 # Service results that concern the node, not the session: only that variable goes bad.
 NODE_ERRORS = {"BadNodeIdUnknown", "BadNodeIdInvalid", "BadAttributeIdInvalid", "BadNotReadable",
                "BadNotWritable", "BadUserAccessDenied", "BadTypeMismatch", "BadOutOfRange",
                "BadIndexRangeInvalid", "BadDataEncodingUnsupported", "BadWriteNotSupported"}
+
+
+async def _cancel_tasks():
+    """Finish what asyncua may leave running after a failed connection."""
+    tasks = [task for task in asyncio.all_tasks() if task is not asyncio.current_task()]
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
 
 
 class OpcUaClient:
@@ -76,19 +91,26 @@ class OpcUaClient:
         self.client = None
         self.nodes = {}
         self.types = {}
+        self.thread = self.keep = None
+        self.namespaces, self.namespaces_read = None, 0.0
+        self.transport_requests = 0
 
     def attach(self, project_root):
         self.root = project_root
 
-    # The worker thread owns a private event loop: no extra threads, and close() is synchronous.
+    # The event loop has its own thread: it keeps the session and the secure channel alive
+    # between cycles. A server may drop a session idle for 30 s, and a poll can be slower.
     def _run(self, coroutine, factor=2):
         timeout = self.config.get("timeout_ms", 4000) / 1000
-        return self.loop.run_until_complete(asyncio.wait_for(coroutine, timeout * factor))
+        self.transport_requests += 1
+        return asyncio.run_coroutine_threadsafe(asyncio.wait_for(coroutine, timeout * factor), self.loop).result()
 
     def connect(self):
         if self.root is None:
             raise RuntimeError(tr("Conector OPC UA sin carpeta de proyecto (certificados y contraseñas)"))
         self.loop = asyncio.new_event_loop()
+        self.thread = threading.Thread(target=self.loop.run_forever, name="abscada-opcua-client", daemon=True)
+        self.thread.start()
         try:
             self._run(self._connect())
         except BaseException:
@@ -137,6 +159,19 @@ class OpcUaClient:
                 cause = cause.__cause__ or cause.__context__
             raise cause or exc
         self.client = client
+        self.keep = asyncio.create_task(self._keep_session(client))
+
+    async def _keep_session(self, client):
+        """asyncua renews the channel but not the session: a small read before it expires."""
+        from asyncua import ua
+        state = client.get_node(ua.NodeId(ua.ObjectIds.Server_ServerStatus_State))
+        while True:
+            await asyncio.sleep(client.session_timeout / 3000)   # ms, as revised by the server
+            try:
+                await state.read_value()
+            except Exception:
+                return   # the next cycle finds the connection lost and reports it
+            self.transport_requests += 1
 
     def _node(self, address):
         from asyncua import ua
@@ -144,16 +179,26 @@ class OpcUaClient:
         if text not in self.nodes:
             if text.startswith("nsu="):
                 uri, _, identifier = text[4:].partition(";")
-                index = self._run(self.client.get_namespace_index(uri))
-                node_id = ua.NodeId.from_string(f"ns={index};{identifier}")
+                node_id = ua.NodeId.from_string(f"ns={self._namespace(uri)};{identifier}")
             else:
                 node_id = ua.NodeId.from_string(text)
             self.nodes[text] = self.client.get_node(node_id)
         return self.nodes[text]
 
+    def _namespace(self, uri):
+        """Index of a namespace, from one copy of the server's table for every variable."""
+        if self.namespaces is None or (uri not in self.namespaces and time.monotonic() - self.namespaces_read >= NAMESPACE_RETRY):
+            self.namespaces = self._run(self.client.get_namespace_array())
+            self.namespaces_read = time.monotonic()
+        if uri not in self.namespaces:
+            raise AddressError(tr("El servidor no tiene el espacio de nombres {uri}", uri=uri))
+        return self.namespaces.index(uri)
+
     def _node_error(self, exc):
         """An OPC UA error about the node itself (as AddressError), or None for the session."""
         from asyncua import ua
+        if isinstance(exc, AddressError):
+            return exc
         if isinstance(exc, ua.UaStatusCodeError):
             name = ua.StatusCode(exc.code).name if hasattr(exc, "code") else type(exc).__name__
             if name in NODE_ERRORS or type(exc).__name__ in NODE_ERRORS:
@@ -198,6 +243,13 @@ class OpcUaClient:
         return [lambda chunk=indices[start:start + limit]: self._read_many(requests, chunk)
                 for start in range(0, len(indices), limit)]
 
+    @classmethod
+    def plan_reads(cls, config, requests):
+        for address, kind in requests:
+            cls.definition.validate_binding(address, kind, False)
+        return describe_chunks(len(requests), READ_CHUNK, tr("servicio Read")), \
+            [tr("El servidor puede admitir menos nodos por petición")]
+
     def _read_many(self, requests, chunk):
         result, nodes = {}, []
         for index in chunk:
@@ -214,20 +266,28 @@ class OpcUaClient:
                 result[index] = self._value(data_value, requests[index][1])
         return result
 
-    def write(self, address, kind, value):
+    def _variant(self, address, kind, value):
+        """The value in the type of the node, asked to the server once."""
         from asyncua import ua
-        node = self._node(address)
         key = describe(address, kind)
         if key not in self.types:
-            self.types[key] = self._run(node.read_data_type_as_variant_type())
-        variant_type = self.types[key]
-        if variant_type.name in _INTEGERS:
+            self.types[key] = self._run(self._node(address).read_data_type_as_variant_type())
+        name = self.types[key].name
+        if name in _INTEGERS:
             value = int(value)
-        elif variant_type.name in {"Float", "Double"}:
+            pack("<" + _INTEGERS[name], value, name)
+        elif name in _REALS:
             value = float(value)
+            if math.isfinite(value):
+                pack("<" + _REALS[name], value, name)
+        return ua.Variant(value, self.types[key])
+
+    def write(self, address, kind, value):
+        from asyncua import ua
         # No timestamps: many servers (S7-1500 among them) reject writes that carry one.
         try:
-            self._run(node.write_data_value(ua.DataValue(ua.Variant(value, variant_type))))
+            variant = self._variant(address, kind, value)
+            self._run(self._node(address).write_data_value(ua.DataValue(variant)))
         except Exception as exc:
             error = self._node_error(exc)
             if error is None:
@@ -235,15 +295,19 @@ class OpcUaClient:
             raise error from None
 
     def close(self):
+        loop, self.loop = self.loop, None
+        client, self.client = self.client, None
+        self.nodes.clear()
+        if loop is None:
+            return
         try:
-            if self.client is not None and self.loop is not None:
-                try:
-                    self._run(self.client.disconnect(), factor=1)
-                except Exception:
-                    pass
+            if client is not None:
+                timeout = self.config.get("timeout_ms", 4000) / 1000
+                asyncio.run_coroutine_threadsafe(asyncio.wait_for(client.disconnect(), timeout), loop).result()
+        except Exception:
+            pass
         finally:
-            self.client = None
-            self.nodes.clear()
-            if self.loop is not None:
-                self.loop.close()
-                self.loop = None
+            asyncio.run_coroutine_threadsafe(_cancel_tasks(), loop).result()
+            loop.call_soon_threadsafe(loop.stop)
+            self.thread.join()
+            loop.close()

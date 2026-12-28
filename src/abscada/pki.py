@@ -22,6 +22,9 @@ from pathlib import Path
 from .i18n import tr
 
 PKI = ("own", "trusted", "rejected")
+# Rejected certificates kept for review. Anyone who reaches the port can present new ones: the
+# oldest make room, so nobody fills the disk of the station.
+REJECTED_MAX = 100
 
 
 def pki_root(project_root):
@@ -85,12 +88,11 @@ def ensure_own_certificate(project_root, uri, common_name, years=5):
         .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
         .sign(key, hashes.SHA256())
     )
-    key_path.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL,
-                                           serialization.NoEncryption()))
-    try:
-        os.chmod(key_path, 0o600)
-    except OSError:
-        pass
+    # Readable only by its owner from the first byte.
+    key_path.unlink(missing_ok=True)
+    with open(os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600), "wb") as file:
+        file.write(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL,
+                                     serialization.NoEncryption()))
     certificate_path.write_bytes(certificate.public_bytes(serialization.Encoding.DER))
     return certificate_path, key_path
 
@@ -108,6 +110,8 @@ def is_trusted(project_root, der: bytes) -> bool:
 def reject(project_root, der: bytes) -> Path:
     path = folder(project_root, "rejected") / f"{fingerprint(der)}.der"
     if not path.exists():
+        for old in sorted(path.parent.glob("*.der"), key=lambda p: p.stat().st_mtime)[:-(REJECTED_MAX - 1)]:
+            old.unlink(missing_ok=True)
         path.write_bytes(der)
     return path
 
