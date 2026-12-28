@@ -23,7 +23,8 @@ class Device:
         self.server.listen()
         self.port = self.server.getsockname()[1]
         self.stopped = threading.Event()
-        threading.Thread(target=self.accept, daemon=True).start()
+        self.accepting = threading.Thread(target=self.accept, daemon=True)
+        self.accepting.start()
 
     def accept(self):
         while not self.stopped.is_set():
@@ -52,16 +53,23 @@ class Device:
 
     def stop(self):
         self.stopped.set()
-        for sock in [self.server] + self.clients:
-            # On Linux close() alone does not drop a connection another thread is blocked reading.
-            try:
-                sock.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
-            try:
-                sock.close()
-            except OSError:
-                pass
+        self.drop(self.server)
+        # A connection being accepted right now is in the list only when that thread ends.
+        self.accepting.join(5)
+        for client in self.clients:
+            self.drop(client)
+
+    @staticmethod
+    def drop(sock):
+        # On Linux close() alone does not drop a connection another thread is blocked reading.
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        try:
+            sock.close()
+        except OSError:
+            pass
 
 
 def tcp(port, **extra):
