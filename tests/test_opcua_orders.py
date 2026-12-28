@@ -289,3 +289,48 @@ def test_value_never_read_and_value_beyond_int64(plant):
         asyncio.run(early())
     finally:
         second.stop()
+
+
+def test_runtime_goes_on_when_the_server_breaks_down(plant, monkeypatch, caplog):
+    runtime, server = plant.runtime, plant.runtime.opcua
+
+    async def broken(self):
+        raise RuntimeError("avería simulada")
+    monkeypatch.setattr("abscada.opcua_service.Publisher.publish_changes", broken)
+    server.thread.join(10)
+    assert not server.thread.is_alive() and "avería simulada" in server.error
+    assert any("OPC UA server stopped" in record.message for record in caplog.records)
+    archive = ArchiveReader(database_path(plant.project))
+    wait_for(lambda: archive.query("SELECT 1 FROM audit WHERE action='opcua_server_failed' AND detail LIKE '%avería%'"))
+    # Acquisition, orders and alarms do not depend on it.
+    plant.device.values[2] = 5
+    wait_for(lambda: runtime.sample("Beat").value == 5)
+    runtime.write("Setpoint", 33).result(3)
+    wait_for(lambda: runtime.sample("Setpoint").value == 33)
+    runtime.write("Level", 90.0)
+    wait_for(lambda: archive.query("SELECT 1 FROM audit WHERE action='write_requested' AND target='Level'"))
+    runtime.stop()                       # stops cleanly, and the port is free for the next start
+    monkeypatch.undo()
+    monkeypatch.setattr("abscada.runtime.create", lambda *_: plant.device)
+    again = Runtime(plant.project)
+    again.start()
+    try:
+        assert again.opcua.thread.is_alive() and not again.opcua.error
+    finally:
+        again.stop()
+
+
+def test_server_certificate_about_to_expire_is_audited(plant, monkeypatch):
+    from abscada import pki
+    plant.runtime.stop()
+    monkeypatch.setattr(pki, "_warned", {})
+    root = plant.project.root
+    pki.ensure_own_certificate(root, pki.application_uri(root, "server"), "x", years=0)
+    plant.project.opcua_server["security"] = ["Basic256Sha256_SignAndEncrypt"]
+    runtime = Runtime(plant.project)
+    runtime.start()
+    try:
+        archive = ArchiveReader(database_path(plant.project))
+        wait_for(lambda: archive.query("SELECT 1 FROM audit WHERE action='opcua_certificate_expiring'"))
+    finally:
+        runtime.stop()

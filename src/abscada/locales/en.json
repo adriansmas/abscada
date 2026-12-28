@@ -1534,5 +1534,9 @@
  "solo se puede escribir el valor": "only the value can be written",
  "no se puede escribir una parte del valor": "part of the value cannot be written",
  "no se puede escribir la calidad": "the quality cannot be written",
- "se esperaba un valor {type}": "a {type} value was expected"
+ "se esperaba un valor {type}": "a {type} value was expected",
+ "cliente": "client",
+ "servidor": "server",
+ "El certificado OPC UA de {role} caducó el {date}: renuévalo y acéptalo en los demás equipos": "The OPC UA {role} certificate expired on {date}: renew it and trust it on the other devices",
+ "El certificado OPC UA de {role} caduca el {date} (quedan {days} días): planifica su renovación": "The OPC UA {role} certificate expires on {date} ({days} days left): plan its renewal"
 }

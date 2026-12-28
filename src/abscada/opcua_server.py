@@ -104,7 +104,8 @@ class OpcUaServer:
         uri = pki.application_uri(project.root, "server")
         await server.set_application_uri(uri)
         policies = [getattr(ua.SecurityPolicyType, "NoSecurity" if p == "None" else p) for p in self.config["security"]]
-        if any(p != "None" for p in self.config["security"]):
+        certified = any(p != "None" for p in self.config["security"])
+        if certified:
             certificate, key = pki.ensure_own_certificate(project.root, uri, "abSCADA server")
             await server.load_certificate(str(certificate))
             await server.load_private_key(str(key))
@@ -135,6 +136,9 @@ class OpcUaServer:
             self.ready.set()
             while not self.stopping.is_set():
                 await publisher.publish_changes()
+                expiry = pki.warn_expiring(project.root, "server") if certified else ""
+                if expiry:
+                    self.runtime.audit("opcua_certificate_expiring", uri, detail=expiry)
                 try:
                     await asyncio.wait_for(self.stopping.wait(), UPDATE_SECONDS)
                 except asyncio.TimeoutError:

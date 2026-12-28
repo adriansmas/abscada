@@ -14,17 +14,26 @@ from __future__ import annotations
 
 import datetime
 import hashlib
+import logging
 import os
 import re
 import shutil
 import socket
+import time
 from pathlib import Path
 from .i18n import tr
+
+log = logging.getLogger("abscada.pki")
 
 PKI = ("own", "trusted", "rejected")
 # Rejected certificates kept for review. Anyone who reaches the port can present new ones: the
 # oldest make room, so nobody fills the disk of the station.
 REJECTED_MAX = 100
+# The project's certificates are announced this long before they expire. They are never renewed
+# on their own: every PLC and client would stop trusting the project at once.
+EXPIRY_NOTICE_DAYS = 90
+_WARN_EVERY = 24 * 3600
+_warned = {}
 
 
 def pki_root(project_root):
@@ -95,6 +104,61 @@ def ensure_own_certificate(project_root, uri, common_name, years=5):
                                      serialization.NoEncryption()))
     certificate_path.write_bytes(certificate.public_bytes(serialization.Encoding.DER))
     return certificate_path, key_path
+
+
+def own_certificates(project_root, now=None):
+    """The project's certificates, as ``describe`` plus ``role`` ("client" or "server"),
+    ``path``, ``days_left`` (negative once expired) and ``expiring`` (to be renewed)."""
+    from cryptography import x509
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    result = []
+    for path in sorted((pki_root(project_root) / "own").glob("*.der")):
+        der = path.read_bytes()
+        days = (x509.load_der_x509_certificate(der).not_valid_after_utc - now).days
+        result.append(dict(describe(der), role=path.stem, path=path, days_left=days, expiring=days < EXPIRY_NOTICE_DAYS))
+    return result
+
+
+def expiry_message(info):
+    """What to tell the operator about one of ``own_certificates``, or ""."""
+    if not info["expiring"]:
+        return ""
+    role = tr("cliente") if info["role"] == "client" else tr("servidor")
+    if info["days_left"] < 0:
+        return tr("El certificado OPC UA de {role} caducó el {date}: renuévalo y acéptalo en los demás equipos", role=role, date=info["valid_until"][:10])
+    return tr("El certificado OPC UA de {role} caduca el {date} (quedan {days} días): planifica su renovación",
+              role=role, date=info["valid_until"][:10], days=info["days_left"])
+
+
+def warn_expiring(project_root, role, now=None):
+    """Log the expiry of one certificate, once a day at most. Cheap enough to call in a loop.
+    Returns the message when it is time to give it, or ""."""
+    key = (str(project_root), role)
+    if key in _warned and time.monotonic() - _warned[key] < _WARN_EVERY:
+        return ""
+    _warned[key] = time.monotonic()
+    message = next((expiry_message(info) for info in own_certificates(project_root, now) if info["role"] == role), "")
+    if message:
+        log.warning("%s", message)
+    return message
+
+
+def renew_own_certificate(project_root, role):
+    """Replace the certificate of one role ("client" or "server") by a new one with the same
+    application URI, on request of an administrator and with the project stopped. The old pair
+    is kept in pki/own/previous. The other devices must trust the new one before it works."""
+    if role not in ("client", "server"):
+        raise ValueError(role)
+    own = pki_root(project_root) / "own"
+    previous = own / "previous"
+    for suffix in (".der", ".pem"):
+        path = own / (role + suffix)
+        if path.exists():
+            previous.mkdir(parents=True, exist_ok=True)
+            os.replace(path, previous / path.name)
+    _warned.pop((str(project_root), role), None)
+    certificate, _ = ensure_own_certificate(project_root, application_uri(project_root, role), f"abSCADA {role}")
+    return certificate
 
 
 def folder(project_root, name):

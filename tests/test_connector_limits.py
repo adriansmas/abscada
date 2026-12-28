@@ -292,6 +292,129 @@ def test_rtu_read_rejects_the_answer_to_another_function():
         device.stop()
 
 
+# -- devices that close idle connections -------------------------------------
+class IdleModbus:
+    """Modbus TCP device; ``hang_up()`` closes its connections as an idle timer would."""
+
+    def __init__(self):
+        self.requests, self.mute = [], False
+        self.device = Device(self.handle)
+
+    def handle(self, data, send):
+        self.requests.append(data[7])
+        if self.mute:
+            self.hang_up()
+        elif data[7] == 3:
+            send(data[:4] + b"\x00\x05" + data[6:8] + b"\x02\x00\x2a")
+        else:
+            send(data[:4] + b"\x00\x06" + data[6:12])
+
+    def hang_up(self):
+        while self.device.clients:
+            client = self.device.clients.pop()
+            try:
+                client.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+
+REGISTER = dict(offset=0, encoding="int16")
+
+
+@pytest.fixture
+def idle_modbus():
+    plc = IdleModbus()
+    adapter = ModbusTCP(dict(host="127.0.0.1", port=plc.device.port, timeout_ms=2000))
+    adapter.connect()
+    yield plc, adapter
+    adapter.close()
+    plc.device.stop()
+
+
+def test_modbus_reads_again_after_an_idle_close(idle_modbus):
+    plc, adapter = idle_modbus
+    read, = read_groups(adapter, [(REGISTER, "int")])
+    for _ in range(3):
+        assert read() == {0: 42}
+        plc.hang_up()
+    assert read() == {0: 42}
+    plc.device.stop()                      # gone for good: reported, not retried for ever
+    with pytest.raises(ConnectionError):
+        read()
+
+
+def test_modbus_never_repeats_an_order(idle_modbus):
+    plc, adapter = idle_modbus
+    adapter.read(REGISTER, "int")
+    plc.mute, before = True, len(plc.requests)
+    with pytest.raises(ConnectionError):
+        adapter.write(REGISTER, "int", 7)     # received, and the connection cut without an answer
+    assert plc.requests[before:] == [16]
+
+
+def test_modbus_opens_before_an_order_if_the_device_closes_idle_connections(idle_modbus, monkeypatch):
+    plc, adapter = idle_modbus
+    adapter.read(REGISTER, "int")
+    plc.hang_up()
+    adapter.read(REGISTER, "int")             # learnt here
+    plc.hang_up()
+    monkeypatch.setattr("abscada.modbus.IDLE_SECONDS", -1)
+    before = len(plc.requests)
+    adapter.write(REGISTER, "int", 7)
+    assert plc.requests[before:] == [16]
+
+
+def test_runtime_does_not_notice_an_idle_close(tmp_path):
+    plc = IdleModbus()
+    connection = dict(id="plc", protocol="modbus_tcp", host="127.0.0.1", port=plc.device.port, poll_ms=50, timeout_ms=2000)
+    tag = dict(name="V", type="int", initial=0, writable=True, binding=dict(
+        connection="plc", version=1, address=dict(area="holding_registers", offset=0, encoding="int16")))
+    project = Project(tmp_path, dict(schema_version=1, name="Lento", startup_screen="main"), {}, [tag], [connection],
+                      {"main": dict(width=100, height=100, elements=[])}, {})
+    project.validate()
+    runtime = Runtime(project)
+    runtime.start()
+    try:
+        wait_for(lambda: runtime.sample("V").quality == "good")
+        revision, first = runtime.revision, runtime.sample("V")
+        for _ in range(3):
+            seen = len(plc.requests)
+            plc.hang_up()
+            wait_for(lambda: len(plc.requests) >= seen + 2)
+        assert runtime.revision == revision and runtime.sample("V") is first
+        assert runtime.diagnostics()["plc"]["reconnects"] == 0
+    finally:
+        runtime.stop()
+        plc.device.stop()
+
+
+def test_rtu_converter_that_closes_idle_connections():
+    received = []
+
+    def handle(data, send):
+        received.append(data[1])
+        send(frame(data[0], 3, b"\x02\x00\x2a") if data[1] == 3 else frame(data[0], data[1], data[2:6]))
+    device = Device(handle)
+    adapter = ModbusRTU(tcp(device.port, timeout_ms=2000))
+    adapter.connect()
+    address = dict(unit_id=1, offset=0, encoding="int16")
+
+    def hang_up():
+        device.clients.pop().shutdown(socket.SHUT_RDWR)
+        import select
+        assert select.select([adapter.link.socket], [], [], 5)[0]    # the close has arrived
+    try:
+        assert adapter.read(address, "int") == 42
+        hang_up()
+        assert adapter.read(address, "int") == 42
+        hang_up()
+        adapter.write(address, "int", 7)
+        assert received == [3, 3, 16]
+    finally:
+        adapter.close()
+        device.stop()
+
+
 # -- OPC UA client -----------------------------------------------------------
 @pytest.fixture
 def ua_server():
@@ -299,13 +422,27 @@ def ua_server():
     pytest.importorskip("asyncua")
     import asyncio
     from asyncua import Server, ua
-    ready, state = threading.Event(), {}
+    from asyncua.server.internal_server import InternalServer
+    from asyncua.server.internal_session import InternalSession
+    ready, state = threading.Event(), dict(most=None, reads=[])
+
+    class Session(InternalSession):
+        async def read(self, parameters):
+            if self.external and len(parameters.NodesToRead) > 1:
+                state["reads"].append(len(parameters.NodesToRead))
+                if state["most"] and state["reads"][-1] > state["most"]:
+                    raise ua.UaStatusCodeError(ua.StatusCodes.BadTooManyOperations)
+            return await super().read(parameters)
+
+    class Internal(InternalServer):
+        def create_session(self, name, user=None, external=False):
+            return Session(self, self.aspace, self.subscription_service, name, user=user, external=external)
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
 
     async def main():
-        server = Server()
+        server = Server(iserver=Internal())
         await server.init()
         server.set_endpoint(f"opc.tcp://127.0.0.1:{port}/x")
         server.set_security_policy([ua.SecurityPolicyType.NoSecurity])
@@ -314,6 +451,9 @@ def ua_server():
         for name, kind in (("b", ua.VariantType.Byte), ("f", ua.VariantType.Float)):
             node = await server.nodes.objects.add_variable_with_id(ua.NodeId(name, namespace), ua.QualifiedName(name, namespace), ua.Variant(1, kind))
             await node.set_writable()
+        limit = server.get_node(ua.NodeId(ua.ObjectIds.Server_ServerCapabilities_OperationLimits_MaxNodesPerRead))
+        state["publish"] = lambda number: asyncio.run_coroutine_threadsafe(
+            limit.write_value(number, ua.VariantType.UInt32), state["loop"]).result(5)
         state["stop"] = asyncio.Event()
         state["loop"] = asyncio.get_running_loop()
         async with server:
@@ -322,14 +462,14 @@ def ua_server():
     thread = threading.Thread(target=lambda: asyncio.run(main()), daemon=True)
     thread.start()
     assert ready.wait(20)
-    yield dict(id="ua", protocol="opcua", endpoint=f"opc.tcp://127.0.0.1:{port}/x", security="None", timeout_ms=3000)
+    yield dict(id="ua", protocol="opcua", endpoint=f"opc.tcp://127.0.0.1:{port}/x", security="None", timeout_ms=3000), state
     state["loop"].call_soon_threadsafe(state["stop"].set)
     thread.join(10)
 
 
 @pytest.fixture
 def ua_client(ua_server, tmp_path):
-    adapter = OpcUaClient(ua_server)
+    adapter = OpcUaClient(ua_server[0])
     adapter.attach(tmp_path)
     adapter.connect()
     yield adapter
@@ -358,24 +498,45 @@ def test_opcua_asks_for_the_namespaces_once(ua_client):
     requests = [(f"nsu=urn:planta;s={name}", "int") for name in ("b", *(f"x{n}" for n in range(20)))]
     requests += [(f"nsu=urn:otra;s=x{n}", "int") for n in range(20)]
     groups = read_groups(ua_client, requests)
-    for expected in (2, 1):    # namespace table and Read, then only Read
+    keep = ua_client.keep
+    keep.get_loop().call_soon_threadsafe(keep.cancel)   # its own reads do not count here
+    for expected in (1, 1):    # only Read: the namespace table was asked for while preparing
         before = ua_client.transport_requests
-        keep = ua_client.keep
-        keep.get_loop().call_soon_threadsafe(keep.cancel)   # its own reads do not count here
         values = groups[0]()
         assert ua_client.transport_requests - before == expected
         assert values[0] == 1 and all(isinstance(values[n], AddressError) for n in range(1, 41))
 
 
+@pytest.mark.parametrize("published,most,size", [(0, 7, 6), (7, 7, 7), (10000, 7, 6)], ids=["silent", "published", "wrong"])
+def test_opcua_reads_as_many_nodes_as_the_server_takes(ua_client, ua_server, published, most, size):
+    state = ua_server[1]
+    state["publish"](published)
+    state["most"] = most
+    groups = read_groups(ua_client, [("nsu=urn:planta;s=b", "int")] * 25)
+    for _ in range(2):    # the size is remembered: nothing is refused any more
+        state["reads"].clear()
+        values = {}
+        for read in groups:
+            values.update(read())
+        assert values == {n: 1 for n in range(25)}
+        assert max(state["reads"]) == size and len(groups) == -(-25 // size)
+    # The server is set to take even fewer while connected.
+    state["most"] = 3
+    values = {}
+    for read in groups:
+        values.update(read())
+    assert values == {n: 1 for n in range(25)} and ua_client.limit <= 3
+
+
 def test_opcua_client_leaves_no_thread_behind(ua_server, tmp_path):
-    adapter = OpcUaClient(ua_server)
+    adapter = OpcUaClient(ua_server[0])
     adapter.attach(tmp_path)
     adapter.connect()
     thread = adapter.thread
     adapter.close()
     adapter.close()
     assert not thread.is_alive()
-    adapter = OpcUaClient(dict(ua_server, endpoint=f"opc.tcp://127.0.0.1:{free_port()}/x"))
+    adapter = OpcUaClient(dict(ua_server[0], endpoint=f"opc.tcp://127.0.0.1:{free_port()}/x"))
     adapter.attach(tmp_path)
     with pytest.raises(Exception):
         adapter.connect()
@@ -391,6 +552,41 @@ def test_rejected_certificates_are_limited(tmp_path):
     newest = pki.reject(tmp_path, b"otro")
     left = set((tmp_path / "pki" / "rejected").glob("*.der"))
     assert len(left) == pki.REJECTED_MAX and newest in left and paths[0] not in left and paths[1] in left
+
+
+def certificate(root, role, years):
+    return pki.ensure_own_certificate(root, pki.application_uri(root, role), "x", years=years)[0]
+
+
+def test_own_certificates_announce_their_expiry_once_a_day(tmp_path, caplog, monkeypatch):
+    import datetime
+    now = datetime.datetime.now(datetime.timezone.utc)
+    certificate(tmp_path, "client", 1)
+    info, = pki.own_certificates(tmp_path)
+    assert info["role"] == "client" and not info["expiring"] and not pki.expiry_message(info)
+    assert pki.warn_expiring(tmp_path, "client") == "" and not caplog.records
+    clock = [time.monotonic() + 2 * 86400]
+    monkeypatch.setattr("abscada.pki.time.monotonic", lambda: clock[0])
+    soon = now + datetime.timedelta(days=300)
+    assert "quedan 6" in pki.warn_expiring(tmp_path, "client", soon)
+    assert pki.warn_expiring(tmp_path, "client", soon) == ""
+    clock[0] += 86401
+    assert "caducó" in pki.warn_expiring(tmp_path, "client", now + datetime.timedelta(days=400))
+    assert len(caplog.records) == 2
+    # Nobody renews it silently: the other devices trust this very certificate.
+    assert pki.own_certificates(tmp_path)[0]["fingerprint"] == info["fingerprint"]
+
+
+def test_renewing_keeps_the_identity_and_the_old_pair(tmp_path):
+    old = certificate(tmp_path, "server", 0).read_bytes()
+    before, = pki.own_certificates(tmp_path)
+    assert before["expiring"]
+    new = pki.renew_own_certificate(tmp_path, "server")
+    after, = pki.own_certificates(tmp_path)
+    assert after["uri"] == before["uri"] and after["fingerprint"] != before["fingerprint"] and not after["expiring"]
+    assert (new.parent / "previous" / "server.der").read_bytes() == old and (new.parent / "previous" / "server.pem").exists()
+    with pytest.raises(ValueError):
+        pki.renew_own_certificate(tmp_path, "../trusted/x")
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX permissions")

@@ -67,6 +67,8 @@ _REALS = {"Float": "f", "Double": "d"}
 NAMESPACE_RETRY = 10
 # Nodes per Read request when the server does not say (OperationLimits/MaxNodesPerRead).
 READ_CHUNK = 500
+# Answers of a server that takes fewer nodes per request than it was sent.
+TOO_MANY = {"BadTooManyOperations", "BadEncodingLimitsExceeded", "BadResponseTooLarge", "BadRequestTooLarge"}
 # Service results that concern the node, not the session: only that variable goes bad.
 NODE_ERRORS = {"BadNodeIdUnknown", "BadNodeIdInvalid", "BadAttributeIdInvalid", "BadNotReadable",
                "BadNotWritable", "BadUserAccessDenied", "BadTypeMismatch", "BadOutOfRange",
@@ -91,7 +93,9 @@ class OpcUaClient:
         self.client = None
         self.nodes = {}
         self.types = {}
+        self.limit = READ_CHUNK   # nodes per Read, learnt from the server
         self.thread = self.keep = None
+        self.certified = False    # the connection uses the certificate of the project
         self.namespaces, self.namespaces_read = None, 0.0
         self.transport_requests = 0
 
@@ -134,6 +138,7 @@ class OpcUaClient:
             policy = getattr(security_policies, "SecurityPolicy" + policy_name.replace("_", ""))
             mode = getattr(ua.MessageSecurityMode, mode_name)
             certificate, key = pki.ensure_own_certificate(self.root, client.application_uri, "abSCADA client")
+            self.certified = True
             root = self.root
 
             async def validate(certificate_object, _application):
@@ -164,8 +169,11 @@ class OpcUaClient:
     async def _keep_session(self, client):
         """asyncua renews the channel but not the session: a small read before it expires."""
         from asyncua import ua
+        from . import pki
         state = client.get_node(ua.NodeId(ua.ObjectIds.Server_ServerStatus_State))
         while True:
+            if self.certified:
+                pki.warn_expiring(self.root, "client")
             await asyncio.sleep(client.session_timeout / 3000)   # ms, as revised by the server
             try:
                 await state.read_value()
@@ -231,17 +239,20 @@ class OpcUaClient:
         return value
 
     def prepare_reads(self, requests):
-        """One Read service per chunk of nodes (as many as the server accepts per request)."""
-        limit = READ_CHUNK
+        """One Read service per chunk of nodes, as many as the server takes per request: what it
+        publishes in OperationLimits, or less if a first Read of that size is refused."""
+        from asyncua import ua
         try:
-            from asyncua import ua
-            limit = int(self._run(self.client.get_node(ua.NodeId(ua.ObjectIds.Server_ServerCapabilities_OperationLimits_MaxNodesPerRead)).read_value())) or READ_CHUNK
-        except Exception:
-            pass
-        limit = max(1, min(limit, READ_CHUNK))
+            limits = self.client.get_node(ua.NodeId(ua.ObjectIds.Server_ServerCapabilities_OperationLimits_MaxNodesPerRead))
+            published = int(self._run(limits.read_value()) or 0)
+        except (ua.UaStatusCodeError, TypeError, ValueError):
+            published = 0   # optional node
+        self.limit = min(published, READ_CHUNK) if published > 0 else READ_CHUNK
         indices = list(range(len(requests)))
-        return [lambda chunk=indices[start:start + limit]: self._read_many(requests, chunk)
-                for start in range(0, len(indices), limit)]
+        if len(indices) > 1:
+            self._read_many(requests, indices[:self.limit])
+        return [lambda chunk=indices[start:start + self.limit]: self._read_many(requests, chunk)
+                for start in range(0, len(indices), self.limit)]
 
     @classmethod
     def plan_reads(cls, config, requests):
@@ -260,10 +271,18 @@ class OpcUaClient:
                 if error is None:
                     raise
                 result[index] = error
-        if nodes:
-            values = self._run(self.client.read_attributes([node for _, node in nodes]))
-            for (index, _), data_value in zip(nodes, values):
+        while nodes:
+            asked = nodes[:self.limit]
+            try:
+                values = self._run(self.client.read_attributes([node for _, node in asked]))
+            except Exception as exc:
+                if len(asked) == 1 or type(exc).__name__ not in TOO_MANY:
+                    raise
+                self.limit = len(asked) // 2   # remembered for every request of the connection
+                continue
+            for (index, _), data_value in zip(asked, values):
                 result[index] = self._value(data_value, requests[index][1])
+            nodes = nodes[len(asked):]
         return result
 
     def _variant(self, address, kind, value):
