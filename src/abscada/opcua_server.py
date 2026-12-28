@@ -143,19 +143,20 @@ class OpcUaServer:
         variant = {"bool": ua.VariantType.Boolean, "int": ua.VariantType.Int64,
                    "float": ua.VariantType.Double, "string": ua.VariantType.String}
         self.types = {}
-        top = await server.nodes.objects.add_folder(ua.NodeId("abSCADA", self.namespace), "abSCADA")
+        ns = self.namespace
+        top = await server.nodes.objects.add_folder_with_id(ua.NodeId("abSCADA", ns), ua.QualifiedName("abSCADA", ns))
         folders = {"": top}
         for name, tag in sorted(self.runtime.tags.items()):
             parts = name.split(".")
             for depth in range(1, len(parts)):
                 path = ".".join(parts[:depth])
                 if path not in folders:
-                    folders[path] = await folders[".".join(parts[:depth - 1])].add_folder(
-                        ua.NodeId(path + "/", self.namespace), parts[depth - 1])
-            node_id = ua.NodeId(name, self.namespace)
+                    folders[path] = await folders[".".join(parts[:depth - 1])].add_folder_with_id(
+                        ua.NodeId(path + "/", ns), ua.QualifiedName(parts[depth - 1], ns))
+            node_id = ua.NodeId(name, ns)
             self.types[name] = variant[tag["type"]]
-            node = await folders[".".join(parts[:-1])].add_variable(
-                node_id, parts[-1], ua.Variant(tag["initial"], variant[tag["type"]]))
+            node = await folders[".".join(parts[:-1])].add_variable_with_id(
+                node_id, ua.QualifiedName(parts[-1], ns), ua.Variant(tag["initial"], variant[tag["type"]]))
             if tag.get("writable"):
                 await node.set_writable()
             self.nodes[name], self.by_node[node_id] = node_id, name
