@@ -34,6 +34,14 @@ def assignment(project, tag):
     return assignments(project).get(tag, "")
 
 
+def describe(project, file_id):
+    """Where a tag is recorded and how often, for the user."""
+    file = next((file for file in files(project) if file["id"] == file_id), None)
+    if file is None:
+        return tr("Solo tiempo real")
+    return tr("{name} · cada {seconds} s", name=file["name"], seconds=f"{file['interval_ms'] / 1000:g}")
+
+
 def assign(project, tag, file_id):
     migrate(project)
     if file_id and file_id not in {f["id"] for f in files(project)}:

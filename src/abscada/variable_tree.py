@@ -240,6 +240,10 @@ class VariableModel(QAbstractItemModel):
             child.id = 0
             self._forget_ids(child)
 
+    def filtered(self, query):
+        """The leaves that pass a filter (not empty)."""
+        return [path for paths in self.host.index.matching(query).values() for path in paths]
+
     def sync(self, query, types_changed=False):
         """Bring the rows up to date with the project and the filter. The new row must be out.
         Returns the nodes that are new for the view."""
@@ -248,10 +252,9 @@ class VariableModel(QAbstractItemModel):
         self.query = query
         if query:
             self.matches = {}
-            for paths in self.host.index.matching(query).values():
-                for path in paths:
-                    for _, level in segments(path):
-                        self.matches[level] = self.matches.get(level, 0) + 1
+            for path in self.filtered(query):
+                for _, level in segments(path):
+                    self.matches[level] = self.matches.get(level, 0) + 1
         else:
             self.matches = None
         shape = (query, self.types_version)
