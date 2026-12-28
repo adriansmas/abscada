@@ -410,7 +410,7 @@ def test_no_order_is_admitted_until_connected_and_read(plc):
     device.hold("connect"); device.hold("read")
     runtime.start()
     assert device.inside["connect"].wait(10)
-    for expected, step in (("no disponible", "connect"), ("lectura válida", "read")):
+    for expected, step in (("no disponible", "connect"), ("no se ha leído", "read")):
         assert device.inside[step].wait(10)
         assert not runtime.accepts_writes("Level") and expected in runtime.refusal("Level")
         with pytest.raises(ValueError, match=expected):
@@ -448,7 +448,7 @@ def test_an_order_belongs_to_the_session_that_admitted_it(plc):
     device, runtime = plc
     worker = runtime._workers["PLC"]
     worker.closed, worker.connected, worker.session, worker.adapter = False, True, 1, device
-    runtime.store.set_many([("Level", 10, "good", "")])
+    worker.group_of[0] = 0      # it has been read
     order = worker.admit("Level", 95)
     release = worker.admit("Level", 0, release=True)
     worker.session = 2       # reconnected and read again before serving the queue
@@ -800,21 +800,66 @@ def test_requests_are_the_ones_really_sent(grouped):
     assert runtime.diagnostics()["PLC"]["requests_total"] > total    # goes on over the reconnection
 
 
-def test_only_a_refused_address_is_taken_as_such(grouped):
-    from abscada.protocol_definition import AddressError, GroupError
+def test_an_order_needs_an_answer_of_the_device_not_a_good_value(grouped):
+    from abscada.protocol_definition import AddressError, GroupError, Uncertain
+    device, runtime = grouped
+    runtime.stop()
+    device.answers[1] = {1: 20}             # Level has never been answered in this session
+    runtime.start()
+    wait_for(lambda: runtime.accepts_writes("Normal"))
+    cycles(runtime)
+    assert "no se ha leído" in runtime.refusal("Level")
+    answers = [
+        ({0: float("nan"), 1: 20}, "bad", ""), ({0: "texto", 1: 20}, "bad", ""), ({0: None, 1: 20}, "bad", ""),
+        ({0: Uncertain(7, "sensor"), 1: 20}, "uncertain", ""), ({0: 5, 1: 20}, "good", ""),
+        (GroupError([0, 1], "el esclavo 2 no responde"), "bad", "última lectura ha fallado.*el esclavo 2"),
+        ({0: AddressError("no existe"), 1: 20}, "bad", "Dirección con error.*no existe"),
+        ({1: 20}, "bad", "Dirección con error"),        # not read this time: what was known stands
+        ({0: float("nan"), 1: 20}, "bad", "")]
+    for number, (answer, quality, refusal) in enumerate(answers):
+        device.answers[1] = answer
+        cycles(runtime)
+        assert runtime.sample("Level").quality == quality
+        assert bool(runtime.value_problem("Level")) == (quality != "good")
+        if refusal:
+            with pytest.raises(ValueError, match=refusal):
+                runtime.write("Level", number)
+            runtime.release("Level", number).result(5)       # stopping is always tried
+        else:
+            runtime.write("Level", number).result(5)
+        assert device.sent[-1] == number and runtime.diagnostics()["PLC"]["connected"]
+
+
+def test_an_answer_of_the_previous_session_admits_no_order(grouped):
     device, runtime = grouped
     wait_for(lambda: runtime.accepts_writes("Level"))
-    for fault, text in ((GroupError([0, 1], "el esclavo 2 no responde"), "lectura válida: el esclavo 2"),
-                        ({0: AddressError("no existe"), 1: 20}, "Dirección con error")):
-        device.answers[1] = fault
-        wait_for(lambda: text in runtime.refusal("Level"))
-        with pytest.raises(ValueError, match=text):
-            runtime.write("Level", 5)
-        runtime.release("Level", 0).result(5)       # stopping is always tried
-        assert runtime.diagnostics()["PLC"]["connected"]
-    assert device.sent == [0, 0]
-    device.answers[1] = {0: 10, 1: 20}
-    wait_for(lambda: runtime.accepts_writes("Level"))
+    device.answers[1] = {1: 20}
+    device.fail = "cable"
+    wait_for(lambda: not runtime.accepts_writes("Normal"))
+    device.fail = None
+    wait_for(lambda: runtime.accepts_writes("Normal"))
+    cycles(runtime)
+    assert "no se ha leído" in runtime.refusal("Level")
+
+
+def script_outcome(runtime, name):
+    """Run a script now; the messages of its failures."""
+    runtime.scripts.submit(name)
+    done = lambda: [row for row in runtime.scripts.diagnostics() if row["script"] == name]
+    wait_for(lambda: done())
+    return " ".join(row["message"] for row in done() if row["status"] == "error")
+
+
+def test_a_script_can_put_right_a_value_that_is_not_valid(grouped):
+    device, runtime = grouped
+    device.answers[1] = {0: float("nan"), 1: 20}
+    wait_for(lambda: runtime.accepts_writes("Level") and runtime.accepts_writes("Normal"))
+    runtime.project.scripts.update(fix="ctx.write('Level', 30)", step="ctx.write('Level', ctx.read('Level') + 1)")
+    outcome = script_outcome(runtime, "fix")
+    wait_for(lambda: device.sent == [30])
+    assert not outcome
+    assert "Level" in script_outcome(runtime, "step")     # it reads what is not valid
+    assert device.sent == [30]
 
 
 def test_the_connector_error_reaches_whoever_gave_the_order(grouped, monkeypatch):

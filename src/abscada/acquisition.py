@@ -1,8 +1,9 @@
 """One worker per connection: its client, its orders, its schedule and what it knows about itself.
 
 A connection goes through **sessions**: each time it connects a new one begins, with its own
-number, and no variable has a valid reading in it until it has been read. An order belongs to
-the session in which it was admitted. That is checked twice, when it is asked for and just
+number, and nothing is known of a variable in it until the device answers with its datum. That
+is what admits an order for it, whatever the datum: a NaN or a BOOL holding 2 are put right by
+writing. An order belongs to the session in which it was admitted. That is checked twice, when it is asked for and just
 before sending it, so an order given before a cut can never reach the equipment afterwards.
 """
 from __future__ import annotations
@@ -69,7 +70,9 @@ class ConnectionWorker:
         self.members = []          # the same by group: its request indexes
         self.urgent = set()        # groups to read again because a variable in them was written
         self.read_everything = True
-        self.address_errors = {}   # variables whose address the device refuses: name -> error
+        # Variables whose last reading brought no datum: name -> exception. With ``group_of`` it
+        # tells whether the device has answered for a variable. Both change under store.lock.
+        self.faults = {}
         self.status = ""
         self.failures = 0
         # Guarded by store.lock: whether orders are admitted, and for which session.
@@ -116,15 +119,14 @@ class ConnectionWorker:
         if release:
             # Stopping what a button started is always tried: at worst the device refuses it.
             return ""
-        if name in self.address_errors:
-            return tr("Dirección con error; escritura descartada: {error}", error=self.address_errors[name])
-        sample = self.store.samples[name]
-        # Any other fault of its reading (a silent slave, a busy device, a value that is not a
-        # number) says nothing about the address. It still leaves the operator without knowing
-        # what is being changed, so the order is not admitted either.
-        if sample.quality != "good":
-            return tr("La variable no tiene una lectura válida") + (f": {sample.error}" if sample.error else "")
-        return ""
+        if self.position[name] not in self.group_of:
+            return tr("La variable todavía no se ha leído en esta conexión")
+        fault = self.faults.get(name)
+        if fault is None:
+            return ""   # it answered, even if its value is of no use
+        if isinstance(fault, AddressError):
+            return tr("Dirección con error; escritura descartada: {error}", error=fault)
+        return tr("La última lectura ha fallado; escritura descartada: {error}", error=fault)
 
     def admit(self, name, value, release=False):
         """Queue an order for the current session or raise OrderRejected."""
@@ -230,11 +232,10 @@ class ConnectionWorker:
             _close(adapter)
             raise
         self.adapter, self.groups = adapter, groups
-        self.group_of.clear(); self.urgent.clear()
+        self.urgent.clear()
         self.members = [set() for _ in groups]
         with self.store.lock:
-            self.left_out.clear()
-            self.address_errors.clear()
+            self.group_of.clear(); self.faults.clear(); self.left_out.clear()
             self.read_at = [None] * len(groups)
             self.connect_ms = round((time.monotonic() - started) * 1000, 1)
             self.last_start = None   # the time without connection is not a period
@@ -247,7 +248,7 @@ class ConnectionWorker:
         """The connection failed: every reading is invalid. Seconds until the next attempt."""
         with self.store.lock:
             self.connected = False   # no order is admitted from here on
-        self.invalidate("bad", str(exc))
+            self._invalidate("bad", str(exc))
         self.status = str(exc)
         self._close_session()
         self.groups = []
@@ -264,12 +265,16 @@ class ConnectionWorker:
 
     def invalidate(self, quality, error):
         with self.store.lock:
-            for name in self.names:
-                if self.store.samples[name].quality == "good":
-                    self._note_last_good(name)
-            if self.without_data_since is None:
-                self.without_data_since = time.monotonic()
-        self.store.set_many([(name, KEEP, quality, error) for name in self.names])
+            self._invalidate(quality, error)
+
+    def _invalidate(self, quality, error):
+        """The caller holds store.lock."""
+        for name in self.names:
+            if self.store.samples[name].quality == "good":
+                self._note_last_good(name)
+        if self.without_data_since is None:
+            self.without_data_since = time.monotonic()
+        self.store.apply([(name, KEEP, quality, error) for name in self.names])
 
     def _read_at(self, name):
         """When the present reading of ``name`` was last confirmed, or None."""
@@ -322,21 +327,14 @@ class ConnectionWorker:
             values = dict.fromkeys(exc.indices, exc)
         if self.stopping.is_set():
             return 0   # an answer that arrives after stopping is nobody's current value
-        updates, invalid, errors = [], [], 0
-        members = self.members[number]
+        updates, invalid, faults, errors = [], [], {}, 0
+        members, group_of = self.members[number], self.group_of
+        moved = [index for index in values if group_of.get(index) != number]
         for index, value in values.items():
-            if self.group_of.get(index) != number:
-                if index in self.group_of:
-                    self.members[self.group_of[index]].discard(index)
-                self.group_of[index] = number
-                members.add(index)
             name = names[index]
             quality, error = "good", ""
-            if isinstance(value, AddressError):
-                self.address_errors[name] = str(value)
-            elif self.address_errors:
-                self.address_errors.pop(name, None)
             if isinstance(value, Exception):
+                faults[name] = value
                 quality, error, value = "bad", str(value), KEEP
             else:
                 if isinstance(value, Uncertain):
@@ -350,7 +348,17 @@ class ConnectionWorker:
                 errors += quality == "bad"
                 invalid.append(name)
             updates.append((name, value, quality, error))
+        # In one section: whoever sees the sample also finds the order for it admitted or not.
         with self.store.lock:
+            for index in moved:
+                if index in group_of:
+                    self.members[group_of[index]].discard(index)
+                group_of[index] = number
+                members.add(index)
+            if self.faults:
+                for name, *_ in updates:
+                    self.faults.pop(name, None)
+            self.faults.update(faults)
             for name in invalid:
                 if self.store.samples[name].quality == "good":
                     self._note_last_good(name)
@@ -362,7 +370,7 @@ class ConnectionWorker:
             if len(invalid) < len(updates):
                 self.read_at[number] = time.monotonic()
                 self.without_data_since = None
-        self.store.set_many(updates)
+            self.store.apply(updates)
         return errors
 
     def _finish(self):

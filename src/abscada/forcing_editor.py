@@ -36,6 +36,7 @@ class ForcingPage(QWidget):
         self.building = False
         self.live = None
         self.pending = []          # (row name, Future) of PLC writes waiting for the answer
+        self.outcomes = {}         # row name -> how its last order ended, or that it takes none
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         top = QHBoxLayout()
@@ -97,13 +98,13 @@ class ForcingPage(QWidget):
         query = self.search.text().casefold()
         tags = self.host.project.tags()
         rows = [(name, tag) for name, tag in tags.items() if query in name.casefold()]
+        self.outcomes = {name: tr("Solo lectura") for name, tag in rows if not tag.get("writable", False)}
         self.building = True
         self.table.setRowCount(len(rows))
         order = {variable["name"]: index + 1 for index, variable in enumerate(self.host.project.variables)}
         for row, (name, tag) in enumerate(rows):
             writable = bool(tag.get("writable", False))
-            cells = [str(order.get(name.split(".")[0], "")) if "." not in name else "", name, tag["type"], "", "",
-                     "" if writable else tr("Solo lectura")]
+            cells = [str(order.get(name.split(".")[0], "")) if "." not in name else "", name, tag["type"], "", "", self.outcomes.get(name, "")]
             for column, text in enumerate(cells):
                 item = QTableWidgetItem(text)
                 flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
@@ -132,7 +133,7 @@ class ForcingPage(QWidget):
             item = self.table.item(row, CURRENT)
             if item.text() != text:
                 item.setText(text)
-            item.setToolTip("" if sample is None else sample.quality)
+            self.show_state(row, name)
         self.building = False
 
     def tick(self):
@@ -157,11 +158,24 @@ class ForcingPage(QWidget):
 
     # --- writing -------------------------------------------------------------------------------
 
+    def show_state(self, row, name):
+        """How the last order ended and, while it lasts, why the present value is not valid: that
+        does not prevent forcing another one, which is how it is put right."""
+        runtime, item = self.runtime(), self.table.item(row, STATE)
+        texts = [self.outcomes.get(name, "")]
+        if runtime is not None and name in runtime.tags:
+            texts.append(runtime.value_problem(name))
+        text = " · ".join(filter(None, texts))
+        if item.text() != text:
+            item.setText(text)
+            item.setToolTip(text)
+
     def set_state(self, name, text):
+        self.outcomes[name] = text
         for row in range(self.table.rowCount()):
             if self.table.item(row, NAME).text() == name:
                 self.building = True
-                self.table.item(row, STATE).setText(text)
+                self.show_state(row, name)
                 self.building = False
                 return
 

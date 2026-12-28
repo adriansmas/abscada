@@ -568,14 +568,18 @@ class RuntimeWindow(QMainWindow):
                 return
             if action in {'momentary', 'press_release'} and not element.get('tag'):
                 raise ValueError(tr("Este mando no tiene variable asignada"))
-            name, sample = self.command_target(element)
+            name, sample = self.command_target(element, from_value=not entry)
+            if entry and text is None:
+                # What is typed replaces the value whatever it is; if it is not valid, the box says so.
+                problem = self.runtime.value_problem(name)
+                shown = "" if sample.quality == "bad" else str(sample.value)
             if entry and text is not None:
                 value = text
             elif entry and editor is not None:
-                editor(str(sample.value), lambda typed: self.actuate(element, entry=True, source=source, text=typed))
+                editor(shown, lambda typed: self.actuate(element, entry=True, source=source, text=typed), problem)
                 return
             elif entry:
-                value, ok = QInputDialog.getText(self, tr("Escribir valor"), name, text=str(sample.value))
+                value, ok = QInputDialog.getText(self, tr("Escribir valor"), "\n".join(filter(None, (name, problem))), text=shown)
                 if not ok:
                     return
             elif action in {'momentary','press_release'}:
@@ -591,14 +595,18 @@ class RuntimeWindow(QMainWindow):
         except Exception as exc:
             QMessageBox.warning(self, tr("Operación no realizada"), str(exc))
 
-    def command_target(self, element):
-        """Variable of a control and its sample; refuses one without a valid reading."""
+    def command_target(self, element, from_value):
+        """Variable of a control and its sample; refuses one that admits no orders and, when the
+        order comes out of the present value (``from_value``), one whose value is not valid."""
         name = element.get("tag", "")
         if name not in self.runtime.tags:
             raise ValueError(tr("Este control no tiene una variable configurada"))
         refusal = self.runtime.refusal(name)
         if refusal:
             raise ValueError(refusal)
+        problem = self.runtime.value_problem(name) if from_value else ""
+        if problem:
+            raise ValueError(f"{name}: {problem}")
         return name, self.runtime.sample(name)
 
     def click_action(self, element, source):
@@ -636,7 +644,7 @@ class RuntimeWindow(QMainWindow):
             return lambda: self.defer(lambda: self.open_faceplate(template, bindings, title, modal, window))
         if action == "close_popup":
             return lambda: self.defer(self.close) if self.owner else None
-        name, sample = self.command_target(element)
+        name, sample = self.command_target(element, from_value=action == "toggle")
         if action == "toggle":
             if self.runtime.tags[name]["type"] != "bool":
                 raise ValueError(tr("La acción alternar necesita una variable bool"))

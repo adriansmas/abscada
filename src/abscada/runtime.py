@@ -226,8 +226,10 @@ class Runtime:
 
     def refusal(self, name):
         """Why an order for ``name`` would be rejected now, or "" if it would be admitted: its
-        connection is established and it has a valid reading since then. Internal variables
-        always admit orders."""
+        connection is established and the device has answered with its datum since then, the last
+        time included. The value may be of no use (NaN, uncertain...): writing is what puts it
+        right. An order worked out from the present value needs ``value_problem`` to be empty too.
+        Internal variables always admit orders."""
         binding = self.tags[name].get("binding")
         if not binding:
             return ""
@@ -236,6 +238,14 @@ class Runtime:
             return tr("Conexión no disponible; escritura descartada")
         with self.store.lock:
             return worker.refusal(name)
+
+    def value_problem(self, name):
+        """Why the present value of ``name`` is not to be trusted, or "" if its quality is good."""
+        sample = self.sample(name)
+        if sample.quality == "good":
+            return ""
+        text = tr("Sin valor válido") if sample.quality == "bad" else tr("Valor incierto")
+        return f"{text}: {sample.error}" if sample.error else text
 
     def accepts_writes(self, name):
         """An order for ``name`` would be admitted now (always true for internal variables)."""

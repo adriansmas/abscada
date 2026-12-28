@@ -649,7 +649,6 @@
  "Sesión cerrada por inactividad": "Session closed due to inactivity",
  "Script {script}: {detail}": "Script {script}: {detail}",
  "Este control no tiene una variable configurada": "This control has no configured variable",
- "La variable no tiene una lectura válida": "The variable has no valid reading",
  "Escribir valor": "Write value",
  "Operación no realizada": "Operation not performed",
  "El contenedor {target} no está en esta ventana": "The container {target} is not in this window",
@@ -1576,5 +1575,9 @@
  "cliente": "client",
  "servidor": "server",
  "El certificado OPC UA de {role} caducó el {date}: renuévalo y acéptalo en los demás equipos": "The OPC UA {role} certificate expired on {date}: renew it and trust it on the other devices",
- "El certificado OPC UA de {role} caduca el {date} (quedan {days} días): planifica su renovación": "The OPC UA {role} certificate expires on {date} ({days} days left): plan its renewal"
+ "El certificado OPC UA de {role} caduca el {date} (quedan {days} días): planifica su renovación": "The OPC UA {role} certificate expires on {date} ({days} days left): plan its renewal",
+ "La última lectura ha fallado; escritura descartada: {error}": "The last reading failed; write discarded: {error}",
+ "La variable todavía no se ha leído en esta conexión": "The variable has not been read yet on this connection",
+ "Sin valor válido": "No valid value",
+ "Valor incierto": "Uncertain value"
 }

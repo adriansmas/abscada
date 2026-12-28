@@ -58,26 +58,30 @@ class TagStore:
         (value, quality and error) keeps it: nothing changed, nobody is told.
         True if something changed."""
         with self.lock:
-            # Read inside the section: the order of the clocks is the order of the changes.
-            now, monotonic = time.time(), time.monotonic()
-            samples, log, watchers = self.samples, self._log, self._watchers
-            before = len(log)
-            for name, value, quality, error in updates:
-                current = samples[name]
-                if value is KEEP:
-                    value = current[0]
-                if current[1] == quality and current[3] == error and same_value(current[0], value):
-                    continue
-                sample = samples[name] = Sample(value, quality, now, error)
-                log.append(name)
-                if name in watchers:
-                    for watcher in watchers[name]:
-                        watcher(self._log_base + len(log), name, sample, monotonic)
-            changed = len(log) > before
-            excess = len(log) - CHANGE_LOG
-            if excess >= CHANGE_BLOCK:
-                del log[:excess]
-                self._log_base += excess
+            return self.apply(updates)
+
+    def apply(self, updates):
+        """``set_many`` for a caller that holds ``lock``, to change something else with it."""
+        # Read inside the section: the order of the clocks is the order of the changes.
+        now, monotonic = time.time(), time.monotonic()
+        samples, log, watchers = self.samples, self._log, self._watchers
+        before = len(log)
+        for name, value, quality, error in updates:
+            current = samples[name]
+            if value is KEEP:
+                value = current[0]
+            if current[1] == quality and current[3] == error and same_value(current[0], value):
+                continue
+            sample = samples[name] = Sample(value, quality, now, error)
+            log.append(name)
+            if name in watchers:
+                for watcher in watchers[name]:
+                    watcher(self._log_base + len(log), name, sample, monotonic)
+        changed = len(log) > before
+        excess = len(log) - CHANGE_LOG
+        if excess >= CHANGE_BLOCK:
+            del log[:excess]
+            self._log_base += excess
         return changed
 
     def watch(self, names, watcher):

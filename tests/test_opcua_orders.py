@@ -172,6 +172,40 @@ def test_late_echo_and_limited_setpoint_publish_only_device_values(plant):
     asyncio.run(main())
 
 
+def test_a_value_that_is_not_valid_can_be_put_right_by_a_client(plant):
+    plant.device.values[0] = float("nan")
+    wait_for(lambda: plant.runtime.sample("Setpoint").quality == "bad")
+
+    async def main():
+        async with plant.client() as client:
+            assert await plant.write(client, ("Setpoint", 30)) == ["Good"]
+    asyncio.run(main())
+    wait_for(lambda: plant.runtime.sample("Setpoint")[:2] == (30, "good"))
+
+
+def test_an_order_dropped_by_a_cut_answers_no_communication(plant):
+    """Admitted, and the connection falls before it is sent: nothing reached the device."""
+    device, reading, cut, read = plant.device, threading.Event(), threading.Event(), plant.device.read
+
+    def held(address, kind):
+        reading.set()
+        assert cut.wait(10)
+        return read(address, kind)
+
+    async def main():
+        async with plant.client() as client:
+            await plant.write(client, ("Limit", 21))
+            device.read = held
+            await asyncio.to_thread(reading.wait, 10)
+            answer = asyncio.ensure_future(plant.write(client, ("Setpoint", 30)))
+            await asyncio.to_thread(wait_for, lambda: plant.runtime._workers["plc"].orders.qsize() == 1)
+            device.link = False
+            cut.set()
+            assert await answer == ["BadNoCommunication"]
+    asyncio.run(main())
+    assert device.written == [(1, 21)]
+
+
 def test_order_refused_or_not_answered_by_the_device(plant):
     device, gate = plant.device, threading.Event()
 
