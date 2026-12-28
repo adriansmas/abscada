@@ -183,3 +183,21 @@ def test_returning_to_the_saved_state():
     history.undo(project)
     project.manifest["name"] = "b"; history.record(history.changes(project))
     assert not history.is_saved       # the saved state is no longer reachable
+
+
+def test_what_the_session_knows_of_the_files_is_not_history(tmp_path):
+    """The project carries an object about its files on disk: it is not compared, copied or restored."""
+    from dataclasses import dataclass
+
+    @dataclass
+    class OnDisk(Project):
+        disk: object = None
+
+    project = OnDisk(tmp_path, dict(name="a"), {}, [], [], {}, {}, disk=object())
+    history, disk = History(project), project.disk
+    project.manifest["name"] = "b"
+    history.record(history.changes(project))
+    project.disk = saved = object()
+    assert not history.changes(project)
+    history.undo(project)
+    assert project.manifest["name"] == "a" and project.disk is saved is not disk

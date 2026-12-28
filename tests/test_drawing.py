@@ -31,7 +31,7 @@ def test_screen_properties_persist_and_runtime_uses_background(studio):
 
 def test_draw_pipe_orthogonal_cancel_and_single_undo(studio):
     count = len(studio.document()["elements"])
-    history = len(studio.undo_stack)
+    history = len(studio.history.past)
     studio.add_element("pipe")
     click_canvas(studio,100,400); click_canvas(studio,300,410); click_canvas(studio,310,550)
     QTest.keyClick(studio.view,Qt.Key.Key_Return)
@@ -39,7 +39,7 @@ def test_draw_pipe_orthogonal_cancel_and_single_undo(studio):
     assert element["kind"] == "pipe"
     points = world_points(element)
     assert points[0][1] == points[1][1] and points[1][0] == points[2][0]
-    assert len(studio.undo_stack) == history+1
+    assert len(studio.history.past) == history+1
     studio.undo(); assert len(studio.document()["elements"]) == count
     studio.redo(); assert len(studio.document()["elements"]) == count+1
     studio.add_element("polyline"); click_canvas(studio,50,50)
@@ -101,6 +101,8 @@ def test_alignment_and_northwest_resize_are_undoable(studio):
     studio.align_elements("top")
     assert {item.element["y"] for item in studio.scene.selectedItems()} == {400}
     studio.undo()
+    assert len(studio.scene.selectedItems()) == 2      # undoing keeps what is selected
+    studio.scene.clearSelection()
     item = next(i for i in studio.scene.items() if i.element["id"]==first)
     item.setSelected(True); original=copy.deepcopy(item.element)
     start=studio.view.mapFromScene(item.mapToScene(QPointF(0,0)))

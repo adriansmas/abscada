@@ -1,13 +1,15 @@
 """«Forzado»: write a value to any writable variable of the running project, from Studio.
 
 Meant for commissioning and for building an example from scratch: no screen or script is needed.
-The value is typed in the cell and written with Enter; it goes through the same runtime write as
+The value is typed in the cell and written with Enter and only with Enter: leaving the cell, saving
+or changing section never write to a running process. Text not sent stays in its cell, marked. It goes through the same runtime write as
 an operator command (local variables change at once, PLC variables are sent to the PLC).
 """
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import (QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPushButton, QTableWidget,
+from PySide6.QtCore import QEvent, Qt, QTimer
+from PySide6.QtWidgets import (QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPushButton, QStyledItemDelegate, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
+from .drafts import OPERATION, Draft
 from .i18n import tr
 from .value_editor import engineering_value
 
@@ -28,13 +30,61 @@ def parse_value(text, kind):
     return engineering_value(text, kind)
 
 
+class ForcingDraft(Draft):
+    """Values typed and not sent, by variable. They are orders, not part of the project."""
+    def __init__(self, page):
+        super().__init__(page.host.drafts, tr("Forzado de variables"), lambda: None, scope=OPERATION)
+        self.page = page
+
+    def typed(self):
+        return dict(self.page.unsent)
+
+    def discard(self):
+        self.page.unsent.clear()
+        self.page.rebuild()
+        self.settle()
+
+    def focus(self):
+        page = self.page
+        page.host.navigate("variables")
+        page.host.variables_tabs.setCurrentWidget(page)
+        page.search.clear()
+        row = page.rows.get(next(iter(page.unsent)))
+        if row is not None:
+            page.table.setCurrentCell(row, FORCE)
+            page.table.setFocus()
+
+
+class ForceDelegate(QStyledItemDelegate):
+    """Enter in the cell sends the value; any other way out leaves it typed."""
+    def __init__(self, page):
+        super().__init__(page.table)
+        self.page = page
+
+    def createEditor(self, parent, option, index):
+        editor = QLineEdit(parent)
+        editor.setFrame(False)
+        name = index.siblingAtColumn(NAME).data()
+        editor.textEdited.connect(lambda text: self.page.typed(name, text))
+        editor.returnPressed.connect(lambda: self.page.force(name, editor.text()))
+        return editor
+
+    def eventFilter(self, editor, event):
+        if event.type() == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Escape:
+            index = self.page.table.currentIndex()
+            self.page.typed(index.siblingAtColumn(NAME).data(), "")
+            editor.clear()
+        return super().eventFilter(editor, event)
+
+
 class ForcingPage(QWidget):
     def __init__(self, host):
         super().__init__()
         self.host = host
         self.stale = True
-        self.building = False
         self.live = None
+        self.unsent = {}           # variable -> text typed and not sent yet
+        self.rows = {}             # variable -> row shown
         self.pending = []          # (row name, Future) of PLC writes waiting for the answer
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -64,7 +114,8 @@ class ForcingPage(QWidget):
         header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(NAME, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(STATE, QHeaderView.ResizeMode.Stretch)
-        self.table.itemChanged.connect(self.changed)
+        self.draft = ForcingDraft(self)
+        self.table.setItemDelegateForColumn(FORCE, ForceDelegate(self))
         layout.addWidget(self.table, 1)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
@@ -95,15 +146,18 @@ class ForcingPage(QWidget):
                             if self.live else
                             tr("Abre el runtime para poder forzar valores: las variables se escriben mientras está en marcha."))
         query = self.search.text().casefold()
-        tags = self.host.project.tags()
+        tags = self.host.index.tags()
+        for name in [name for name in self.unsent if name not in tags]:
+            del self.unsent[name]
         rows = [(name, tag) for name, tag in tags.items() if query in name.casefold()]
-        self.building = True
+        self.rows = {name: row for row, (name, tag) in enumerate(rows)}
         self.table.setRowCount(len(rows))
-        order = {variable["name"]: index + 1 for index, variable in enumerate(self.host.project.variables)}
+        order = self.host.index.variables()
         for row, (name, tag) in enumerate(rows):
             writable = bool(tag.get("writable", False))
-            cells = [str(order.get(name.split(".")[0], "")) if "." not in name else "", name, tag["type"], "", "",
-                     "" if writable else tr("Solo lectura")]
+            unsent = self.unsent.get(name, "")
+            cells = [str(order[name] + 1) if name in order else "", name, tag["type"], "", unsent,
+                     tr("Sin enviar: pulsa Intro") if unsent else "" if writable else tr("Solo lectura")]
             for column, text in enumerate(cells):
                 item = QTableWidgetItem(text)
                 flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
@@ -113,7 +167,7 @@ class ForcingPage(QWidget):
                     item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
                 item.setFlags(flags)
                 self.table.setItem(row, column, item)
-        self.building = False
+        self.draft.drafts.refresh()
         self.update_values()
 
     def update_values(self):
@@ -124,7 +178,6 @@ class ForcingPage(QWidget):
         first = max(0, self.table.rowAt(0))
         last = self.table.rowAt(self.table.viewport().height() - 1)
         last = self.table.rowCount() - 1 if last < 0 else last
-        self.building = True
         for row in range(first, last + 1):
             name = self.table.item(row, NAME).text()
             sample = samples.get(name)
@@ -133,7 +186,6 @@ class ForcingPage(QWidget):
             if item.text() != text:
                 item.setText(text)
             item.setToolTip("" if sample is None else sample.quality)
-        self.building = False
 
     def tick(self):
         if not self.isVisible():
@@ -158,27 +210,36 @@ class ForcingPage(QWidget):
     # --- writing -------------------------------------------------------------------------------
 
     def set_state(self, name, text):
-        for row in range(self.table.rowCount()):
-            if self.table.item(row, NAME).text() == name:
-                self.building = True
-                self.table.item(row, STATE).setText(text)
-                self.building = False
-                return
+        row = self.rows.get(name)
+        if row is not None:
+            self.table.item(row, STATE).setText(text)
 
-    def changed(self, item):
-        if self.building or item.column() != FORCE or not item.text().strip():
+    def typed(self, name, text):
+        """The text of a cell while it is being written."""
+        if text.strip():
+            self.unsent[name] = text
+            self.set_state(name, tr("Sin enviar: pulsa Intro"))
+        else:
+            self.unsent.pop(name, None)
+            self.set_state(name, "")
+        self.draft.drafts.refresh()
+
+    def force(self, name, text):
+        """Write a value to the running project. Text that is not valid stays unsent."""
+        if not text.strip():
             return
-        name = self.table.item(item.row(), NAME).text()
         runtime = self.runtime()
         if runtime is None:
             self.set_state(name, tr("El runtime no está en marcha"))
             return
         try:
             tag = runtime.tags[name]
-            future = runtime.write(name, parse_value(item.text(), tag["type"]), actor="studio", origin="forzado")
+            future = runtime.write(name, parse_value(text, tag["type"]), actor="studio", origin="forzado")
         except Exception as exc:
             self.set_state(name, str(exc))
             return
+        self.unsent.pop(name, None)
+        self.draft.drafts.refresh()
         if tag.get("binding"):
             self.set_state(name, tr("Enviado al PLC…"))
             self.pending.append((name, future))

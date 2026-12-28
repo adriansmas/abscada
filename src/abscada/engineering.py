@@ -251,12 +251,12 @@ class OperationalEngineering:
         page = RecordsPage(self.host, *args); self.pages.append(page); return page
 
     def tags(self, kinds=None):
-        return [(name, name) for name, tag in self.host.project.tags().items() if not kinds or tag["type"] in kinds]
+        return [(name, name) for name, tag in self.host.index.tags().items() if not kinds or tag["type"] in kinds]
 
     def configure_alarm_dialog(self, dialog):
         tag, op = dialog.fields["tag"], dialog.fields["condition"]
         def state(*args):
-            kind = self.host.project.tags().get(tag.currentData(), {}).get("type")
+            kind = self.host.index.tags().get(tag.currentData(), {}).get("type")
             current = op.currentData()
             keys = ("true", "false") if kind == "bool" else () if kind == "string" else ("high", "low", "equal", "not_equal")
             op.blockSignals(True); op.clear()
@@ -265,7 +265,7 @@ class OperationalEngineering:
             op.setCurrentIndex(max(0,op.findData(current))); op.blockSignals(False)
             limits()
         def limits(*args):
-            kind = self.host.project.tags().get(tag.currentData(), {}).get("type")
+            kind = self.host.index.tags().get(tag.currentData(), {}).get("type")
             dialog.fields["threshold"].setEnabled(kind in {"int","float"} and op.currentData() != "bad_quality")
             dialog.fields["hysteresis"].setEnabled(op.currentData() in {"high","low"})
         tag.currentIndexChanged.connect(state)

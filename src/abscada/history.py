@@ -17,8 +17,8 @@ MAX_STEPS = 100
 MAX_BYTES = 64 * 1024 * 1024
 # Pairs of items that differ inside a longer list: beyond this the stretch is replaced whole.
 MAX_PAIRED = 64
-# Not edited in Studio: where the project is.
-LOCATION = {"root", "manifest_file"}
+# Not edited in Studio: where the project is and what the session knows of its files.
+LOCATION = {"root", "manifest_file", "disk"}
 
 
 def pack(value):

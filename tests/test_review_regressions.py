@@ -127,10 +127,10 @@ def test_inspector_filters_types_and_hides_unused_properties(operational_studio)
 
 
 def test_multi_edit_is_one_undo_and_preserves_bindings(operational_studio):
-    w=operational_studio;w.project.screens['main']['elements']=[command('one'),command('two')];w.render_scene(['one','two'])
-    assert w.common_properties.isVisible();before=len(w.undo_stack)
-    w.common_properties.fields['h'].setValue(75);w.common_properties.apply('h')
-    assert len(w.undo_stack)==before+1
+    w=operational_studio;w.project.screens['main']['elements']=[command('one'),command('two')];w.history.reset(w.project);w.render_scene(['one','two'])
+    assert w.common_properties.isVisible();before=len(w.history.past)
+    w.common_properties.fields['h'].setValue(75);w.common_properties.apply()
+    assert len(w.history.past)==before+1
     assert all(e['h']==75 and e['tag']=='Fault' for e in w.document()['elements'])
     w.undo();assert all(e['h']==50 for e in w.document()['elements'])
 
@@ -213,7 +213,7 @@ def test_structure_duplication_clears_plc_bindings(studio):
 def test_local_color_change_undo_preserves_other_objects(operational_studio):
     w=operational_studio
     w.project.screens['main']['elements']=[command('a',color='#112233'),command('b',color='#112233'),command('local',color='#abcdef')]
-    w.render_scene();w.mutate(lambda:w.document()['elements'][0].__setitem__('color','#445566'))
+    w.history.reset(w.project);w.render_scene();w.mutate(lambda:w.document()['elements'][0].__setitem__('color','#445566'))
     colors=lambda:[dynamics.effective(e,{},True)['color'] for e in w.document()['elements']]
     assert colors()==['#445566','#112233','#abcdef']
     w.undo();assert colors()==['#112233','#112233','#abcdef']

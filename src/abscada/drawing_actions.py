@@ -1,6 +1,5 @@
 """Studio drawing commands, all recorded through the project's undo boundary."""
 import uuid
-import copy
 from PySide6.QtCore import Qt, QPointF
 from PySide6.QtWidgets import QListWidgetItem,QMenu,QInputDialog
 from .drawing import set_points
@@ -16,9 +15,9 @@ class DrawingActions:
 
     def set_document_snap(self, checked):
         if self.document().get("snap_to_grid",True) != checked:
-            previous = copy.deepcopy(self.project)
+            self.close_live_edit()
             self.document()["snap_to_grid"] = checked
-            self.record_history(previous); self.mark_dirty()
+            self.record_live_edit()      # nothing drawn depends on it
             self.screen_properties.refresh()
 
     def insert_path(self, kind, points):

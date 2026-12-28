@@ -1,25 +1,27 @@
 """Engineering workspace. Live operation belongs to RuntimeWindow."""
 from __future__ import annotations
 import copy
+import re
 import uuid
 import shutil
 from pathlib import Path
-from PySide6.QtCore import Qt, QSize, QMimeData, QPointF, QSettings, QTimer
+from PySide6.QtCore import Qt, QModelIndex, QPersistentModelIndex, QSize, QMimeData, QPointF, QSettings, QTimer
 from PySide6.QtGui import QAction, QDrag, QColor
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QSplitter,
-    QListWidget, QListWidgetItem, QTreeWidget, QTreeWidgetItem, QStackedWidget,
+    QListWidget, QListWidgetItem, QStackedWidget,
     QLineEdit, QTableWidget, QTableWidgetItem, QPushButton, QLabel, QComboBox,
     QPlainTextEdit, QFileDialog, QFormLayout, QDoubleSpinBox, QSpinBox,
     QScrollArea, QGroupBox, QDialogButtonBox, QCheckBox,
     QHeaderView, QMessageBox, QTabWidget, QMenu, QToolButton,QSizePolicy,
 )
 from .project import PRIMITIVES
-from .numbered_rows import NUMBER_ROLE
-# Which widgets the current row of the variable list gets (see show_row_widgets).
-ROW_WIDGETS_ROLE = Qt.ItemDataRole.UserRole + 7
-from .variable_forms import NEW_ROW, FOLDER_ROW
-from .connectors import REGISTRY, definition, binding_summary
+from .drafts import Draft, Drafts, NameEntry
+from .first_steps import FirstSteps
+from .history import History
+from .project_index import ProjectIndex
+from .variable_tree import KIND, LINK, RECORDING, VariableTree
+from .connectors import REGISTRY, definition
 from .protocol_editor import ProtocolForm
 from .project_actions import ProjectActions
 from .graphics import TOOL_NAMES, tool_icon, CanvasScene, CanvasView, ElementItem
@@ -112,7 +114,9 @@ class Toolbox(QListWidget):
             drag.exec(Qt.DropAction.CopyAction)
 
 
-from .variable_forms import VariableForms
+from . import recording
+from .geometry import MAX_COORDINATE, minimum_size
+from .variable_forms import VariableForms, NEW_ROW, FOLDER_ROW
 from .project_tree import ProjectTree, ProjectTreeActions
 from .clipboard_actions import ClipboardActions
 
@@ -129,16 +133,14 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         self.runtime_window = None
         self.samples = {}
         self.dirty = False
-        self.saved_project = copy.deepcopy(project)   # what is on disk, for undo back to it
+        self.drafts = Drafts(self, lambda exc: self.error(exc))   # typed text the project does not have yet
+        self.index = ProjectIndex(project)
         self.document_kind = "screens"
         self.document_name = project.manifest["startup_screen"]
-        self.undo_stack, self.redo_stack = [], []
-        self._interaction_backup = None
-        self._syncing = False
+        self.interacting = False      # an element is being dragged or moved with the keys
         self._insertion_counter = 0
         self.setFont(configure_fonts())
         self.setStyleSheet(STYLE + STUDIO_STYLE)
-        self.setWindowTitle("abSCADA Studio · " + project.manifest["name"])
         self.resize(1440, 860)
         self.setMinimumSize(980, 650)
         root = QWidget()
@@ -147,7 +149,8 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         row.setSpacing(0)
         self.workspace_row = row
         self.active_section = "screens"
-        self.project_label = label(self.project.manifest["name"], "projectName")
+        self.project_label = label("", "projectName")
+        self.project_label.setWordWrap(True)
         workspace = QWidget()
         main = QVBoxLayout(workspace)
         main.setContentsMargins(10, 8, 10, 6)
@@ -170,6 +173,14 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         self.unsaved_label.clicked.connect(lambda: self.save_project())
         self.unsaved_label.hide()
         top.addWidget(self.unsaved_label)
+        self.draft_label = QPushButton()
+        self.draft_label.setObjectName("draftBadge")
+        self.draft_label.clicked.connect(self.show_draft)
+        self.draft_label.hide()
+        top.insertWidget(top.indexOf(self.unsaved_label), self.draft_label)
+        self.drafts.changed.connect(self.update_draft_label)
+        self.drafts.lost.connect(lambda title: self.statusBar().showMessage(
+            tr("Se ha descartado el texto sin confirmar de «{title}»", title=title), 8000))
         self.mode_label = label(tr("MODO DISEÑO"), "designBadge")
         self.mode_label.setFixedHeight(28)
         top.addWidget(self.mode_label)
@@ -189,6 +200,7 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         self.build_variables()
         self.build_catalogs()
         self.operational_editor = OperationalEngineering(self)
+        self.history = History(project)
         from .automation_editor import AutomationEditor
         self.automation_editor = AutomationEditor(self)
         # Variables and their structure types share one section.
@@ -198,8 +210,8 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         from .forcing_editor import ForcingPage
         self.forcing_page = ForcingPage(self)
         self.variables_tabs.addTab(self.forcing_page, tr("Forzado"))
-        self.variables_tabs.currentChanged.connect(lambda index: self.page_title.setText(
-            (tr("Variables"), tr("Tipos de datos"), tr("Forzado de variables"))[index]))
+        self.variables_tab = 0
+        self.variables_tabs.currentChanged.connect(self.change_variables_tab)
         self.section_pages = dict(screens=self.graphics_page, faceplates=self.graphics_page, variables=self.variables_tabs,
                                   types=self.variables_tabs, connections=self.connections_page, diagnostics=self.diagnostics_page,
                                   alarms=self.operational_editor.alarms, historian=self.operational_editor.historian,
@@ -215,11 +227,15 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         self.refresh_variables()
         self.refresh_catalogs()
         self.render_scene()
+        self.show_title()
         self.statusBar().setFixedHeight(22)
         settings=QSettings('abSCADA','Studio')
         if settings.contains('graphicsSplitter'):self.graphics_splitter.restoreState(settings.value('graphicsSplitter'))
         self.toolbox_title.setChecked(settings.value('toolsExpanded',True,type=bool))
         self.resources_panel.setFixedWidth(232)
+        self.resources_action.setChecked(settings.value('resourcesPanel',True,type=bool))
+        self.inspector_action.setChecked(settings.value('inspectorPanel',True,type=bool))
+        self.show_side_panels()
         self.connection_status_timer=QTimer(self);self.connection_status_timer.timeout.connect(self.update_connection_status);self.connection_status_timer.start(1000)
 
     @property
@@ -235,6 +251,7 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         self.runtime_changed.setVisible(changed);self.restart_button.setVisible(changed)
 
     def restart_runtime(self):
+        if not self.drafts.resolve():return
         if self.runtime_window and QMessageBox.question(self,tr('Reiniciar runtime'),tr('Se interrumpirá la sesión de operación. ¿Reiniciar con los cambios actuales?'),QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No)!=QMessageBox.StandardButton.Yes:return
         if self.stop_runtime():self.start_runtime()
 
@@ -292,6 +309,9 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
             # Ask after this signal has returned, and leave the combo on a real language.
             QTimer.singleShot(0, self.add_language_from_combo)
             return
+        if not self.drafts.resolve():      # typed in the language it was started in
+            self.fill_language_field()
+            return
         self.editing_language = code
         selected = [item.element['id'] for item in self.scene.selectedItems()]
         self.render_scene(selected)
@@ -315,12 +335,63 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         from .studio_shell import RAIL_OF
         return RAIL_OF.get(self.active_section, self.active_section)
 
+    # --- typed text not confirmed yet ------------------------------------------------------------
+
+    def update_draft_label(self):
+        """The badge stays while there is unconfirmed text anywhere in Studio, whatever the section."""
+        pending = self.drafts.pending()
+        self.draft_label.setVisible(bool(pending))
+        if pending:
+            draft = next((draft for draft in pending if draft.reason), pending[0])
+            text = tr("✎ {title}: {reason}", title=draft.title, reason=draft.reason) if draft.reason else \
+                tr("✎ Texto sin confirmar en «{title}» · Intro confirma, Esc descarta", title=draft.title)
+            self.draft_label.setToolTip(text)
+            self.draft_label.setText(text if len(text) <= 90 else text[:89] + "…")
+            refused = "true" if draft.reason else "false"
+            if self.draft_label.property("refused") != refused:
+                self.draft_label.setProperty("refused", refused)
+                self.draft_label.style().unpolish(self.draft_label); self.draft_label.style().polish(self.draft_label)
+
+    def show_draft(self):
+        pending = self.drafts.pending()
+        if pending:
+            next((draft for draft in pending if draft.reason), pending[0]).focus()
+
+    def guarded(self, callback):
+        """``callback`` for a menu: menus do not take the focus from a field, so what is being
+        typed is confirmed first and the command sees it."""
+        return lambda *args: callback() if self.drafts.resolve() else None
+
+    def show_side_panels(self, *args):
+        """The two panels at the sides of the canvas, as chosen in the «Ver» menu. The project tree
+        and the drawing tools only make sense while editing screens."""
+        if not hasattr(self, "inspector_action"):
+            return
+        self.resources_panel.setVisible(self.resources_action.isChecked() and self.active_section in {"screens", "faceplates"})
+        self.inspector_panel.setVisible(self.inspector_action.isChecked())
+        self.wide_action.setChecked(not self.resources_action.isChecked() and not self.inspector_action.isChecked())
+
+    def widen_canvas(self, wide):
+        self.resources_action.setChecked(not wide)
+        self.inspector_action.setChecked(not wide)
+        self.show_side_panels()
+
+    def change_variables_tab(self, index):
+        if index != self.variables_tab and not self.drafts.resolve():
+            self.variables_tabs.setCurrentIndex(self.variables_tab)
+            return
+        self.variables_tab = index
+        self.page_title.setText((tr("Variables"), tr("Tipos de datos"), tr("Forzado de variables"))[index])
+
     def navigate(self, key):
+        if key != self.active_section and not self.drafts.resolve():
+            self.section_rail.show_section(self.active_section)
+            return
         self.active_section = key
         self.update_connection_status()
         graphics = key in {"screens", "faceplates"}
         # The project tree and the drawing tools only make sense while editing screens.
-        self.resources_panel.setVisible(graphics)
+        self.show_side_panels()
         titles = {"screens": tr("Pantallas"), "faceplates": tr("Librerías"), "variables": tr("Variables"),
                   "types": tr("Tipos de datos"), "connections": tr("Conexiones"), "diagnostics": tr("Diagnóstico"), "alarms": tr("Alarmas"), "historian": tr("Registros"), "automation": tr("Scripts y tareas")}
         self.page_title.setText(titles[key])
@@ -355,7 +426,7 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
             # Canvas only: in a text field Ctrl+C / Ctrl+V keep copying text.
             action.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
             self.canvas_actions.append(action)
-            action.triggered.connect(lambda checked=False, c=callback: c())
+            action.triggered.connect(self.guarded(callback))
             if visible:
                 tools.addWidget(button(title, callback))
         self.snap_action = QCheckBox(tr("Ajustar a cuadrícula"))
@@ -369,7 +440,7 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
                 factor = int(self.zoom_field.currentText().rstrip("%"))/100
                 self.view.auto_fit=False; self.view.resetTransform(); self.view.scale(factor,factor)
         self.zoom_field.activated.connect(zoom); tools.addWidget(self.zoom_field)
-        bar = QWidget(); bar.setObjectName("canvasBar"); bar.setLayout(tools)
+        self.canvas_bar = bar = QWidget(); bar.setObjectName("canvasBar"); bar.setLayout(tools)
         tools.setContentsMargins(8, 4, 8, 4)
         layout.addWidget(bar)
         self.graphics_splitter = QSplitter()
@@ -385,6 +456,10 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         box.setSpacing(5)
         header = QHBoxLayout(); header.setContentsMargins(0, 0, 0, 0)
         header.addWidget(label(tr("PROYECTO"), "sectionTitle")); header.addStretch()
+        self.add_screen_button = QToolButton(); self.add_screen_button.setObjectName("linkButton")
+        self.add_screen_button.setText(tr("+ Pantalla")); self.add_screen_button.setToolTip(tr("Crear una pantalla"))
+        self.add_screen_button.clicked.connect(self.guarded(lambda: self.new_document(False)))
+        header.addWidget(self.add_screen_button)
         box.addLayout(header)
         box.addWidget(self.project_label)
         self.navigation = ProjectTree(self)
@@ -430,6 +505,8 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         self.view = CanvasView(self.scene, self)
         for action in self.canvas_actions:
             self.view.addAction(action)
+        self.first_steps = FirstSteps(self)
+        center_layout.addWidget(self.first_steps)
         center_layout.addWidget(self.view, 1)
         splitter.addWidget(center)
         self.inspector_panel = self.build_inspector()
@@ -444,18 +521,18 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         order = QToolButton(); order.setText(tr("Orden")); order.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QMenu(order)
         for title, mode in ((tr("Traer al frente"),"front"),(tr("Subir un nivel"),"up"),(tr("Bajar un nivel"),"down"),(tr("Enviar al fondo"),"back")):
-            menu.addAction(title, lambda checked=False, mode=mode: self.order_elements(mode))
+            menu.addAction(title, self.guarded(lambda mode=mode: self.order_elements(mode)))
         menu.addSeparator()
         from .selection_editor import copy_style,paste_style
-        menu.addAction(tr('Copiar formato'),lambda:copy_style(self));menu.addAction(tr('Pegar formato'),lambda:paste_style(self))
-        menu.addAction(tr('Copiar solo colores'),lambda:copy_style(self,colors_only=True))
+        menu.addAction(tr('Copiar formato'),self.guarded(lambda:copy_style(self)));menu.addAction(tr('Pegar formato'),self.guarded(lambda:paste_style(self)))
+        menu.addAction(tr('Copiar solo colores'),self.guarded(lambda:copy_style(self,colors_only=True)))
         menu.addSeparator()
-        menu.addAction(tr('Agrupar'),self.group_elements);menu.addAction(tr('Desagrupar'),self.ungroup_elements)
+        menu.addAction(tr('Agrupar'),self.guarded(self.group_elements));menu.addAction(tr('Desagrupar'),self.guarded(self.ungroup_elements))
         order.setMenu(menu); tools.insertWidget(2,order)
         align = QToolButton(); align.setText(tr("Alinear")); align.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QMenu(align)
         for title, mode in ((tr("Izquierda"),"left"),(tr("Centro horizontal"),"center"),(tr("Derecha"),"right"),(tr("Arriba"),"top"),(tr("Centro vertical"),"middle"),(tr("Abajo"),"bottom")):
-            menu.addAction(title, lambda checked=False, mode=mode: self.align_elements(mode))
+            menu.addAction(title, self.guarded(lambda mode=mode: self.align_elements(mode)))
         align.setMenu(menu); tools.insertWidget(3,align)
         self.graphics_page = page
 
@@ -473,6 +550,8 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         layout.addWidget(self.selection_label)
         self.screen_properties = ScreenProperties(self)
         layout.addWidget(self.screen_properties)
+        self.drawing_properties = DrawingProperties(self)
+        self.element_draft = draft = Draft(self.drafts, tr("Propiedades del elemento"), self.apply_element)
         self.inspector_fields = QWidget()
         body = QVBoxLayout(self.inspector_fields)
         body.setContentsMargins(0, 0, 0, 0)
@@ -481,29 +560,29 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         identity = QFormLayout()
         identity.addRow(tr("Nombre"), self.id_field)
         body.addLayout(identity)
-        self.id_field.editingFinished.connect(self.auto_apply)
+        draft.watch("id", self.id_field)
         geometry = QGroupBox(tr("Posición y tamaño"))
         grid = QGridLayout(geometry)
         self.property_fields = {}
         for index, (key, title) in enumerate((("x", "X"), ("y", "Y"), ("w", tr("Ancho")), ("h", tr("Alto")))):
             field = QDoubleSpinBox()
-            field.setRange(1 if key in {"w", "h"} else -10000, 10000)
+            field.setRange(-MAX_COORDINATE, MAX_COORDINATE)   # the size limits depend on the element
+            field.setCorrectionMode(QDoubleSpinBox.CorrectionMode.CorrectToNearestValue)
             field.setDecimals(1)
             field.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Fixed)
             self.property_fields[key] = field
             grid.addWidget(QLabel(title), index//2, index%2*2)
             grid.addWidget(field, index//2, index%2*2+1)
-            field.editingFinished.connect(self.auto_apply)
+            draft.watch(key, field)
         body.addWidget(geometry)
         grid.setColumnStretch(1,1);grid.setColumnStretch(3,1)
-        self.drawing_properties = DrawingProperties(self)
         body.addWidget(self.drawing_properties)
         self.content_group = QGroupBox(tr("Contenido y variable"))
         form = QFormLayout(self.content_group)
         from .project_text_editor import ProjectTextField
         self.text_field, self.unit_field = ProjectTextField(self), QLineEdit()
         self.tooltip_field = ProjectTextField(self)
-        self.tooltip_field.editingFinished.connect(self.auto_apply)
+        draft.watch("tooltip", self.tooltip_field)
         self.tag_field = QComboBox()
         self.tag_field.setEditable(True)
         self.decimals_field = QSpinBox()
@@ -511,10 +590,8 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         for title, field in ((tr("Texto"), self.text_field), (tr("Variable"), self.tag_field), (tr("Unidad"), self.unit_field), (tr("Decimales"), self.decimals_field)):
             form.addRow(title, field)
         form.addRow(tr('Ayuda'), self.tooltip_field)
-        for field in (self.text_field, self.unit_field, self.decimals_field):
-            field.editingFinished.connect(self.auto_apply)
-        self.tag_field.activated.connect(self.auto_apply)
-        self.tag_field.lineEdit().editingFinished.connect(self.auto_apply)
+        for key, field in (("text", self.text_field), ("unit", self.unit_field), ("decimals", self.decimals_field), ("tag", self.tag_field)):
+            draft.watch(key, field)
         from .selection_editor import select_tag
         self.tag_picker_button=button(tr('Seleccionar variable…'),lambda:select_tag(self))
         form.addRow(self.tag_picker_button)
@@ -526,24 +603,24 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         form = QFormLayout(appearance)
         self.font_field = QSpinBox()
         self.font_field.setRange(8, 72)
-        self.font_field.editingFinished.connect(self.auto_apply)
+        draft.watch("font_size", self.font_field)
         form.addRow(tr("Tamaño texto"), self.font_field)
         self.bold_field = QCheckBox(tr("Negrita")); self.bold_field.clicked.connect(self.auto_apply)
         self.align_field = QComboBox(); self.align_field.addItems([tr("Izquierda"), tr("Centro"), tr("Derecha")])
         self.align_field.activated.connect(self.auto_apply)
-        self.text_color_field = ColorField(self.auto_apply)
-        self.border_color_field = ColorField(self.auto_apply)
+        self.text_color_field = ColorField(self.auto_apply, draft, "text_color")
+        self.border_color_field = ColorField(self.auto_apply, draft, "border_color")
         form.addRow(self.bold_field); form.addRow(tr("Alineación"),self.align_field)
         form.addRow(tr("Texto"),self.text_color_field); form.addRow(tr("Borde"),self.border_color_field)
-        self.color_field = ColorField(self.auto_apply)
+        self.color_field = ColorField(self.auto_apply, draft, "color")
         form.addRow(tr('Fondo'),self.color_field)
         body.addWidget(appearance)
         self.range_group = QGroupBox(tr("Escala"))
         form = QFormLayout(self.range_group)
         self.min_field, self.max_field = QDoubleSpinBox(), QDoubleSpinBox()
-        for field in (self.min_field, self.max_field):
+        for key, field in (("min", self.min_field), ("max", self.max_field)):
             field.setRange(-1e9, 1e9)
-            field.editingFinished.connect(self.auto_apply)
+            draft.watch(key, field)
         form.addRow(tr("Mínimo"), self.min_field)
         form.addRow(tr("Máximo"), self.max_field)
         from .gauges import STYLES as GAUGE_STYLES
@@ -552,9 +629,9 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
             self.gauge_style_field.addItem(title, key)
         self.gauge_style_field.activated.connect(self.auto_apply)
         self.warning_field, self.alarm_field = QLineEdit(), QLineEdit()
-        for field in (self.warning_field, self.alarm_field):
+        for key, field in (("warning", self.warning_field), ("alarm", self.alarm_field)):
             field.setPlaceholderText(tr("Sin umbral"))
-            field.editingFinished.connect(self.auto_apply)
+            draft.watch(key, field)
         form.addRow(tr("Estilo"), self.gauge_style_field)
         form.addRow(tr("Aviso desde"), self.warning_field)
         form.addRow(tr("Alarma desde"), self.alarm_field)
@@ -579,7 +656,7 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         self.action_field.addItem(tr("Lista de acciones"), "sequence")
         self.action_field.activated.connect(self.auto_apply)
         self.value_field = QLineEdit()
-        self.value_field.editingFinished.connect(self.auto_apply)
+        draft.watch("value", self.value_field)
         form.addRow(tr("Acción"), self.action_field)
         self.sequence_summary = QLabel(); self.sequence_summary.setWordWrap(True)
         form.addRow(self.sequence_summary)
@@ -588,8 +665,8 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         form.addRow(self.sequence_button)
         form.addRow(tr("Valor"), self.value_field)
         self.press_value_field=QLineEdit();self.release_value_field=QLineEdit()
-        for title,field in [(tr('Al pulsar'),self.press_value_field),(tr('Al soltar'),self.release_value_field)]:
-            field.editingFinished.connect(self.auto_apply);form.addRow(title,field)
+        for key,title,field in [('press_value',tr('Al pulsar'),self.press_value_field),('release_value',tr('Al soltar'),self.release_value_field)]:
+            draft.watch(key,field);form.addRow(title,field)
         self.screen_field = QComboBox()
         self.screen_field.activated.connect(self.auto_apply)
         form.addRow(tr("Pantalla"), self.screen_field)
@@ -609,7 +686,7 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         form.addRow(self.popup_variants)
         self.popup_title_field = ProjectTextField(self)
         self.popup_title_field.setPlaceholderText(tr("Automático: objeto · equipo"))
-        self.popup_title_field.editingFinished.connect(self.auto_apply)
+        draft.watch("popup_title", self.popup_title_field)
         form.addRow(tr("Título"), self.popup_title_field)
         self.popup_modal = QCheckBox(tr("Bloquear la ventana principal"))
         self.popup_modal.clicked.connect(self.auto_apply)
@@ -659,7 +736,7 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         self.viewer_button = button(tr("Configurar…"), self.configure_viewer)
         viewer_form.addWidget(self.viewer_button)
         body.addWidget(self.viewer_group)
-        # Every field applies on its own (auto_apply): there is no «Aplicar» button.
+        # Typed fields apply through their draft, lists and boxes at once (auto_apply): there is no «Aplicar» button.
         from .dynamic_editor import edit_dynamics
         dynamic = button(tr('Propiedades dinámicas…'), lambda: edit_dynamics(self))
         dynamic.setToolTip(tr("Cambiar color, visibilidad, habilitación o texto según el valor de las variables"))
@@ -667,7 +744,7 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         advanced = QToolButton(); advanced.setText(tr("Avanzado")); advanced.setObjectName("linkButton")
         advanced.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         advanced_menu = QMenu(advanced)
-        advanced_menu.addAction(tr("Editar el elemento como JSON…"), self.edit_selected_json)
+        advanced_menu.addAction(tr("Editar el elemento como JSON…"), self.guarded(self.edit_selected_json))
         advanced.setMenu(advanced_menu)
         body.addWidget(advanced, 0, Qt.AlignmentFlag.AlignRight)
         from .selection_editor import CommonProperties
@@ -697,13 +774,13 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         tools.addWidget(button(tr("Duplicar…"), self.duplicate_variable))
         more = QToolButton(); more.setText(tr("Más")); more.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         more_menu = QMenu(more)
-        more_menu.addAction(tr("Importar DB de TIA Portal…"), self.import_tia_db)
-        more_menu.addAction(tr("Nueva carpeta…"), lambda: self.new_variable_folder(""))
+        more_menu.addAction(tr("Importar DB de TIA Portal…"), self.guarded(self.import_tia_db))
+        more_menu.addAction(tr("Nueva carpeta…"), self.guarded(lambda: self.new_variable_folder("")))
         more_menu.addSeparator()
         more_menu.addAction(tr("Expandir todas las estructuras"), lambda: self.table.expandAll())
         more_menu.addAction(tr("Contraer todas las estructuras"), lambda: self.table.collapseAll())
         more_menu.addSeparator()
-        more_menu.addAction(tr("Editar como JSON (avanzado)…"), self.edit_variables)
+        more_menu.addAction(tr("Editar como JSON (avanzado)…"), self.guarded(self.edit_variables))
         more.setMenu(more_menu); tools.addWidget(more)
         tools.addStretch()
         # A search box, clearly apart from the creation buttons: typing here only filters the list.
@@ -720,30 +797,20 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         self.filter_notice.setTextFormat(Qt.TextFormat.RichText)
         self.filter_notice.linkActivated.connect(lambda link: self.filter.clear())
         layout.addWidget(self.filter_notice)
-        self.table = QTreeWidget()
-        self.table.setHeaderLabels([tr("Variable"), tr("Tipo"), tr("Valor inicial"), tr("Acceso"), tr("PLC / conexión"), tr("Ubicación"), tr("Enlace"), tr("Registro")])
-        self.table.setAlternatingRowColors(True)
-        self.table.setIndentation(18)
-        self.table.setUniformRowHeights(True)
-        self.table.setSelectionMode(QTreeWidget.SelectionMode.SingleSelection)
-        # Measured from the visible rows only: a long list stays fast to fill.
-        self.table.header().setResizeContentsPrecision(30)
-        self.table.header().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        self.table.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        self.table.header().setStretchLastSection(False)
-        self.table.header().setSectionResizeMode(6, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(6, 96)
-        self.table.header().setSectionResizeMode(7, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(7, 150)
-        from .numbered_rows import NumberedDelegate
-        self.table.setItemDelegateForColumn(0, NumberedDelegate(self.table))
-        self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.table.customContextMenuRequested.connect(lambda pos: self.variable_menu(self.table.itemAt(pos), self.table.viewport().mapToGlobal(pos)))
-        self.table.itemDoubleClicked.connect(self.edit_variable_form)
-        self.table.currentItemChanged.connect(self.show_row_widgets)
+        # The last row of the list, or the one opened between two others: a new variable is typed there.
+        self.new_variable_field = NameEntry(self.drafts, tr("Nueva variable"), self.create_variable, self.abandon_variable_row)
+        self.new_variable_field.setObjectName("newVariableName")
+        self.new_variable_field.setFrame(False)
+        self.new_variable_field.setPlaceholderText(tr("+ Nueva variable: escribe el nombre y pulsa Intro"))
+        self.type_draft = Draft(self.drafts, tr("Tipo de la variable"), self.apply_row_type)
+        self.row_spec = None
+        self.table = VariableTree(self, self.new_variable_field)
+        self.table.customContextMenuRequested.connect(
+            lambda pos: self.variable_menu(self.table.key(self.table.indexAt(pos)), self.table.viewport().mapToGlobal(pos)))
+        self.table.doubleClicked.connect(self.edit_variable_form)
+        self.table.selectionModel().currentChanged.connect(self.show_row_widgets)
         self.pending_variable_index = None   # where the row being typed will be inserted; None = at the end
         self.pending_variable_folder = ""     # folder of the variable being typed
-        self.focus_new_variable = False
         layout.addWidget(self.table, 1)
         self.variables_page = page
 
@@ -781,10 +848,9 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
             layout.addWidget(table)
             if key == "types":
                 # Last line of the list: type the name of a new data type and press Enter.
-                self.new_type_field = QLineEdit()
+                self.new_type_field = NameEntry(self.drafts, tr("Nuevo tipo"), self.create_type)
                 self.new_type_field.setObjectName("newTypeName")
                 self.new_type_field.setPlaceholderText(tr("+ Nuevo tipo: escribe el nombre y pulsa Intro"))
-                self.new_type_field.returnPressed.connect(self.create_type_from_field)
                 layout.addWidget(self.new_type_field)
             setattr(self, key + "_page", page)
         page = QWidget()
@@ -798,21 +864,21 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
 
     def select_document(self, item, previous=None):
         value = item.data(0, Qt.ItemDataRole.UserRole) if item else None
-        if not value or value[0] not in {"section", "screens", "faceplates"}:
+        if not value or value[0] not in {"screens", "faceplates"}:
             return
-        if value[0] == "section":
-            self.navigate(value[1]); return
         from .faceplate_libraries import owner
         if value[0] == 'faceplates' and owner(self.project, value[1]):
             # Read-only objects are used, not edited: drag them onto a screen or copy them first.
             self.statusBar().showMessage(tr("Objeto de solo lectura: arrástralo al lienzo para usarlo, o clic derecho → "
                                          "«Copiar al proyecto para modificarlo»"), 8000)
             return
+        if not self.drafts.resolve():       # typed for the document that is open
+            self.navigation.show_document((self.document_kind, self.document_name))
+            return
         self.view.set_drawing_tool(None)
         self.document_kind, self.document_name = value
         self.navigate(self.document_kind)
         self.render_scene()
-
 
     def document(self):
         return getattr(self.project, self.document_kind)[self.document_name]
@@ -822,6 +888,8 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         if owner(self.project, template):
             from .library_editor import LibraryDialog
             LibraryDialog(self).exec()
+            return
+        if not self.drafts.resolve():
             return
         self.document_kind, self.document_name = "faceplates", template
         self.navigate("faceplates")
@@ -855,24 +923,29 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
     def show_properties(self):
         if not hasattr(self, "inspector_fields"):
             return
-        self._syncing = True
         items = self.scene.selectedItems()
-        self.inspector_panel.setVisible(True)
         self.screen_properties.setVisible(not items)
-        if not items:
-            self.screen_properties.refresh()
+        self.screen_properties.refresh() if not items else self.screen_properties.draft.close()
         self.sync_layer_selection()
         self.common_properties.setVisible(len(items)>1)
-        if len(items)>1:self.common_properties.refresh()
+        self.common_properties.refresh() if len(items)>1 else self.common_properties.draft.close()
         self.inspector_fields.setVisible(len(items) == 1)
         self.inspector_fields.setEnabled(len(items) == 1)
         self.selection_label.setText((tr("PROPIEDADES DE PANTALLA") if self.document_kind == "screens" else tr("PROPIEDADES DEL OBJETO DE LIBRERÍA")) if not items else tr("{count} ELEMENTOS", count=len(items)) if len(items) > 1 else TOOL_NAMES[items[0].element["kind"]].upper())
         if len(items)!=1:
-            self._syncing = False
+            self.element_draft.close(); self.drawing_properties.close()
             return
         e = items[0].element
+        self.element_draft.reload((self.document_kind, self.document_name, e["id"], self.editing_language),
+                                  lambda: self.load_element(e))
+
+    def load_element(self, e):
+        """Fill the inspector with an element."""
         self.id_field.setText(e["id"])
+        least = dict(zip(("w", "h"), minimum_size(e["kind"])))
         for key, field in self.property_fields.items():
+            field.setMinimum(min(least[key], e[key]) if key in least else -MAX_COORDINATE)
+            field.setToolTip(tr("Mínimo {value}", value=least[key]) if key in least else "")
             field.setValue(e[key])
         self.text_field.set_value(e.get("text", ""))
         self.tooltip_field.set_value(e.get('tooltip', ''))
@@ -964,6 +1037,8 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         self.drawing_properties.setVisible(e["kind"] in PATH_KINDS | SHAPE_KINDS)
         if e["kind"] in PATH_KINDS | SHAPE_KINDS:
             self.drawing_properties.refresh(e)
+        else:
+            self.drawing_properties.close()
         self.viewer_group.setVisible(e["kind"] in {"trend", "alarm_view"})
         if e["kind"] == "trend":
             trend = self.project.trends.get(e.get("view"), {})
@@ -985,17 +1060,15 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
             entry = self.binding_form.takeAt(0)
             if entry.widget():
                 entry.widget().deleteLater()
+        self.element_draft.forget(*[("binding", parameter) for parameter in self.binding_fields])
         self.binding_fields = {}
         if e["kind"] == "faceplate":
             from .popup_variants_editor import binding_combo
             for parameter, kind in self.project.faceplates[e["template"]].get("parameters", {}).items():
                 combo = binding_combo(self, e["template"], parameter, kind, e["bindings"][parameter])
-                combo.activated.connect(self.auto_apply)
-                combo.lineEdit().editingFinished.connect(self.auto_apply)
-                self.binding_fields[parameter] = combo
+                self.binding_fields[parameter] = self.element_draft.watch(("binding", parameter), combo)
                 self.binding_form.addRow(parameter, combo)
             self.restore_parameter_focus(self.binding_fields, focused)
-        self._syncing = False
 
     @staticmethod
     def focused_parameter(fields):
@@ -1024,14 +1097,14 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         ``$`` references come first.
         """
         from .dynamics import parameter_writable
-        from .structures import compatible, composite_paths
+        from .structures import compatible
         types = self.project.types
         if kind in PRIMITIVES:
             needs_write = parameter_writable(self.project.faceplates[template], parameter, self.project.faceplates)
-            options = [name for name, tag in self.project.tags().items()
+            options = [name for name, tag in self.index.tags().items()
                        if tag["type"] == kind and (not needs_write or tag.get("writable"))]
         else:
-            options = [path for path, own in composite_paths(types, self.project.variables).items() if compatible(types, own, kind)]
+            options = [path for path, own in self.index.composites().items() if compatible(types, own, kind)]
         return ["$" + name for name, own in self.document_references().items() if compatible(types, own, kind)] + options
 
     def refresh_popup_faceplate(self, e):
@@ -1050,6 +1123,7 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
             entry = self.popup_binding_form.takeAt(0)
             if entry.widget():
                 entry.widget().deleteLater()
+        self.element_draft.forget(*[("popup", parameter) for parameter in self.popup_binding_fields])
         self.popup_binding_fields = {}
         template = e.get("template")
         if not visible or template not in self.project.faceplates:
@@ -1057,9 +1131,7 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         from .popup_variants_editor import binding_combo
         for parameter, kind in self.project.faceplates[template].get("parameters", {}).items():
             combo = binding_combo(self, template, parameter, kind, e.get("bindings", {}).get(parameter, ""))
-            combo.activated.connect(self.auto_apply)
-            combo.lineEdit().editingFinished.connect(self.auto_apply)
-            self.popup_binding_fields[parameter] = combo
+            self.popup_binding_fields[parameter] = self.element_draft.watch(("popup", parameter), combo)
             self.popup_binding_form.addRow(parameter, combo)
         self.restore_parameter_focus(self.popup_binding_fields, focused)
 
@@ -1107,12 +1179,19 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         e.pop("tag", None); e.pop("screen", None)
 
     def auto_apply(self, *args):
-        if not self._syncing:
+        if not self.element_draft.loading:
             self.apply_fields()
 
     def apply_fields(self):
+        """Apply the inspector now. If it is refused, lists and boxes go back to the element and
+        the typed text stays to be corrected."""
+        if not self.drafts.finish(self.element_draft, explain=True, force=True):
+            self.show_properties()
+
+    def apply_element(self):
+        """The inspector's fields to the selected element; raises if something is not valid."""
         selected = self.scene.selectedItems()
-        if len(selected) != 1 or self._syncing:
+        if len(selected) != 1:
             return
         previous = selected[0].element
         e = copy.deepcopy(previous)
@@ -1128,14 +1207,12 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
             e.update(bold=self.bold_field.isChecked(),text_align=["left","center","right"][self.align_field.currentIndex()],
                 text_color=self.text_color_field.text(),border_color=self.border_color_field.text())
             if not QColor(e["text_color"]).isValid() or not QColor(e["border_color"]).isValid():
-                self.error(tr("Color inválido")); self.show_properties(); return
+                raise ValueError(tr("Color inválido"))
             if "text_color" not in previous and e["text_color"] == self._display_text_color:
                 e.pop("text_color")
         color = self.color_field.text().strip()
         if color and not QColor(color).isValid():
-            self.error(tr("Color inválido; usa un valor como #147d75"))
-            self.show_properties()
-            return
+            raise ValueError(tr("Color inválido; usa un valor como #147d75"))
         if color:
             e["color"] = color
         else:
@@ -1167,9 +1244,7 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
                 try:
                     e[key] = float(raw)
                 except ValueError:
-                    self.error(tr("Umbral inválido: escribe un número o déjalo vacío"))
-                    self.show_properties()
-                    return
+                    raise ValueError(tr("Umbral inválido: escribe un número o déjalo vacío")) from None
         if e["kind"] == "button" and self.action_field.currentData() == "sequence":
             # Each action names its own variable and target; the first one is the previous single action.
             if previous.get("action") != "sequence":
@@ -1188,7 +1263,6 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
             else:
                 e.pop('language', None)
             tag = e.get('tag', '')
-            tags = self.project.tags()
             from .dynamic_editor import reference_kind, available_tags
             kind = reference_kind(self, available_tags(self), tag)
             if e['action'] == 'toggle' and kind and kind != 'bool' and tag != previous.get('tag', ''):
@@ -1216,10 +1290,7 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
             else:
                 e.pop("modal", None); e.pop("window", None)
             if e["action"] == "faceplate_popup":
-                try:
-                    self.popup_faceplate_fields(e, previous)
-                except ValueError as exc:
-                    self.error(exc); self.show_properties(); return
+                self.popup_faceplate_fields(e, previous)
             else:
                 for key in ("template", "bindings", "title", "variants"):
                     e.pop(key, None)
@@ -1233,30 +1304,18 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
                 e.pop("screen", None)
             if e['action']=='press_release':
                 from .value_editor import engineering_value
-                try:
-                    for key,field,default in [('press_value',self.press_value_field,True if kind=='bool' else 1),('release_value',self.release_value_field,False if kind=='bool' else 0)]:
-                        raw=field.text() or ('' if kind=='string' else str(default))
-                        e[key]=engineering_value(raw,kind or 'string')
-                except ValueError as exc:self.error(exc);self.show_properties();return
+                for key,field,default in [('press_value',self.press_value_field,True if kind=='bool' else 1),('release_value',self.release_value_field,False if kind=='bool' else 0)]:
+                    raw=field.text() or ('' if kind=='string' else str(default))
+                    e[key]=engineering_value(raw,kind or 'string')
             if e["action"] == "set":
-                try:
-                    tag = e.get("tag", "")
-                    tags = self.project.tags()
-                    from .dynamic_editor import reference_kind, available_tags
-                    kind = reference_kind(self, available_tags(self), tag)
-                    raw_value = self.value_field.text()
-                    if not raw_value and previous.get("action", "toggle") != "set":
-                        raw_value = {"bool": False, "int": 0, "float": 0.0, "string": ""}.get(kind, "")
-                    from .value_editor import engineering_value
-                    e["value"] = engineering_value(raw_value, kind or "string")
-                except (ValueError, TypeError) as exc:
-                    self.error(exc)
-                    self.show_properties()
-                    return
+                raw_value = self.value_field.text()
+                if not raw_value and previous.get("action", "toggle") != "set":
+                    raw_value = {"bool": False, "int": 0, "float": 0.0, "string": ""}.get(kind, "")
+                from .value_editor import engineering_value
+                e["value"] = engineering_value(raw_value, kind or "string")
         if e != previous:
             index = self.document()["elements"].index(previous)
-            self.mutate(lambda: self.document()["elements"].__setitem__(index, e), selected_ids=[e["id"]])
-
+            self.change(lambda: self.document()["elements"].__setitem__(index, e), selected_ids=[e["id"]])
 
     def choose_image(self):
         selected = self.scene.selectedItems()
@@ -1303,108 +1362,142 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         if hasattr(self, "unsaved_label"):
             self.unsaved_label.setVisible(value)
 
+    def show_title(self):
+        """Window title and project name, with an asterisk while there are changes to save."""
+        name = self.project.manifest["name"]
+        self.setWindowTitle("abSCADA Studio · " + name + (" *" if self.dirty else ""))
+        # Long names go on in the next line, also those without spaces.
+        self.project_label.setText(re.sub(r"([_./-])", "\\1\u200b", name))
+        self.project_label.setToolTip(name)
+
     def mark_saved(self):
         """The project equals the saved files: no asterisk, no question when closing."""
-        self.saved_project = copy.deepcopy(self.project)
+        self.history.mark_saved()
         self.dirty = False
         self.update_runtime_difference()
-        self.setWindowTitle("abSCADA Studio · " + self.project.manifest["name"])
+        self.show_title()
 
     def mark_dirty(self):
         self.dirty = True
         self.update_runtime_difference()
-        self.setWindowTitle("abSCADA Studio · " + self.project.manifest["name"] + " *")
+        self.show_title()
 
     def error(self, exc):
         self.log.appendPlainText(str(exc))
         QMessageBox.warning(self, tr("Revisar configuración"), str(exc))
 
-    def record_history(self, previous):
-        self.undo_stack.append(previous)
-        self.undo_stack = self.undo_stack[-100:]
-        self.redo_stack.clear()
-        self.update_history_actions()
+    # --- changing the project ---------------------------------------------------------------------
 
-    def flush_nudge(self):
-        """Close a pending arrow-key move as its own undo step before anything else changes."""
-        timer = getattr(getattr(self, "view", None), "_nudge_timer", None)
-        if timer is not None and timer.isActive():
-            self.view.finish_nudge()
-
-    def mutate(self, callback, selected_ids=None):
-        self.flush_nudge()
-        previous = copy.deepcopy(self.project)
+    def change(self, callback, selected_ids=None):
+        """Every edit goes through here: ``callback`` edits the live project; if the result is valid
+        it becomes one undo step and the views it touches are refreshed. If not, the project goes
+        back to how it was and the reason is raised."""
+        self.close_live_edit()
         if selected_ids is None:
             selected_ids = [item.element["id"] for item in self.scene.selectedItems()]
         try:
             callback()
-            changed = self.changed_fields(previous)
-            self.check_project(previous, changed)
-            self.record_history(previous)
-            self.mark_dirty()
-            self.refresh_changed(previous, selected_ids, changed)
+            changes = self.history.changes(self.project)
+            self.check_project(changes)
+        except Exception:
+            self.restore_project(selected_ids)
+            raise
+        if changes:
+            self.record(changes)
+        self.refresh_changed(changes.fields, selected_ids)
+
+    def mutate(self, callback, selected_ids=None):
+        """``change`` for commands: the reason of a refusal is shown. True if it was applied."""
+        try:
+            self.change(callback, selected_ids)
             return True
         except Exception as exc:
-            self.project = previous
             self.error(exc)
-            self.render_scene(selected_ids)
             return False
+
+    def record(self, changes):
+        self.history.record(changes)
+        self.index.invalidate(changes.fields)
+        self.mark_dirty()
+        self.update_history_actions()
+
+    def restore_project(self, selected_ids=()):
+        """Back to the last recorded state after an edit that was refused."""
+        self.index.invalidate(self.history.restore(self.project))
+        self.render_scene(selected_ids)
+
+    # An edit made directly on the live project, piece by piece: dragging, arrow keys, typing code.
+    # It is recorded as one step when it ends or when something else is about to happen.
+
+    def close_live_edit(self):
+        view = getattr(self, "view", None)
+        if view is not None:
+            view.finish_nudge()
+        if hasattr(self, "automation_editor"):
+            self.automation_editor.end_edit_group()
+
+    def begin_interaction(self):
+        self.close_live_edit()
+        self.interacting = True
+
+    def end_interaction(self):
+        self.interacting = False
+        changes = self.history.changes(self.project)
+        if changes:
+            selected = [item.element["id"] for item in self.scene.selectedItems()]
+            try:
+                self.check_project(changes)
+            except Exception as exc:
+                self.restore_project(selected)
+                self.error(exc)
+                return
+            self.record(changes)
+        self.show_properties()
+
+    def record_live_edit(self):
+        """Record, without validating, what an editor writes in the project as it is typed (code)."""
+        changes = self.history.changes(self.project)
+        if changes:
+            self.record(changes)
+
+    def check_project(self, changes):
+        """Validate after a change. A change inside the open screen and nowhere else checks
+        that screen only; anything else checks the whole project (as saving does)."""
+        if self.document_kind == "screens" and changes.only_inside("screens", self.document_name):
+            self.project.validate_screen(self.document_name, self.index.tags())
+        elif changes:
+            self.project.validate()
 
     # What each Studio view shows, besides the drawing of the open document.
     VARIABLE_VIEWS = {"variables", "types", "connections", "historian"}
-    CATALOG_VIEWS = {"variables", "types", "connections", "alarms", "historian", "trends", "alarm_views", "scripts",
-                     "automation", "manifest", "security", "opcua_server", "libraries"}
+    CATALOG_VIEWS = {"variables", "types", "connections", "alarms", "historian", "scripts", "automation", "manifest"}
+    SCENE_VIEWS = {"screens", "faceplates", "libraries", "manifest", "trends", "alarm_views"}
+    NAVIGATION_VIEWS = {"screens", "faceplates", "manifest", "libraries"}
 
-    @staticmethod
-    def navigation_signature(project):
+    def refresh_changed(self, changed, selected_ids=()):
+        """Rebuild only the views whose data changed: moving an element redraws the canvas,
+        not the variable list, the catalogs and the project tree."""
+        if changed & self.VARIABLE_VIEWS:
+            self.refresh_variables(types_changed="types" in changed)
+        if changed & self.CATALOG_VIEWS:
+            self.refresh_catalogs(changed)
+        if changed & self.NAVIGATION_VIEWS and self.navigation_signature() != self.shown_navigation:
+            self.populate_navigation()
+        self.first_steps.refresh()
+        if not changed or changed & self.SCENE_VIEWS:
+            self.render_scene(selected_ids)
+        else:
+            self.show_properties()
+
+    def navigation_signature(self):
         """Everything the project tree shows: names, folders, layouts, start screen, libraries."""
+        from .history import pack
         from .screen_tree import is_layout
+        project = self.project
         screens = [(name, document.get("folder", ""), is_layout(document)) for name, document in project.screens.items()]
         faceplates = [(name, {key: value for key, value in document.items() if key != "elements"})
                       for name, document in project.faceplates.items()]
-        return screens, faceplates, project.manifest, project.libraries
-
-    def changed_fields(self, previous):
-        return {name for name in self.project.__dataclass_fields__ if getattr(previous, name) != getattr(self.project, name)}
-
-    def check_project(self, previous, changed):
-        """Validate after a change. A change inside the open screen and nowhere else checks
-        that screen only; anything else checks the whole project (as saving does)."""
-        if (changed == {"screens"} and self.document_kind == "screens" and previous.screens.keys() == self.project.screens.keys()
-                and [n for n in self.project.screens if previous.screens[n] != self.project.screens[n]] == [self.document_name]):
-            self.project.validate_screen(self.document_name)
-        else:
-            self.project.validate()
-
-    def refresh_changed(self, previous, selected_ids=(), changed=None):
-        """Rebuild only the views whose data changed: moving an element redraws the canvas,
-        not the variable tree, the catalogs and the project tree."""
-        if changed is None:
-            changed = self.changed_fields(previous)
-        if changed & self.VARIABLE_VIEWS:
-            self.refresh_variables()
-        if changed & self.CATALOG_VIEWS:
-            self.refresh_catalogs()
-        if changed & {"screens", "faceplates", "manifest", "libraries"} and \
-                self.navigation_signature(previous) != self.navigation_signature(self.project):
-            self.populate_navigation()
-        self.render_scene(selected_ids)
-
-    def begin_interaction(self):
-        self.flush_nudge()
-        self._interaction_backup = copy.deepcopy(self.project)
-
-    def end_interaction(self):
-        previous, self._interaction_backup = self._interaction_backup, None
-        changed = self.changed_fields(previous) if previous else set()
-        if changed:
-            self.check_project(previous, changed)
-            self.record_history(previous)
-            self.mark_dirty()
-            if changed - {"screens", "faceplates"}:
-                self.refresh_changed(previous, [item.element["id"] for item in self.scene.selectedItems()], changed)
-                return
-        self.show_properties()
+        return pack([screens, faceplates, project.manifest, project.libraries])
 
     def edit_graphic_document(self):
         """Ordinary screen settings; JSON remains an explicit advanced option."""
@@ -1460,33 +1553,32 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
             self.mutate(lambda: getattr(self.project, self.document_kind).__setitem__(self.document_name, data))
 
     def update_history_actions(self):
-        self.undo_action.setEnabled(bool(self.undo_stack))
-        self.redo_action.setEnabled(bool(self.redo_stack))
-
-    def restore_history(self, source, target):
-        if source:
-            target.append(copy.deepcopy(self.project))
-            current_project = self.project
-            self.project = source.pop()
-            for key in ('_disk_root','_disk_state'):
-                if hasattr(current_project,key): setattr(self.project,key,getattr(current_project,key))
-            if self.document_name not in getattr(self.project, self.document_kind):
-                self.document_kind, self.document_name = "screens", self.project.manifest["startup_screen"]
-            if self.project == getattr(self, "saved_project", None):
-                self.mark_saved()
-            else:
-                self.mark_dirty()
-            self.populate_navigation()
-            self.refresh_variables()
-            self.refresh_catalogs()
-            self.render_scene()
-            self.update_history_actions()
+        self.undo_action.setEnabled(bool(self.history.past) or self.automation_editor.edit_group)
+        self.redo_action.setEnabled(bool(self.history.future))
 
     def undo(self):
-        self.restore_history(self.undo_stack, self.redo_stack)
+        self.step_history(self.history.undo)
 
     def redo(self):
-        self.restore_history(self.redo_stack, self.undo_stack)
+        self.step_history(self.history.redo)
+
+    def step_history(self, step):
+        """What is being typed or moved is an edit too: it is finished first, so undoing takes it back."""
+        if not self.drafts.resolve():
+            return
+        self.close_live_edit()
+        selected = [item.element["id"] for item in self.scene.selectedItems()]
+        changes = step(self.project)
+        if not changes:
+            return
+        self.index.invalidate(changes.fields)
+        if self.document_name not in getattr(self.project, self.document_kind):
+            self.document_kind, self.document_name = "screens", self.project.manifest["startup_screen"]
+        self.mark_dirty()
+        if self.history.is_saved:
+            self.mark_saved()
+        self.refresh_changed(changes.fields, selected)
+        self.update_history_actions()
 
     def add_element(self, kind="text", position=None):
         if kind not in TOOL_NAMES:
@@ -1609,165 +1701,76 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
                 self.document()["elements"].extend(elements)
             self.mutate(add, selected_ids=[e["id"] for e in elements])
 
-    def refresh_variables(self, *args):
-        role = Qt.ItemDataRole.UserRole
-        selected = self.table.currentItem()
-        selected_name = selected.data(0, role) if selected else None
-        expanded = set()
-        def visit(item):
-            if item.isExpanded():
-                expanded.add(item.data(0, role))
-            for i in range(item.childCount()):
-                visit(item.child(i))
-        for i in range(self.table.topLevelItemCount()):
-            visit(self.table.topLevelItem(i))
-        self.row_widgets_item = None
-        self.table.clear()
-        tags = self.project.tags()
-        from . import recording
-        from .structures import segments, path_kind, split_kind, root as root_of
-        from .screen_tree import folders as folder_paths, parent_folder
-        from .variable_forms import FOLDER_ROW
-        roots = {v["name"]: v["type"] for v in self.project.variables}
-        query = self.filter.text().casefold()
-        # Folders first, as in a file explorer; a folder seen for the first time starts open.
-        folder_items = {}
-        seen = getattr(self, "_seen_variable_folders", set())
-        def folder_item(path):
-            if not path:
-                return None
-            if path not in folder_items:
-                parent = folder_item(parent_folder(path))
-                item = QTreeWidgetItem([path.rpartition("/")[2], tr("Carpeta")])
-                item.setData(0, role, FOLDER_ROW + path)
-                item.setToolTip(0, path)
-                item.setSizeHint(0, QSize(0, 38))
-                font = item.font(0); font.setBold(True); item.setFont(0, font)
-                (parent.addChild if parent else self.table.addTopLevelItem)(item)
-                item.setExpanded(bool(query) or FOLDER_ROW + path in expanded or path not in seen)
-                if selected_name == FOLDER_ROW + path:
-                    self.table.setCurrentItem(item)
-                folder_items[path] = item
-            return folder_items[path]
-        if not query:
-            for path in folder_paths(self.project, "variables"):
-                folder_item(path)
-        self._seen_variable_folders = seen | set(folder_paths(self.project, "variables"))
-        def add_top(item, source):
-            container = folder_item(source.get("folder", ""))
-            (container.addChild if container else self.table.addTopLevelItem)(item)
-        shown = 0
-        # Leaves of each variable, in one pass over all of them.
-        leaves = {}
-        for name, tag in tags.items():
-            leaves.setdefault(root_of(name), []).append((name, tag))
-        file_names = {file["id"]: file["name"] for file in recording.files(self.project)}
-        for source_index, source in enumerate(self.project.variables):
-            root_name = source["name"]
-            matching = []
-            for name, tag in leaves.get(root_name, []):
-                binding = tag.get("binding", {})
-                searchable = f"{name} {source['type']} {tag['type']} {tag['initial']} {binding.get('connection', '')} {binding.get('address', '')}"
-                if query in searchable.casefold():
-                    matching.append((name, tag))
-            if not matching:
-                continue
-            shown += 1
-            groups = {}
-            if source["type"] not in PRIMITIVES:
-                root = QTreeWidgetItem([root_name, source["type"], tr("{len} campos", len=len(matching)), tr("Por campo"), "", ""])
-                root.setData(0, role, root_name)
-                root.setData(0, NUMBER_ROLE, source_index + 1)
-                root.setSizeHint(0, QSize(0, 38))
-                add_top(root, source)
-                root.setExpanded(bool(query) or root_name in expanded)
-                groups[root_name] = root
-                root.setData(1, ROW_WIDGETS_ROLE, ("structure", root_name, source["type"]))
-                if selected_name == root_name:
-                    self.table.setCurrentItem(root)
-            for name, tag in matching:
-                binding = tag.get("binding", {})
-                structured = name != root_name
-                levels = segments(name)
-                parent = None
-                if structured:
-                    parent = groups[root_name]
-                    for field, path in levels[1:-1]:
-                        if path not in groups:
-                            group_type = path_kind(self.project.types, roots, path)
-                            group = QTreeWidgetItem([field, group_type, tr("Array") if split_kind(group_type)[1] is not None else tr("Estructura"), tr("Por campo"), "", ""])
-                            group.setData(0, role, path)
-                            group.setData(0, NUMBER_ROLE, parent.childCount() + 1)
-                            group.setSizeHint(0, QSize(0, 38))
-                            parent.addChild(group)
-                            group.setExpanded(bool(query) or path in expanded)
-                            groups[path] = group
-                        parent = groups[path]
-                item = QTreeWidgetItem([levels[-1][0] if structured else name, tag["type"], str(tag["initial"]), tr("Lectura / escritura") if tag.get("writable") else tr("Solo lectura"), binding.get("connection", tr("Local")), binding_summary(binding, self.project.connections, tag["type"])])
-                item.setData(0, role, name)
-                item.setData(0, NUMBER_ROLE, (parent.childCount() if parent else source_index) + 1)
-                item.setSizeHint(0, QSize(0, 38))
-                item.setToolTip(0, name)
-                item.setToolTip(5, tr("El DB y el desplazamiento se indican en esta dirección"))
-                if parent:
-                    parent.addChild(item)
-                else:
-                    add_top(item, source)
-                # The buttons and lists of a row exist only while it is the current row:
-                # thousands of widgets made the list slow to build. The others show text.
-                item.setData(1, ROW_WIDGETS_ROLE, ("leaf", name, None if parent else source["type"]))
-                item.setText(6, tr("Enlace…"))
-                item.setText(7, file_names.get(recording.assignment(self.project, name), tr("Ninguno")))
-                if name == selected_name:
-                    self.table.setCurrentItem(item)
-        total = len(self.project.variables)
-        self.add_variable_row()
+    def refresh_variables(self, types_changed=True):
+        """Bring the variable list up to date with the project and the filter."""
+        variables, position = self.project.variables, self.pending_variable_index
+        if position is not None and position >= len(variables):
+            position = self.pending_variable_index = None
+        query = self.filter.text()
+        shown = self.table.refresh(query, variables[position]["name"] if position is not None else None,
+                                   self.pending_variable_folder, types_changed)
         self.filter_notice.setVisible(bool(query))
         if query:
-            self.filter_notice.setText(tr("Filtro «{text}»: se muestran {shown} de {total} variables · <a href='clear'>Quitar el filtro</a>", text=self.filter.text(), shown=shown, total=total))
+            self.filter_notice.setText(tr("Filtro «{text}»: se muestran {shown} de {total} variables · <a href='clear'>Quitar el filtro</a>",
+                                          text=query, shown=shown, total=len(variables)))
+        self.show_row_widgets()
 
-    def show_row_widgets(self, current, previous=None):
-        """Type list, link button and recording list on the current row of the variables."""
-        old = getattr(self, "row_widgets_item", None)
-        if old is not None:
-            try:
-                for column in (1, 6, 7):
-                    self.table.removeItemWidget(old, column)
-            except RuntimeError:
-                pass   # the row went away with the last refresh
-        self.row_widgets_item = None
-        spec = current.data(1, ROW_WIDGETS_ROLE) if current is not None else None
-        if not spec:
+    def show_row_widgets(self, *args):
+        """Type list, link button and recording list, only on the current row: thousands of
+        widgets made the list slow. They are rebuilt when what they show changes."""
+        table = self.table
+        if table.refreshing:
             return
-        kind, name, type_name = spec
-        if kind == "structure":
-            self.table.setItemWidget(current, 6, button(tr("Campos"), lambda checked=False, item=current: item.setExpanded(not item.isExpanded())))
-            self.table.setItemWidget(current, 1, self.variable_type_combo(name, type_name))
+        index = table.currentIndex().siblingAtColumn(0)
+        node = table.source.node(index) if index.isValid() else None
+        if node is None or node.kind is None:
+            spec = None
         else:
-            from . import recording
-            if type_name is not None:
-                self.table.setItemWidget(current, 1, self.variable_type_combo(name, type_name))
-            self.table.setItemWidget(current, 6, button(tr("Enlace…"), lambda checked=False, n=name: self.tag_form(n)))
-            record = QComboBox()
+            declared = node.key in self.index.variables()
+            leaf = node.kind in PRIMITIVES
+            spec = (node.key, node.kind, tuple(self.project.types) if declared else None, leaf,
+                    tuple((file["id"], file["name"]) for file in recording.files(self.project)) if leaf else (),
+                    self.index.recordings().get(node.key, ""))
+            if not declared and not leaf:
+                spec = None
+        if spec == self.row_spec and (spec is None or table.widgets_at == index):
+            return
+        self.row_spec = spec
+        self.type_draft.reload(spec and spec[0], lambda: self.build_row_widgets(index, spec))
+
+    def build_row_widgets(self, index, spec):
+        self.type_draft.forget("type")
+        if spec is None:
+            self.table.clear_row_widgets()
+            return
+        name, kind, types, leaf, files, assigned = spec
+        widgets = {}
+        if types is not None:
+            widgets[KIND] = combo = self.variable_type_combo(kind)
+            self.type_draft.watch("type", combo)
+        if leaf:
+            widgets[LINK] = button(tr("Enlace…"), lambda: self.tag_form(name))
+            widgets[RECORDING] = record = QComboBox()
             record.addItem(tr("Ninguno"), "")
-            for file in recording.files(self.project):
-                record.addItem(file["name"], file["id"])
-            record.setCurrentIndex(max(0, record.findData(recording.assignment(self.project, name))))
-            record.currentIndexChanged.connect(lambda index, n=name, combo=record:
-                self.mutate(lambda: recording.assign(self.project, n, combo.currentData())))
-            self.table.setItemWidget(current, 7, record)
-        self.row_widgets_item = current
+            for identifier, title in files:
+                record.addItem(title, identifier)
+            record.setCurrentIndex(max(0, record.findData(assigned)))
+            record.currentIndexChanged.connect(lambda _: self.mutate(lambda: recording.assign(self.project, name, record.currentData())))
+        else:
+            row = QPersistentModelIndex(index)
+            widgets[LINK] = button(tr("Campos"), lambda: self.table.setExpanded(QModelIndex(row), not self.table.isExpanded(QModelIndex(row))))
+        self.table.set_row_widgets(index, widgets)
 
     def filter_variables_later(self, *args):
         """Typing in the filter of a long list rebuilds it once the user pauses, not at every key."""
         if len(self.project.variables) < 300:
-            self.refresh_variables()
+            self.refresh_variables(types_changed=False)
             return
         timer = getattr(self, "_filter_timer", None)
         if timer is None:
             timer = self._filter_timer = QTimer(self)
             timer.setSingleShot(True); timer.setInterval(250)
-            timer.timeout.connect(self.refresh_variables)
+            timer.timeout.connect(lambda: self.refresh_variables(types_changed=False))
         timer.start()
 
     def fill_table(self, table, rows):
@@ -1778,15 +1781,19 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
                 item.setToolTip(str(value))
                 table.setItem(i, j, item)
 
-    def refresh_catalogs(self):
-        if hasattr(self, "forcing_page"):
+    def refresh_catalogs(self, changed=None):
+        """The lists of the other sections; only those that show something of ``changed``."""
+        def touched(*names):
+            return changed is None or bool(changed & set(names))
+        if touched("variables", "types"):
             self.forcing_page.refresh()
-        if hasattr(self, "automation_editor"):
+        if touched("scripts", "automation"):
             self.automation_editor.refresh()
-        if hasattr(self, "operational_editor"):
+        if touched("alarms", "historian", "manifest"):
             self.operational_editor.refresh()
-        if hasattr(self, "types_table"):
+        if touched("types"):
             self.fill_table(self.types_table, [[name, len(fields), " · ".join(f"{k}: {v}" for k, v in fields.items())] for name, fields in self.project.types.items()])
+        if touched("connections"):
             self.fill_table(self.connections_table, [[c["id"], definition(c["protocol"]).label, c.get("host", ""), f"{c.get('poll_ms', 250)} ms", " · ".join(f"{f.label}: {c.get(f.key, f.default)}" for f in definition(c["protocol"]).connection_fields if f.key != "host")] for c in self.project.connections])
 
     def update_connection_status(self):
@@ -1804,17 +1811,14 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
             self.connections_table.setItem(row,5,QTableWidgetItem(text))
 
     def edit_variable_form(self, *args):
-        item = self.table.currentItem()
-        if item:
-            name = item.data(0, Qt.ItemDataRole.UserRole)
-            if name == NEW_ROW or name.startswith(FOLDER_ROW):
-                return
-            if name in self.project.tags():
-                self.tag_form(name)
-            else:
-                from .structures import root as root_of
-                root=root_of(name)
-                self.variable_form(next(i for i,v in enumerate(self.project.variables) if v["name"]==root))
+        name = self.table.current_key()
+        if not name or name == NEW_ROW or name.startswith(FOLDER_ROW):
+            return
+        if self.index.tag(name) is not None:
+            self.tag_form(name)
+        else:
+            from .structures import root as root_of
+            self.variable_form(self.index.variables()[root_of(name)])
 
     def dialog_buttons(self, dialog, layout):
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
@@ -1867,18 +1871,12 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         if new and new != old:
             self.mutate(lambda: rename_type(self.project, old, new))
 
-    def create_type_from_field(self):
-        name = self.new_type_field.text().strip()
-        if not name:
-            return
+    def create_type(self, name):
         from .structures import valid_name
         if not valid_name(name) or name in PRIMITIVES or name in self.project.types:
-            self.error(tr("El nombre del tipo y sus campos deben ser únicos y no vacíos"))
-            return
+            raise ValueError(tr("El nombre del tipo y sus campos deben ser únicos y no vacíos"))
         # A type needs at least one field: it starts with a «valor» that is edited right after.
-        if self.mutate(lambda: self.project.types.__setitem__(name, {"valor": "float"})):
-            self.new_type_field.clear()
-            self.new_type_field.setFocus()
+        self.change(lambda: self.project.types.__setitem__(name, {"valor": "float"}))
 
     def delete_catalog(self, key):
         table = getattr(self, key + "_table")
@@ -2029,15 +2027,18 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
             self.runtime_window.raise_()
             self.runtime_window.activateWindow()
             return
+        if not self.drafts.resolve():
+            return
+        self.close_live_edit()
         runtime = None
         try:
-            self.project.validate()
             screen = self.document_name if self.document_kind == "screens" else self.project.manifest["startup_screen"]
             runtime = RuntimeWindow(self.project, screen)
             runtime.closed.connect(self.runtime_closed)
             runtime.diagnostic.connect(self.log.appendPlainText)
             runtime.start()
             self.runtime_window = runtime
+            self.first_steps.runtime_opened()
             self.update_runtime_difference()
             runtime.show_operation()
             self.run_button.setText(tr("Mostrar runtime"))
@@ -2065,7 +2066,7 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
     def closeEvent(self, event):
         if self.maybe_save() and self.stop_runtime():
             self.wait_for_version()
-            settings=QSettings('abSCADA','Studio');settings.setValue('graphicsSplitter',self.graphics_splitter.saveState())
+            settings=QSettings('abSCADA','Studio');settings.setValue('graphicsSplitter',self.graphics_splitter.saveState());settings.setValue('resourcesPanel',self.resources_action.isChecked());settings.setValue('inspectorPanel',self.inspector_action.isChecked())
             event.accept()
         else:
             event.ignore()

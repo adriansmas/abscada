@@ -16,6 +16,9 @@ class EditorDialog(QDialog):
     validator = None
 
     def accept(self):
+        focus = self.focusWidget()
+        if focus is not None:
+            focus.clearFocus()      # a cell or field still open puts its text where validator reads it
         try:
             if self.validator:
                 self.validator()
@@ -26,7 +29,7 @@ class EditorDialog(QDialog):
                 self.validation_error.setStyleSheet('color: #ad3030;')
                 self.layout().addWidget(self.validation_error)
             self.validation_error.setText(str(exc))
-            field = getattr(exc, 'field', None) or self.focusWidget() or self.findChild(QLineEdit)
+            field = getattr(exc, 'field', None) or focus or self.findChild(QLineEdit)
             if field:
                 field.setFocus()
             return

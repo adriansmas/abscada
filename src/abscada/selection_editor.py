@@ -5,6 +5,8 @@ from PySide6.QtWidgets import QWidget, QFormLayout, QDoubleSpinBox, QVBoxLayout,
 from .dialogs import EditorDialog
 from .dynamic_editor import available_tags
 from .dynamics import compatible,COLOR_KEYS
+from .drafts import Draft
+from .geometry import MAX_COORDINATE
 from .graphic_properties import ColorField
 from .i18n import tr
 
@@ -47,38 +49,46 @@ def select_tag(studio):
 
 class CommonProperties(QWidget):
     def __init__(self,studio):
-        super().__init__();self.studio=studio;self.syncing=False;self.fields={}
+        super().__init__();self.studio=studio;self.fields={}
+        self.draft=Draft(studio.drafts,tr('Propiedades comunes'),self.apply_typed)
         form=QFormLayout(self);form.setContentsMargins(0,0,0,0)
         self.info=QLabel(tr('Valores distintos: campo vacío'));form.addRow(self.info)
         for key,title in [('w',tr('Ancho')),('h',tr('Alto')),('font_size',tr('Tamaño de texto')),('color',tr('Fondo')),('text_color',tr('Color de texto')),('border_color',tr('Borde')),('stroke_color',tr('Trazo'))]:
             if key in COLOR_KEYS:
-                field=ColorField(lambda k=key:self.apply(k))
+                field=ColorField(self.apply,self.draft,key)
             else:
-                field=QDoubleSpinBox();field.setRange(0,10000 if key!='font_size' else 72);field.setSpecialValueText('—');field.setDecimals(0 if key=='font_size' else 1)
-                field.editingFinished.connect(lambda k=key:self.apply(k))
+                field=QDoubleSpinBox();field.setRange(0,MAX_COORDINATE if key!='font_size' else 72);field.setSpecialValueText('—');field.setDecimals(0 if key=='font_size' else 1)
+                self.draft.watch(key,field)
             form.addRow(title,field);self.fields[key]=field
         self.form=form
 
     def refresh(self):
-        self.syncing=True;elements=[i.element for i in self.studio.scene.selectedItems()]
+        elements=[i.element for i in self.studio.scene.selectedItems()]
+        self.draft.reload((self.studio.document_kind,self.studio.document_name,*sorted(e['id'] for e in elements)),lambda:self.load(elements))
+
+    def load(self,elements):
         for key,field in self.fields.items():
             valid=key in {'w','h'} or all(key in allowed_style(e) for e in elements)
             self.form.setRowVisible(field,valid)
             values=[e.get(key,15 if key=='font_size' else '' if key in COLOR_KEYS else 0) for e in elements]
             value=values[0] if values and all(v==values[0] for v in values) else '' if key in COLOR_KEYS else 0
             field.setText(value) if key in COLOR_KEYS else field.setValue(value)
-        self.syncing=False
 
-    def apply(self,key):
-        if self.syncing:return
-        field=self.fields[key];value=field.text() if key in COLOR_KEYS else field.value()
-        if value in ('',0):return
-        if key=='font_size':value=int(value)
+    def apply(self):
+        self.studio.drafts.finish(self.draft,explain=True)
+
+    def apply_typed(self):
+        """Only the fields the user has changed: an empty one keeps each element's own value."""
+        values={}
         elements=[i.element for i in self.studio.scene.selectedItems()]
-        if any(e.get('editor_locked') for e in elements) and key in {'w','h'}:return
-        def update():
-            for e in elements:e[key]=value
-        self.studio.mutate(update)
+        for key in self.draft.typed():
+            field=self.fields[key];value=field.text() if key in COLOR_KEYS else field.value()
+            if value in ('',0):continue
+            if key in {'w','h'} and any(e.get('editor_locked') for e in elements):
+                raise ValueError(tr('Hay elementos bloqueados en la selección: desbloquéalos para cambiar su tamaño'))
+            values[key]=int(value) if key=='font_size' else value
+        if values:self.studio.change(lambda:[e.update(values) for e in elements])
+        else:self.refresh()
 
 
 def allowed_style(e):

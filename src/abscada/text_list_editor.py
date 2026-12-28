@@ -76,7 +76,7 @@ def edit_text_list(host):
         return
     element = selected[0].element
     tag = element.get('tag', '')
-    kind = host.project.tags().get(tag, {}).get('type')
+    kind = host.index.tags().get(tag, {}).get('type')
     if tag.startswith('$'):
         kind = host.document_references().get(tag[1:])
     dialog = TextListDialog(element, kind, host)

@@ -2,12 +2,13 @@
 
 The expansion of structures into tags, the kind of each variable, its recording file and the
 text the filter looks at are derived from the project. They are computed when first asked for
-and kept until ``invalidate`` (Studio calls it after every recorded change) or until the
-collections they come from are other objects. Read the results, do not change them.
+and belong to one state of the undo history: Studio invalidates them whenever a step that
+touches ``SOURCES`` is recorded, refused, undone or redone, and a change to anything else leaves
+them valid. Read the results, do not change them.
 """
 from dataclasses import replace
 from . import recording
-from .structures import PRIMITIVES, split_kind, root as root_of
+from .structures import PRIMITIVES, composite_paths, split_kind, root as root_of
 
 # Collections of the project that the index is derived from.
 SOURCES = {"variables", "types", "connections", "historian"}
@@ -50,6 +51,10 @@ class ProjectIndex:
     def recordings(self):
         """Identifier of the recording file of each recorded tag."""
         return self._once("recordings", lambda: recording.assignments(self.project))
+
+    def composites(self):
+        """Kind of every structure, array or part of one that a variable has."""
+        return self._once("composites", lambda: composite_paths(self.project.types, self.project.variables))
 
     def tag(self, path):
         """One leaf, expanding only its own variable; None if there is no such leaf."""

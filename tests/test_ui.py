@@ -175,9 +175,10 @@ def test_navigation_and_filtering(studio):
     studio.navigate("variables")
     assert studio.pages.currentIndex() == 1
     studio.filter.setText("Pump1")
-    assert studio.table.topLevelItemCount() == 2  # plus the row for a new variable
-    assert studio.table.topLevelItem(0).childCount() == 3
-    assert studio.table.topLevelItem(0).isExpanded()
+    pump = studio.table.find("Pump1")
+    assert studio.table.rows() == ["Pump1"]
+    assert len(studio.table.rows(pump)) == 3
+    assert studio.table.isExpanded(pump)
     studio.navigate("connections")
     assert studio.connections_table.rowCount() == 1
     studio.navigate("types")
@@ -194,7 +195,7 @@ def test_reloading_updates_catalogs_and_clears_history(studio):
     assert studio.undo_action.isEnabled()
     studio.replace_project(studio.project.root)
     assert len(studio.scene.items()) == 6
-    assert not studio.undo_stack
+    assert not studio.history.past
     assert not studio.dirty
 
 
@@ -276,19 +277,20 @@ def test_opening_a_faceplate_template_preserves_runtime(studio):
 
 def test_structures_are_collapsed_groups_and_filter_shows_matching_fields(studio):
     tree = studio.table
-    assert tree.topLevelItemCount() == 5  # plus the row for a new variable
-    pump = tree.topLevelItem(0)
-    assert pump.text(0) == "Pump1"
-    assert pump.childCount() == 3
-    assert not pump.isExpanded()
-    pump.setExpanded(True)
+    assert len(tree.rows()) == 4 and tree.rows()[0] == "Pump1"
+    pump = tree.find("Pump1")
+    assert pump.data() == "Pump1"
+    assert not tree.isExpanded(pump)
+    tree.expand(pump)
+    assert len(tree.rows(pump)) == 3
     studio.refresh_variables()
-    assert tree.topLevelItem(0).isExpanded()
+    assert tree.isExpanded(tree.find("Pump1"))
     studio.filter.setText("Pump1.flow")
-    assert tree.topLevelItemCount() == 2  # plus the row for a new variable
-    assert tree.topLevelItem(0).childCount() == 1
-    assert tree.topLevelItem(0).child(0).text(0) == "flow"
-    assert tree.topLevelItem(0).isExpanded()
+    assert tree.rows() == ["Pump1"]
+    pump = tree.find("Pump1")
+    assert tree.rows(pump) == ["Pump1.flow"]
+    assert tree.find("Pump1.flow").data() == "flow"
+    assert tree.isExpanded(pump)
 
 
 def test_structure_field_can_select_plc_and_db_without_json(studio):
@@ -332,10 +334,11 @@ def test_nested_structures_keep_their_hierarchy(studio):
     studio.project.types["Station"] = {"pump": "Pump"}
     studio.project.variables.append(dict(name="Station1", type="Station", initial={"pump": {"running": False, "flow": 0.0, "setpoint": 0.0}}, writable=False))
     studio.refresh_variables()
-    root = studio.table.topLevelItem(4)
-    assert root.text(0) == "Station1"
-    assert root.child(0).text(0) == "pump"
-    assert root.child(0).childCount() == 3
+    table = studio.table
+    assert table.rows()[4] == "Station1"
+    assert table.find("Station1.pump").data() == "pump"
+    assert table.find("Station1.pump").parent() == table.find("Station1")
+    assert len(table.rows(table.find("Station1.pump"))) == 3
     studio.project.configure_tag("Station1.pump.flow", "27.5", False, None)
     studio.project.validate()
     assert studio.project.tags()["Station1.pump.flow"]["initial"] == 27.5
@@ -364,14 +367,14 @@ def test_first_click_selects_without_moving_or_snapping(studio):
     studio.scene.clearSelection()
     QApplication.processEvents()
     point = studio.view.mapFromScene(item.mapToScene(QPointF(70, 20)))
-    history = len(studio.undo_stack)
+    history = len(studio.history.past)
     QTest.mousePress(studio.view.viewport(), Qt.MouseButton.LeftButton, pos=point)
     QTest.mouseMove(studio.view.viewport(), point+QPoint(40, 15), delay=20)
     QTest.mouseRelease(studio.view.viewport(), Qt.MouseButton.LeftButton, pos=point+QPoint(40, 15))
     QApplication.processEvents()
     assert item.isSelected()
     assert item.pos() == original
-    assert len(studio.undo_stack) == history
+    assert len(studio.history.past) == history
     # A second ordinary click still must not move a non-grid-aligned item.
     point = studio.view.mapFromScene(item.mapToScene(QPointF(60, 20)))
     QTest.mouseClick(studio.view.viewport(), Qt.MouseButton.LeftButton, pos=point)

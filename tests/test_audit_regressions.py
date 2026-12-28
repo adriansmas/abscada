@@ -144,11 +144,13 @@ def test_ack_does_not_wait_on_the_gui_thread(operational_studio,monkeypatch):
 
 
 def test_python_typing_coalesces_project_snapshots(operational_studio):
-    w=operational_studio;w.project.scripts={'sample':''};w.automation_editor.refresh()
-    before=len(w.undo_stack)
+    w=operational_studio;w.project.scripts={'sample':''};w.history.reset(w.project);w.automation_editor.refresh()
+    before=len(w.history.past)
     for part in ['p','r','i','n','t','(','1',')']:
         w.automation_editor.code.insertPlainText(part)
-    assert len(w.undo_stack)==before+1
+    assert w.undo_action.isEnabled()
+    w.automation_editor.end_edit_group()      # the pause after typing
+    assert len(w.history.past)==before+1
     w.undo();assert w.project.scripts['sample']==''
 
 

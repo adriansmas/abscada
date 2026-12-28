@@ -72,6 +72,7 @@ def test_multiple_popups_modality_navigation_and_shutdown(operational_studio):
 def test_popup_action_editor_save_and_undo(operational_studio):
     window = operational_studio
     configure(window)
+    window.history.reset(window.project)
     window.scene.items()[0].setSelected(True)
     assert window.action_field.currentData() == 'popup'
     assert window.popup_modal.isVisible()

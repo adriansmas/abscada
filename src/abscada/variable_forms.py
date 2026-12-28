@@ -1,133 +1,80 @@
 """Variable creation and editing without JSON, including nested structures."""
 import copy
-from PySide6.QtCore import Qt, QSize, QTimer
-from PySide6.QtWidgets import (QVBoxLayout, QFormLayout, QLineEdit, QComboBox, QCheckBox, QLabel, QMenu,
-                               QMessageBox, QTreeWidgetItem)
+from PySide6.QtWidgets import QVBoxLayout, QFormLayout, QLineEdit, QComboBox, QCheckBox, QLabel, QMenu, QMessageBox
 from .dialogs import EditorDialog
 from .value_editor import ValueEditor, StructureEditor, FieldError
 from .protocol_editor import BindingEditor
 from .i18n import tr
+from .variable_tree import FOLDER_ROW, NEW_ROW
 from .structures import PRIMITIVES, known, default_value, root as root_of, valid_name, steps as steps_of
 
 
-NEW_ROW = "\0new-variable"   # role value of the row where the next variable is typed
-FOLDER_ROW = "\0folder:"     # role value of a folder row: the prefix and the folder path
 DEFAULTS = {"bool": False, "int": 0, "float": 0.0, "string": ""}
 
 
 class VariableForms:
-    # --- inline creation: the last row of the list is where a new variable is typed ---------------
+    # --- inline creation: one row of the list is where a new variable is typed --------------------
 
-    def add_variable_row(self):
-        """The editing row: type a name and press Enter. Called at the end of every refresh."""
-        index = self.pending_variable_index
-        if index is not None and index >= len(self.project.variables):
-            index = self.pending_variable_index = None
-        row = QTreeWidgetItem([""])
-        row.setData(0, Qt.ItemDataRole.UserRole, NEW_ROW)
-        row.setSizeHint(0, QSize(0, 38))
-        # The row goes before the variable it is inserted above, or at the end of its folder.
-        target = self.project.variables[index]["name"] if index is not None else FOLDER_ROW + self.pending_variable_folder
-        found = self.variable_item(target) if index is not None or self.pending_variable_folder else None
-        if found is not None and index is not None:
-            parent = found.parent()
-            if parent is not None:
-                parent.insertChild(parent.indexOfChild(found), row)
-            else:
-                self.table.insertTopLevelItem(self.table.indexOfTopLevelItem(found), row)
-        elif found is not None:
-            found.addChild(row); found.setExpanded(True)
-        else:
-            self.table.addTopLevelItem(row)
-        field = QLineEdit()
-        field.setObjectName("newVariableName")
-        field.setFrame(False)
-        field.setPlaceholderText(tr("+ Nueva variable: escribe el nombre y pulsa Intro"))
-        field.editingFinished.connect(lambda: self.commit_variable_row(field))
-        self.table.setItemWidget(row, 0, field)
-        self.new_variable_field = field
-        self._committing_variable = False
-        if self.focus_new_variable:
-            self.focus_new_variable = False
-            QTimer.singleShot(0, lambda: field.setFocus() if self.new_variable_field is field else None)
-
-    def variable_item(self, value):
-        """The row of a variable (by name) or a folder (FOLDER_ROW + path); None if not shown."""
-        # A plain walk: wrappers from QTreeWidgetItemIterator crash PySide when the tree is cleared.
-        def search(item):
-            if item.data(0, Qt.ItemDataRole.UserRole) == value:
-                return item
-            return next((found for i in range(item.childCount()) if (found := search(item.child(i))) is not None), None)
-        return next((found for i in range(self.table.topLevelItemCount())
-                     if (found := search(self.table.topLevelItem(i))) is not None), None)
+    def type_variable(self, position, folder):
+        """Put the typing row above the variable at ``position`` (None: at the end of ``folder``)."""
+        if not self.drafts.resolve():
+            return
+        self.pending_variable_index, self.pending_variable_folder = position, folder
+        self.filter.clear()
+        self.refresh_variables(types_changed=False)
+        self.table.scrollTo(self.table.find(NEW_ROW))
+        self.new_variable_field.setFocus()
 
     def add_variable(self, folder=""):
         """«+ Nueva variable»: put the cursor in the last row (of ``folder``)."""
-        self.pending_variable_index = None
-        self.pending_variable_folder = folder if isinstance(folder, str) else ""
-        if self.filter.text():
-            self.filter.clear()
-        self.focus_new_variable = True
-        self.refresh_variables()
-        self.table.scrollToBottom()
+        self.type_variable(None, folder if isinstance(folder, str) else "")
 
     def insert_variable_at(self, index):
-        self.pending_variable_index = index
-        self.pending_variable_folder = self.project.variables[index].get("folder", "") if index < len(self.project.variables) else ""
-        if self.filter.text():
-            self.filter.clear()
-        self.focus_new_variable = True
-        self.refresh_variables()
+        self.type_variable(index, self.project.variables[index].get("folder", "") if index < len(self.project.variables) else "")
 
-    def commit_variable_row(self, field):
-        if getattr(self, "_committing_variable", False) or field is not getattr(self, "new_variable_field", None):
-            return
-        name = field.text().strip()
-        index = self.pending_variable_index
-        if not name:
-            if index is not None:   # a row opened in the middle and left empty goes away
-                self.pending_variable_index = None
-                QTimer.singleShot(0, self.refresh_variables)
-            return
-        self._committing_variable = True
+    def create_variable(self, name):
+        """A name confirmed in the typing row. The row goes on to the end of the same folder."""
+        if not valid_name(name) or name in self.index.variables():
+            raise ValueError(tr("«{name}»: nombre vacío, duplicado, con puntos o con corchetes", name=name))
+        position, folder = self.pending_variable_index, self.pending_variable_folder
+        variable = dict(name=name, type="float", initial=0.0, writable=False)
+        if folder:
+            variable["folder"] = folder
+        self.pending_variable_index = None
+        try:
+            self.change(lambda: self.project.variables.insert(len(self.project.variables) if position is None else position, variable))
+        except Exception:
+            self.pending_variable_index = position
+            raise
+        if not self.table.find(name).isValid():
+            self.filter.clear()       # the filter would hide what has just been created
+        self.table.scrollTo(self.table.find(NEW_ROW))
 
-        folder = self.pending_variable_folder
-
-        def create():
-            if not valid_name(name) or any(v["name"] == name for v in self.project.variables):
-                self._committing_variable = False
-                self.error(tr("Nombre vacío, duplicado, con puntos o con corchetes"))
-                field.setFocus()
-                return
+    def abandon_variable_row(self):
+        """A row opened between two others and left empty goes away."""
+        if self.pending_variable_index is not None:
             self.pending_variable_index = None
-            self.focus_new_variable = index is None   # keep typing: the next variable goes right below
-            position = len(self.project.variables) if index is None else index
-            variable = dict(name=name, type="float", initial=0.0, writable=False)
-            if folder:
-                variable["folder"] = folder
-            if not self.mutate(lambda: self.project.variables.insert(position, variable)):
-                self.focus_new_variable = False
-        QTimer.singleShot(0, create)
+            self.refresh_variables(types_changed=False)
 
-    def variable_type_combo(self, name, current):
+    def variable_type_combo(self, current):
         combo = QComboBox()
         combo.setObjectName("variableType")
         combo.setEditable(True)
         combo.addItems(["bool", "int", "float", "string"] + list(self.project.types))
         combo.setCurrentText(current)
         combo.setToolTip(tr("Tipo de la variable; un array se escribe como float[8] o Motor[4]"))
-        combo.activated.connect(lambda _i, n=name, c=combo: self.change_variable_type(n, c.currentText()))
         return combo
 
+    def apply_row_type(self):
+        self.change_variable_type(self.type_draft.identity, self.type_draft.typed().get("type", self.row_spec[1]))
+
     def change_variable_type(self, name, kind):
-        index = next((i for i, v in enumerate(self.project.variables) if v["name"] == name), None)
+        index = self.index.variables()[name]
         kind = kind.strip()
-        if index is None or self.project.variables[index]["type"] == kind:
+        if self.project.variables[index]["type"] == kind:
             return
         if not known(kind, self.project.types):
-            self.error(tr("Tipo desconocido: {kind}", kind=kind))
-            self.refresh_variables()
-            return
+            raise ValueError(tr("Tipo desconocido: {kind}", kind=kind))
 
         def apply():
             variable = self.project.variables[index]
@@ -137,12 +84,11 @@ class VariableForms:
             variable["initial"] = default_value(self.project.types, kind)
             if kind not in PRIMITIVES:
                 variable["overrides"] = {}
-        self.mutate(apply)
+        self.change(apply)
 
-    def variable_menu(self, item, position):
-        value = item.data(0, Qt.ItemDataRole.UserRole) if item else None
+    def variable_menu(self, value, position):
+        """Commands of a row: ``value`` is its key (see variable_tree)."""
         menu = QMenu(self)
-        names = [v["name"] for v in self.project.variables]
         if value in (None, NEW_ROW):
             menu.addAction(tr("Nueva variable"), self.add_variable)
             menu.addAction(tr("Nueva carpeta…"), lambda: self.new_variable_folder(""))
@@ -158,8 +104,9 @@ class VariableForms:
             menu.addAction(tr("Eliminar carpeta"), lambda: self.delete_variable_folder(folder))
         else:
             root = root_of(value)
-            index = names.index(root) if root in names else None
-            if value in self.project.tags():
+            count = len(self.project.variables)
+            index = self.index.variables().get(root)
+            if self.index.tag(value) is not None:
                 menu.addAction(tr("Enlace y valor…"), lambda: self.tag_form(value))
             if value == root and index is not None:
                 menu.addAction(tr("Renombrar…"), lambda: self.rename_variable_dialog(root))
@@ -173,9 +120,9 @@ class VariableForms:
                 menu.addSeparator()
                 menu.addAction(tr("Insertar variable encima"), lambda: self.insert_variable_at(index))
                 menu.addAction(tr("Insertar variable debajo"),
-                               lambda: self.insert_variable_at(index + 1) if index + 1 < len(names) else self.add_variable())
+                               lambda: self.insert_variable_at(index + 1) if index + 1 < count else self.add_variable())
                 up = menu.addAction(tr("Subir"), lambda: self.move_variable(index, -1)); up.setEnabled(index > 0)
-                down = menu.addAction(tr("Bajar"), lambda: self.move_variable(index, 1)); down.setEnabled(index + 1 < len(names))
+                down = menu.addAction(tr("Bajar"), lambda: self.move_variable(index, 1)); down.setEnabled(index + 1 < count)
                 menu.addAction(tr("Mover a carpeta…"), lambda: self.move_variable_to_folder(root))
                 menu.addSeparator()
                 menu.addAction(tr("Eliminar"), lambda: self.delete_variable(root))
@@ -325,7 +272,7 @@ class VariableForms:
 
 
     def tag_form(self, name):
-        tag=self.project.tags()[name]
+        tag=self.index.tag(name)
         dialog=EditorDialog(self); dialog.setWindowTitle(tr('Variable · {name}', name=name)); dialog.resize(560,330)
         layout=QVBoxLayout(dialog); form=QFormLayout(); layout.addLayout(form)
         initial=ValueEditor(tag['type'],tag['initial']); initial.edit.setObjectName('tagInitial')
@@ -391,7 +338,7 @@ class VariableForms:
             info=QLabel(tr('La copia se crea sin enlaces PLC. Revisa y asigna las direcciones de sus campos.')); info.setWordWrap(True); layout.addWidget(info)
             original=duplicate.get('bindings',{}) or ({duplicate['name']:duplicate['binding']} if duplicate.get('binding') else {})
             from .connectors import binding_summary
-            details=QLabel('\n'.join(f'{key}: {value["connection"]} · {binding_summary(value,self.project.connections,self.project.tags()[key]["type"])}' for key,value in original.items()))
+            details=QLabel('\n'.join(f'{key}: {value["connection"]} · {binding_summary(value,self.project.connections,self.index.tag(key)["type"])}' for key,value in original.items()))
             details.setWordWrap(True); layout.addWidget(details)
         def data():
             value=copy.deepcopy(previous); value.update(name=name.text().strip(),type=kind.currentText().strip())
@@ -419,7 +366,6 @@ class VariableForms:
         if dialog.exec()==EditorDialog.DialogCode.Accepted: self.mutate(lambda:apply(self.project))
 
     def duplicate_variable(self):
-        item=self.table.currentItem()
-        if item and not item.data(0,Qt.ItemDataRole.UserRole).startswith((NEW_ROW, FOLDER_ROW)):
-            root=root_of(item.data(0,Qt.ItemDataRole.UserRole))
-            self.variable_form(None,duplicate=next(v for v in self.project.variables if v['name']==root))
+        key=self.table.current_key()
+        if key and not key.startswith((NEW_ROW, FOLDER_ROW)):
+            self.variable_form(None,duplicate=self.project.variables[self.index.variables()[root_of(key)]])
