@@ -1,0 +1,291 @@
+"""What an OPC UA client writes is an order; what clients read comes only from the source.
+
+Real sessions of asyncua's own client against the server of the runtime. The device is a double
+whose answers the test controls."""
+import asyncio
+import threading
+import pytest
+
+pytest.importorskip("asyncua")
+from asyncua import Client, ua
+from abscada.opcua_server import default_server
+from abscada.protocol_definition import ValueRangeError
+from abscada.runtime import Runtime
+from abscada.security import UserStore, default_security, users_path
+from abscada.storage import ArchiveReader, database_path
+from test_core import wait_for
+from test_opcua import free_port
+from test_operations import operational_project  # noqa: F401  (fixture)
+
+CODES = ua.StatusCodes
+PASSWORD = "clave-del-mes-1"
+
+
+class Device:
+    """Holds one value per offset. ``accept`` decides what a write does."""
+
+    def __init__(self):
+        self.values = {0: 10, 1: 20, 2: 0}
+        self.written, self.accept = [], lambda offset, value: value
+        self.link = True
+
+    def connect(self):
+        if not self.link:
+            raise ConnectionError("sin red")
+
+    def close(self):
+        pass
+
+    def read(self, address, kind):
+        if not self.link:
+            raise ConnectionError("sin red")
+        return self.values[address["offset"]]
+
+    def write(self, address, kind, value):
+        self.written.append((address["offset"], value))
+        self.values[address["offset"]] = self.accept(address["offset"], value)
+
+    def ignores(self, offset, value):
+        return self.values[offset]
+
+
+class Subscriber:
+    def __init__(self):
+        self.seen = []
+        self.news = asyncio.Event()
+
+    def datachange_notification(self, node, value, data):
+        status = data.monitored_item.Value.StatusCode.value
+        self.seen.append((node.nodeid.Identifier, value, status))
+        self.news.set()
+
+    async def until(self, name, value, timeout=5):
+        async with asyncio.timeout(timeout):
+            while not any(n == name and v == value for n, v, _ in self.seen):
+                self.news.clear()
+                await self.news.wait()
+
+    def values(self, name):
+        return [value for n, value, _ in self.seen if n == name]
+
+
+class Plant:
+    def __init__(self, project, runtime, device):
+        self.project, self.runtime, self.device = project, runtime, device
+
+    def client(self, user="mes"):
+        client = Client(f"opc.tcp://127.0.0.1:{self.project.opcua_server['port']}/abscada", timeout=5)
+        if user:
+            client.set_user(user)
+            client.set_password(PASSWORD)
+        return client
+
+    def node(self, client, name):
+        return client.get_node(ua.NodeId(name, self.runtime.opcua.namespace))
+
+    async def subscribe(self, client, *names):
+        handler = Subscriber()
+        subscription = await client.create_subscription(20, handler)
+        await subscription.subscribe_data_change_many([self.node(client, name) for name in names])
+        for name in names:
+            await handler.until(name, self.runtime.sample(name).value)
+        # Without what was published before the first reading.
+        handler.seen = [item for item in handler.seen if item[1] is not None]
+        return handler
+
+    async def beat(self, *subscribers):
+        """Change another variable in the device and wait for it to arrive: every notification
+        caused before is already in ``seen``."""
+        self.device.values[2] += 1
+        for subscriber in subscribers:
+            await subscriber.until("Beat", self.device.values[2])
+
+    async def write(self, client, *orders):
+        """One Write service with several nodes: the status name of each one."""
+        def item(name, value, kind=ua.VariantType.Int64, **more):
+            node = name if isinstance(name, ua.NodeId) else ua.NodeId(name, self.runtime.opcua.namespace)
+            return ua.WriteValue(**{**dict(NodeId=node, AttributeId=ua.AttributeIds.Value,
+                                           Value=ua.DataValue(ua.Variant(value, kind))), **more})
+        parameters = ua.WriteParameters(NodesToWrite=[item(*order[:3], **(order[3] if len(order) > 3 else {})) for order in orders])
+        return [code.name for code in await client.uaclient.write(parameters)]
+
+
+@pytest.fixture
+def plant(operational_project, monkeypatch):  # noqa: F811
+    project = operational_project
+    roles = default_security()["roles"] + [dict(id="mes", name="MES", permissions=["opcua", "operate"]),
+                                           dict(id="reader", name="Lector", permissions=["opcua"])]
+    project.security = dict(default_security(), enabled=True, roles=roles)
+    store = UserStore(users_path(project.root))
+    store.create("mes", PASSWORD, ["mes"], project.security, must_change=False)
+    store.create("lector", PASSWORD, ["reader"], project.security, must_change=False)
+    project.opcua_server = dict(default_server(), enabled=True, port=free_port(), security=["None"], allow_anonymous=True)
+    project.connections = [dict(id="plc", protocol="modbus_tcp", host="127.0.0.1", port=1, poll_ms=50)]
+    for offset, (name, writable) in enumerate((("Setpoint", True), ("Limit", True), ("Beat", False))):
+        project.variables.append(dict(name=name, type="int", initial=0, writable=writable, binding=dict(
+            connection="plc", version=1, address=dict(area="holding_registers", offset=offset, encoding="int16"))))
+    project.validate()
+    device = Device()
+    monkeypatch.setattr("abscada.runtime.create", lambda *_: device)
+    runtime = Runtime(project)
+    runtime.start()
+    wait_for(lambda: runtime.sample("Setpoint").quality == "good")
+    yield Plant(project, runtime, device)
+    runtime.stop()
+
+
+def test_nobody_sees_an_order_the_device_does_not_apply(plant):
+    plant.device.accept = plant.device.ignores
+
+    async def main():
+        async with plant.client() as writer, plant.client() as other:
+            mine = await plant.subscribe(writer, "Setpoint", "Beat")
+            theirs = await plant.subscribe(other, "Setpoint", "Beat")
+            assert await plant.write(writer, ("Setpoint", 95)) == ["Good"]
+            assert plant.device.written == [(0, 95)]
+            await plant.beat(mine, theirs)
+            for client in (writer, other):
+                assert await plant.node(client, "Setpoint").read_value() == 10
+            # The same value again: the device answers 10 as before and nobody is told anything.
+            assert await plant.write(writer, ("Setpoint", 10)) == ["Good"]
+            await plant.beat(mine, theirs)
+            assert mine.values("Setpoint") == theirs.values("Setpoint") == [10]
+        async with plant.client() as newcomer:
+            assert await plant.node(newcomer, "Setpoint").read_value() == 10
+    asyncio.run(main())
+
+
+def test_late_echo_and_limited_setpoint_publish_only_device_values(plant):
+    device = plant.device
+
+    async def main():
+        async with plant.client() as writer:
+            seen = await plant.subscribe(writer, "Setpoint", "Limit", "Beat")
+            device.accept = lambda offset, value: min(value, 50) if offset == 1 else device.values[offset]
+            assert await plant.write(writer, ("Limit", 95), ("Setpoint", 70)) == ["Good", "Good"]
+            await seen.until("Limit", 50)          # the device limits the setpoint
+            await plant.beat(seen)
+            assert seen.values("Limit") == [20, 50] and seen.values("Setpoint") == [10]
+            device.values[0] = 70                  # and applies the other one later
+            await seen.until("Setpoint", 70)
+            assert seen.values("Setpoint") == [10, 70]
+    asyncio.run(main())
+
+
+def test_order_refused_or_not_answered_by_the_device(plant):
+    device, gate = plant.device, threading.Event()
+
+    def refuse(offset, value):
+        raise {1: ValueRangeError("no cabe"), 2: ConnectionError("cortado"), 3: RuntimeError("rechazado")}[value]
+
+    async def main():
+        async with plant.client() as writer:
+            seen = await plant.subscribe(writer, "Setpoint", "Beat")
+            device.accept = refuse
+            assert [(await plant.write(writer, ("Setpoint", value)))[0] for value in (1, 2, 3)] == [
+                "BadOutOfRange", "BadCommunicationError", "BadDeviceFailure"]
+            device.accept = lambda offset, value: gate.wait(10) and value
+            assert await plant.write(writer, ("Setpoint", 77)) == ["GoodCompletesAsynchronously"]
+            assert await plant.node(writer, "Setpoint").read_value() == 10
+            gate.set()
+            await seen.until("Setpoint", 77)
+            assert seen.values("Setpoint") == [10, 77]
+    try:
+        asyncio.run(main())
+    finally:
+        gate.set()
+
+
+def test_internal_variable_is_published_before_answering_its_writer(plant):
+    async def main():
+        async with plant.client() as writer, plant.client() as other:
+            seen = await plant.subscribe(other, "Level")
+            level = ("Level", 42.5, ua.VariantType.Double)
+            assert await plant.write(writer, level) == ["Good"]
+            assert await plant.node(writer, "Level").read_value() == 42.5
+            await seen.until("Level", 42.5)
+            assert seen.values("Level") == [0.0, 42.5]
+    asyncio.run(main())
+
+
+def test_one_refused_node_refuses_the_whole_request_with_a_status_per_node(plant):
+    async def main():
+        async with plant.client() as writer:
+            good = ("Setpoint", 30)
+            refused = [
+                (("Beat", 1), "BadNotWritable"),
+                ((ua.NodeId("nada", 2), 1), "BadNodeIdUnknown"),
+                ((ua.NodeId(ua.ObjectIds.Server_ServiceLevel), 1), "BadNotWritable"),
+                (("Setpoint", "30", ua.VariantType.String), "BadTypeMismatch"),
+                (("Setpoint", 30, ua.VariantType.Int16), "BadTypeMismatch"),
+                (("Setpoint", [1, 2]), "BadTypeMismatch"),
+                (("Level", float("nan"), ua.VariantType.Double), "BadOutOfRange"),
+                (("Setpoint", 30, ua.VariantType.Int64, dict(IndexRange="0")), "BadIndexRangeNoData"),
+                (("Setpoint", 30, ua.VariantType.Int64, dict(AttributeId=ua.AttributeIds.DisplayName)), "BadWriteNotSupported"),
+                (("Setpoint", 30, ua.VariantType.Int64, dict(Value=ua.DataValue(
+                    ua.Variant(30, ua.VariantType.Int64), ua.StatusCode(CODES.BadSensorFailure)))), "BadWriteNotSupported"),
+            ]
+            for order, code in refused:
+                assert await plant.write(writer, good, order, good) == ["BadOperationAbandoned", code, "BadOperationAbandoned"], order
+            assert not plant.device.written
+            assert await plant.write(writer, good, ("Limit", 31)) == ["Good", "Good"]
+            assert plant.device.written == [(0, 30), (1, 31)]
+    asyncio.run(main())
+
+
+def test_permissions_are_checked_per_session(plant):
+    async def main():
+        async with plant.client() as writer, plant.client("lector") as reader, plant.client(None) as anonymous:
+            for client in (reader, anonymous):
+                assert await plant.node(client, "Setpoint").read_value() == 10
+                assert await plant.write(client, ("Setpoint", 1)) == ["BadUserAccessDenied"]
+            assert not plant.device.written
+            assert await plant.write(writer, ("Setpoint", 1)) == ["Good"]
+    asyncio.run(main())
+    archive = ArchiveReader(database_path(plant.project))
+    wait_for(lambda: archive.query("SELECT 1 FROM audit WHERE action='write_sent'"))
+    rows = {(row["action"], row["actor"]) for row in archive.query("SELECT action, actor FROM audit")}
+    assert ("write_denied", "lector") in rows and ("write_requested", "mes") in rows
+
+
+def test_bad_quality_publishes_null_and_refuses_orders(plant):
+    """asyncua and the standard (Part 4, 7.7.1): a bad status carries no value."""
+    async def main():
+        async with plant.client() as client:
+            seen = await plant.subscribe(client, "Setpoint")
+            plant.device.link = False
+            await seen.until("Setpoint", None)
+            assert seen.seen[-1] == ("Setpoint", None, CODES.BadCommunicationError)
+            read = await plant.node(client, "Setpoint").read_data_value(raise_on_bad_status=False)
+            assert read.Value.Value is None and read.StatusCode.value == CODES.BadCommunicationError
+            plant.device.values[0] = 11
+            plant.device.link = True
+            await seen.until("Setpoint", 11, timeout=8)
+            assert seen.values("Setpoint") == [10, None, 11]
+    asyncio.run(main())
+
+
+def test_value_never_read_and_value_beyond_int64(plant):
+    async def main():
+        plant.device.values[1] = 2 ** 63
+        async with plant.client() as client:
+            node = plant.node(client, "Limit")
+            async with asyncio.timeout(5):
+                while (await node.read_data_value(raise_on_bad_status=False)).StatusCode.value != CODES.BadOutOfRange:
+                    await asyncio.sleep(0.05)
+    asyncio.run(main())
+    plant.runtime.stop()
+    plant.device.link = False
+    second = Runtime(plant.project)
+
+    async def early():
+        async with plant.client() as client:
+            read = await client.get_node(ua.NodeId("Setpoint", second.opcua.namespace)).read_data_value(raise_on_bad_status=False)
+            # The initial value of the project is not something the device said.
+            assert read.StatusCode.value in (CODES.BadWaitingForInitialData, CODES.BadCommunicationError)
+            assert read.Value.Value is None
+    second.start()
+    try:
+        asyncio.run(early())
+    finally:
+        second.stop()
