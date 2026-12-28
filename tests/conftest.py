@@ -2,6 +2,9 @@
 import gc
 import os
 import socket
+import sys
+import threading
+import traceback
 from pathlib import Path
 import pytest
 
@@ -21,6 +24,24 @@ def collect_on_the_main_thread():
     yield
     if gc.get_count()[0] > 20_000:
         gc.collect()
+
+
+@pytest.fixture(autouse=True)
+def no_hidden_errors(monkeypatch):
+    """An exception in a Qt slot, a timer or a thread fails the test: Qt only prints it, and with
+    the handlers of the program installed it would open a dialog that nobody closes."""
+    from abscada import app_logging
+    errors = []
+
+    def record(kind, value, trace, thread=None):
+        errors.append("".join(traceback.format_exception(kind, value, trace)))
+    monkeypatch.setattr(app_logging, "show_crash_dialog", record)
+    # monkeypatch also puts the original handlers back after a test that runs the whole program.
+    monkeypatch.setattr(sys, "excepthook", record)
+    monkeypatch.setattr(threading, "excepthook", lambda args: record(args.exc_type, args.exc_value, args.exc_traceback))
+    yield errors
+    if errors:
+        pytest.fail("Errores no controlados durante la prueba:\n" + "\n".join(errors), pytrace=False)
 
 
 @pytest.fixture(scope='session',autouse=True)
