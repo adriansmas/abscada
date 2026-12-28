@@ -350,6 +350,28 @@ Todo esto viaja y se versiona con el proyecto. Protégelo como información conf
 
 Publica `opc.tcp://<equipo>:<port>/abscada`, namespace `urn:abscada:<proyecto>`, con un nodo `ns=<índice>;s=<variable>` por variable dentro de `Objects/abSCADA` y la calidad como StatusCode.
 
+**Lo que se lee es siempre lo que comunicó el origen.** Escribir en un nodo envía una orden; el valor publicado solo cambia cuando Runtime lee el nuevo valor en el equipo, también para quien lo escribió y para los suscriptores.
+
+| Calidad | StatusCode | Valor |
+| --- | --- | --- |
+| Buena | `Good` | El leído |
+| Incierta | `Uncertain`; en una variable interna sin motivo indicado, `UncertainInitialValue` | El último |
+| Sin leer todavía del equipo | `BadWaitingForInitialData` | Nulo |
+| Mala | `BadCommunicationError` | Nulo: OPC UA no admite valor con un código malo (parte 4, 7.7.1) |
+| Entero que no cabe en Int64 | `BadOutOfRange` | Nulo |
+
+Una petición Write se comprueba entera antes de enviar nada: si se rechaza un nodo, no se envía ninguno. Cada nodo recibe su código:
+
+| Código | Significado |
+| --- | --- |
+| `Good` | El equipo aceptó la orden (o la variable interna ya tiene el valor). No dice que la aplique: eso lo dice la lectura |
+| `GoodCompletesAsynchronously` | Orden admitida; el equipo no ha contestado en 1 s |
+| `BadOperationAbandoned` | No enviada porque se rechazó otro nodo de la misma petición |
+| `BadNodeIdUnknown`, `BadNotWritable`, `BadUserAccessDenied` | El nodo no existe, es de solo lectura o la cuenta no tiene permiso |
+| `BadTypeMismatch`, `BadOutOfRange` | El tipo no es el del nodo (Boolean, Int64, Double, String) o el valor no cabe |
+| `BadWriteNotSupported`, `BadIndexRangeNoData` | Se intenta escribir la calidad, otro atributo o parte del valor |
+| `BadNoCommunication`, `BadCommunicationError`, `BadDeviceFailure` | La conexión no acepta órdenes, falló al enviar o el equipo la rechazó |
+
 - Los clientes inician sesión con cuentas de abSCADA con permiso `opcua`; para escribir necesitan también `operate`. Sus escrituras son órdenes auditadas.
 - El acceso anónimo, si `allow_anonymous` es true, es siempre de solo lectura.
 - Políticas: `Basic256Sha256_SignAndEncrypt`, `Aes256_Sha256_RsaPss_SignAndEncrypt`, `Aes128_Sha256_RsaOaep_SignAndEncrypt`, `Basic256Sha256_Sign` y `None` (solo pruebas).
