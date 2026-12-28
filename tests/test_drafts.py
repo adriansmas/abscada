@@ -6,6 +6,7 @@ from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
+import shiboken6
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QComboBox, QLineEdit, QMessageBox
@@ -32,8 +33,9 @@ def studio(tmp_path, errors):
     window.show(); window.activateWindow(); app.processEvents()
     window.navigate("variables"); app.processEvents()
     yield window
-    window.drafts.discard(); window.dirty = False
-    window.close(); app.processEvents()
+    if shiboken6.isValid(window):       # some tests close it
+        window.drafts.discard(); window.dirty = False
+        window.close(); app.processEvents()
 
 
 def answer(monkeypatch, choice):
@@ -139,7 +141,8 @@ def test_closing_with_only_typed_text_asks(studio, monkeypatch):
     typing(studio.new_variable_field, "Otra")
     answer(monkeypatch, QMessageBox.StandardButton.Discard)
     assert studio.maybe_save()
-    assert "Otra" not in on_disk(studio) and not studio.drafts.pending()
+    assert "Otra" not in on_disk(studio)
+    assert studio.new_variable_field.text() == "Otra"      # until the window really closes
 
 
 def test_closing_with_save_and_a_name_that_cannot_be_used_does_not_close(studio, monkeypatch, errors):
@@ -180,13 +183,14 @@ def test_the_runtime_starts_with_the_typed_text_or_does_not_start(studio, errors
 def test_an_invalid_project_does_not_start_and_says_why(studio, errors):
     first = studio.project.variables[0]
     studio.project.variables.append(dict(first))       # duplicated
+    studio.history.reset(studio.project)
     studio.start_runtime()
-    assert studio.runtime is None and len(errors) == 1 and errors[0]
-    try:
+    assert studio.runtime is None and len(errors) == 1
+    with pytest.raises(ValueError) as reason:
         studio.project.validate()
-    except ValueError as exc:
-        assert errors == [str(exc)]
+    assert errors[0].startswith(str(reason.value))
     studio.project.variables.pop()
+    studio.history.reset(studio.project)
     studio.start_runtime()
     assert studio.runtime is not None
     studio.stop_runtime()
@@ -340,3 +344,37 @@ def test_nothing_is_applied_after_the_window_changes_project(studio, monkeypatch
         QApplication.processEvents()
     assert "Tarde" not in names(studio.project)
     assert "already deleted" not in capfd.readouterr().err
+
+
+# --- leaving a project and changing one's mind -----------------------------------------------------
+
+@pytest.mark.parametrize("leave", ["open_project", "new_project"])
+def test_discarding_and_then_cancelling_the_file_dialog_loses_nothing(studio, monkeypatch, leave):
+    answer(monkeypatch, QMessageBox.StandardButton.Discard)
+    for ask in ("ask_open_project", "ask_new_project"):
+        monkeypatch.setattr("abscada.start_dialog." + ask, lambda parent: None)
+    studio.change(lambda: studio.project.variables.append(dict(name="Nueva", type="bool", initial=False)))
+    before = names(studio.project)
+    typing(studio.new_variable_field, "Aun_No")
+    getattr(studio, leave)()
+    assert studio.new_variable_field.text() == "Aun_No" and studio.draft_label.isVisible()
+    assert studio.dirty and names(studio.project) == before
+
+
+def test_discarding_and_a_runtime_that_does_not_close_loses_nothing(studio, monkeypatch):
+    answer(monkeypatch, QMessageBox.StandardButton.Discard)
+    monkeypatch.setattr(studio, "stop_runtime", lambda: False)
+    typing(studio.new_variable_field, "Aun_No")
+    assert not studio.close()
+    assert studio.isVisible() and studio.new_variable_field.text() == "Aun_No"
+    studio.reload_project()
+    assert studio.new_variable_field.text() == "Aun_No"
+
+
+def test_discarding_and_closing_does_not_apply_the_text(studio, monkeypatch):
+    answer(monkeypatch, QMessageBox.StandardButton.Discard)
+    before = names(studio.project)
+    typing(studio.new_variable_field, "Descartada")
+    assert studio.close()
+    QApplication.processEvents()
+    assert names(studio.project) == before == on_disk(studio)

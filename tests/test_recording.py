@@ -175,6 +175,7 @@ def test_variable_table_assigns_moves_and_unsets_recording_with_undo(operational
 def test_control_addition_needs_no_predefined_views_and_runtime_has_only_screen(operational_studio):
     window = operational_studio
     window.project.trends.clear(); window.project.alarm_views.clear()
+    window.history.reset(window.project)
     window.add_element("trend")
     assert window.project.trends[window.scene.selectedItems()[0].element["view"]]["curves"] == []
     window.add_element("alarm_view")

@@ -139,6 +139,7 @@ def test_studio_edits_alternatives_and_accepts_typed_indexed_bindings(operationa
     from abscada.dialogs import EditorDialog
     window = operational_studio
     configure(window.project)
+    window.history.reset(window.project)
     window.render_scene()
     button = window.project.screens["main"]["elements"][0]
     dialog = VariantDialog(window, button, {})

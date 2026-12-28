@@ -324,12 +324,25 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
 
     def review_project(self):
         from .dynamics import issues
+        from .project_languages import missing
         try:
-            self.project.validate(); messages=issues(self.project)
-            from .project_languages import missing
-            messages.extend(missing(self.project))
-        except Exception as exc: messages=[str(exc)]
+            self.project.validate()
+            messages = issues(self.project) + missing(self.project)
+        except Exception as exc:
+            self.show_problem(exc)
+            return
         QMessageBox.information(self,tr('Revisión del proyecto'),'\n'.join(messages) or tr('No se han encontrado errores de configuración'))
+
+    def show_problem(self, exc):
+        """A reason why the project cannot be used, and then the place where it is corrected."""
+        from .problem_places import place_of
+        place = place_of(self, exc)
+        if place is None:
+            self.error(exc)
+            return
+        title, go = place
+        self.error(tr("{reason}\n\nAl cerrar este aviso se abre: {place}", reason=exc, place=title))
+        go()
 
     def active_rail(self):
         from .studio_shell import RAIL_OF
@@ -872,13 +885,16 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
             self.statusBar().showMessage(tr("Objeto de solo lectura: arrástralo al lienzo para usarlo, o clic derecho → "
                                          "«Copiar al proyecto para modificarlo»"), 8000)
             return
-        if not self.drafts.resolve():       # typed for the document that is open
-            self.navigation.show_document((self.document_kind, self.document_name))
-            return
-        self.view.set_drawing_tool(None)
-        self.document_kind, self.document_name = value
-        self.navigate(self.document_kind)
-        self.render_scene()
+        self.open_document(*value)
+
+    def open_document(self, kind, name, selected_ids=()):
+        """Show a screen or a library object in the canvas and in the project tree."""
+        if self.drafts.resolve():       # typed for the document that is open
+            self.view.set_drawing_tool(None)
+            self.document_kind, self.document_name = kind, name
+            self.navigate(kind)
+            self.render_scene(selected_ids)
+        self.navigation.show_document((self.document_kind, self.document_name))
 
     def document(self):
         return getattr(self.project, self.document_kind)[self.document_name]
@@ -889,12 +905,7 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
             from .library_editor import LibraryDialog
             LibraryDialog(self).exec()
             return
-        if not self.drafts.resolve():
-            return
-        self.document_kind, self.document_name = "faceplates", template
-        self.navigate("faceplates")
-        self.populate_navigation()
-        self.render_scene()
+        self.open_document("faceplates", template)
 
     def render_scene(self, selected_ids=()):
         from .project_languages import languages
@@ -1392,7 +1403,7 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         """Every edit goes through here: ``callback`` edits the live project; if the result is valid
         it becomes one undo step and the views it touches are refreshed. If not, the project goes
         back to how it was and the reason is raised."""
-        self.close_live_edit()
+        self.settle_edits()
         if selected_ids is None:
             selected_ids = [item.element["id"] for item in self.scene.selectedItems()]
         try:
@@ -1436,8 +1447,21 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         if hasattr(self, "automation_editor"):
             self.automation_editor.end_edit_group()
 
-    def begin_interaction(self):
+    # Called with the collections changed when the project was edited without going through any of
+    # these methods: such an edit cannot be undone on its own and leaves views out of date. The
+    # tests set it and fail; comparing the whole project at every step is not worth it in use.
+    unrecorded_edit = None
+
+    def settle_edits(self):
+        """Every edit made until now is one or more steps of the history."""
         self.close_live_edit()
+        if self.unrecorded_edit is not None:
+            changes = self.history.changes(self.project)
+            if changes:
+                self.unrecorded_edit(sorted(changes.fields))
+
+    def begin_interaction(self):
+        self.settle_edits()
         self.interacting = True
 
     def end_interaction(self):
@@ -1566,7 +1590,7 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         """What is being typed or moved is an edit too: it is finished first, so undoing takes it back."""
         if not self.drafts.resolve():
             return
-        self.close_live_edit()
+        self.settle_edits()
         selected = [item.element["id"] for item in self.scene.selectedItems()]
         changes = step(self.project)
         if not changes:
@@ -2047,7 +2071,7 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         except Exception as exc:
             if runtime is not None:
                 runtime.close()
-            self.error(exc)
+            self.show_problem(exc)
 
     def runtime_closed(self):
         self.runtime_window = None
@@ -2065,6 +2089,7 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
 
     def closeEvent(self, event):
         if self.maybe_save() and self.stop_runtime():
+            self.drafts.discard()       # hiding the window would confirm what the user chose to leave
             self.wait_for_version()
             settings=QSettings('abSCADA','Studio');settings.setValue('graphicsSplitter',self.graphics_splitter.saveState());settings.setValue('resourcesPanel',self.resources_action.isChecked());settings.setValue('inspectorPanel',self.inspector_action.isChecked())
             event.accept()

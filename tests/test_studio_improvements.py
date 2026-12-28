@@ -38,6 +38,7 @@ def test_a_container_can_exist_without_a_screen(studio):
     studio.project.manifest["startup_screen"] = next(iter(studio.project.screens))
     studio.document_kind, studio.document_name = "screens", studio.project.manifest["startup_screen"]
     studio.project.screens[studio.document_name]["elements"] = []
+    studio.history.reset(studio.project)
     studio.render_scene()
     studio.add_element("screen_container")
     element = studio.document()["elements"][0]
@@ -111,6 +112,7 @@ def test_scripts_page_explains_itself_and_creates_inline(studio):
     studio.project.scripts.clear(); studio.project.automation = {}
     for document in studio.project.screens.values():
         document.pop("on_open", None)
+    studio.history.reset(studio.project)
     studio.navigate("automation")
     editor = studio.automation_editor
     editor.refresh()
@@ -164,6 +166,7 @@ def test_library_objects_can_be_placed_before_their_variables_exist(tmp_path):
                       {"main": dict(width=800, height=600, elements=[])},
                       {"bomba": dict(width=100, height=60, parameters={"marcha": "bool"},
                                      elements=[dict(id="lamp", kind="lamp", x=0, y=0, w=40, h=40, tag="$marcha")])})
+    project.validate()      # links the standard library, as loading does
     studio = Window(project)
     try:
         assert not project.variables
@@ -191,6 +194,7 @@ def test_a_language_is_added_from_the_combo_and_dropped_from_settings(studio, mo
     from abscada import ui
     from abscada.project_languages import languages, set_languages, validate
     studio.project.manifest["languages"] = ["es"]; studio.project.manifest["default_language"] = "es"
+    studio.history.reset(studio.project)
     studio.fill_language_field()
     field = studio.editing_language_field
     assert [field.itemText(i) for i in range(field.count())] == ["es", ui.ADD_LANGUAGE]
@@ -213,6 +217,7 @@ def test_a_language_is_added_from_the_combo_and_dropped_from_settings(studio, mo
 def test_add_language_dialog_adds_english_and_selects_it(studio):
     from PySide6.QtWidgets import QDialogButtonBox, QLineEdit as Line
     studio.project.manifest["languages"] = ["es"]; studio.project.manifest["default_language"] = "es"
+    studio.history.reset(studio.project)
     studio.fill_language_field()
     def answer():
         dialog = QApplication.activeModalWidget()

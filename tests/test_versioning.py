@@ -92,6 +92,7 @@ def test_three_saves_with_a_slow_git_give_three_exact_versions(studio, versioned
         p.manifest["name"] = step
         p.opcua_server["enabled"] = step != "C"       # C goes back to the default: a removal
         p.scripts = {step: f"print('{step}')\n"}
+        studio.history.reset(studio.project)
         assert studio.save_project()
         saved.append((contents(p.root), Project.load(p.root)))
     assert started.wait(10) and len(revisions(git)) == 1
@@ -159,6 +160,7 @@ def test_a_failed_version_is_told_and_made_later_in_its_place(studio, versioned,
     (git.root / ".git" / "MERGE_HEAD").write_text(git.run("rev-parse", "HEAD"))
     for step in ("A", "B"):
         p.manifest["name"] = step
+        studio.history.reset(studio.project)
         assert studio.save_project()
         pump_until(lambda: not studio.versions.busy, 30)
         studio.check_version()
@@ -166,6 +168,7 @@ def test_a_failed_version_is_told_and_made_later_in_its_place(studio, versioned,
     assert len(revisions(git)) == 1
     (git.root / ".git" / "MERGE_HEAD").unlink()
     p.manifest["name"] = "C"
+    studio.history.reset(studio.project)
     assert studio.save_project()
     studio.wait_for_version()
     names = [json.loads(git.run("show", f"{revision}:Planta.abscada"))["name"] for revision in revisions(git)]
@@ -177,6 +180,7 @@ def test_closing_tries_again_the_versions_that_failed(studio, versioned):
     lock = git.root / ".git" / "HEAD.lock"
     lock.write_text("")
     p.manifest["name"] = "A"
+    studio.history.reset(studio.project)
     assert studio.save_project()
     pump_until(lambda: not studio.versions.busy, 30)
     studio.check_version()
@@ -191,6 +195,7 @@ def test_closing_explains_what_it_waits_for_and_can_be_skipped(studio, versioned
     p, git = versioned
     started, allowed = slow_git
     p.manifest["name"] = "A"
+    studio.history.reset(studio.project)
     assert studio.save_project()
     shown = []
 
@@ -214,6 +219,7 @@ def test_the_interface_does_not_wait_for_git_between_saves(studio, versioned, sl
     started, allowed = slow_git
     for step in ("A", "B"):
         p.manifest["name"] = step
+        studio.history.reset(studio.project)
         assert studio.save_project()        # returns with Git still stopped in the first version
     assert started.wait(10) and not allowed.is_set() and studio.versions.waiting == 2
 
@@ -264,6 +270,7 @@ def test_the_version_dialog_shows_the_version_it_has_just_made(studio, versioned
     p, git = versioned
     dialog = VersionDialog(studio)
     p.manifest["name"] = "Nueva"
+    studio.history.reset(studio.project)
     dialog.save()
     assert "Guardar proyecto" in dialog.history.toPlainText().splitlines()[0]
 

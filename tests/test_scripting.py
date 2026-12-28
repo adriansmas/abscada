@@ -93,7 +93,7 @@ def test_runtime_exposes_script_errors_without_editor_page(operational_studio):
 def test_task_and_screen_event_forms(operational_studio):
     from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import QApplication,QDialogButtonBox
-    w=operational_studio;w.project.scripts={'check':'print(ctx.event)'}
+    w=operational_studio;w.project.scripts={'check':'print(ctx.event)'};w.history.reset(w.project)
     def task():
         d=QApplication.activeModalWidget()
         d.fields['id'].setText('health');d.fields['interval_ms'].setValue(2500)

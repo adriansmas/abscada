@@ -138,6 +138,7 @@ def test_inspector_insertion_handles_and_validation_agree_on_the_size(studio):
     with pytest.raises(ValueError, match="400"):
         studio.project.validate()
     element["w"] = 400
+    studio.history.reset(studio.project)
     studio.add_element("text")
     assert fields["w"].minimum() == 1
 

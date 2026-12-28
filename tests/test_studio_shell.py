@@ -174,6 +174,7 @@ def test_arrow_keys_move_without_rebuilding_and_skip_locked_elements(window, mon
     window.render_scene()
     items = [i for i in window.scene.items() if hasattr(i, "element")][:2]
     items[1].element["editor_locked"] = True
+    window.history.reset(window.project)
     for item in items:
         item.setSelected(True)
     free, locked = (dict(items[0].element), dict(items[1].element))

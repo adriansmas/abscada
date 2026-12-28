@@ -297,6 +297,7 @@ def test_structure_field_can_select_plc_and_db_without_json(studio):
     from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import QComboBox, QSpinBox
     studio.project.connections.append(dict(id="PLC_Main", protocol="s7", host="127.0.0.1"))
+    studio.history.reset(studio.project)
     def fill():
         dialog = QApplication.activeModalWidget()
         dialog.findChild(QComboBox, "tagConnection").setCurrentIndex(2)
