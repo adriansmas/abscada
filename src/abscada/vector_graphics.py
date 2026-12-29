@@ -3,7 +3,7 @@ import math
 from PySide6.QtCore import Qt, QPointF
 from PySide6.QtGui import QColor, QPainterPath, QPen, QPolygonF
 from .paint_objects import color, pen
-from .drawing import SHAPE_KINDS
+from .drawing import SHAPE_KINDS, stroke_color, stroke_width
 from .i18n import tr
 
 
@@ -18,8 +18,8 @@ def element_path(element):
 
 def paint_vector(painter, element, rect):
     kind = element["kind"]
-    name = element.get("stroke_color", "#75879a" if kind == "pipe" else "#334155")
-    width = element.get("stroke_width",12 if kind == "pipe" else 2)
+    name = element.get("stroke_color", stroke_color(kind))
+    width = element.get("stroke_width", stroke_width(kind))
     style = {"solid":Qt.PenStyle.SolidLine,"dash":Qt.PenStyle.DashLine,"dot":Qt.PenStyle.DotLine}[element.get("stroke_style","solid")]
     def line(width=width, **shade):
         return pen(name, width, style, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin, **shade)
@@ -159,8 +159,8 @@ class DrawingInteraction:
     def finish_nudge(self):
         timer=getattr(self,'_nudge_timer',None)
         if timer is not None:
-            timer.stop()
-            if getattr(self.host,'_interaction_backup',None) is not None:
+            active=timer.isActive(); timer.stop()
+            if active and self.host.interacting:
                 self.host.end_interaction()
 
     def drawForeground(self,painter,rect):

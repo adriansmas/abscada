@@ -8,6 +8,7 @@ from .runtime import Sample
 from .dynamics import animated
 from .value_editor import ValueEditor
 from .i18n import tr
+from .tag_picker import TagLine
 
 
 class VisualPreview(QMainWindow):
@@ -26,7 +27,7 @@ class VisualPreview(QMainWindow):
         panel=QWidget();panel.setMaximumWidth(280);form=QFormLayout(panel)
         badge=QLabel(tr('PRUEBA VISUAL'));badge.setObjectName('designBadge');form.addRow(badge)
         self.screen=QComboBox();self.screen.addItems(self.project.screens);self.screen.setCurrentText(self.document_name);form.addRow(tr('Pantalla'),self.screen)
-        self.tag=QComboBox();self.tag.setEditable(True);self.tag.addItems(tags);form.addRow(tr('Variable'),self.tag)
+        self.tag=TagLine(studio,next(iter(tags),''),lambda:list(tags));form.addRow(tr('Variable'),self.tag)
         self.value=ValueEditor();form.addRow(tr('Valor de prueba'),self.value)
         self.quality=QComboBox()
         for key,title in [('good',tr('Buena')),('bad',tr('Mala')),('uncertain',tr('Incierta'))]:self.quality.addItem(title,key)
@@ -35,14 +36,14 @@ class VisualPreview(QMainWindow):
         self.feedback=QLabel(tr('Solo previsualización gráfica. Sin comunicaciones ni ejecución de acciones.'));self.feedback.setWordWrap(True);form.addRow(self.feedback)
         row.addWidget(panel);self.scene=CanvasScene(self);self.view=CanvasView(self.scene,self);row.addWidget(self.view,1)
         def select():
-            name=self.tag.currentText()
+            name=self.tag.text().strip()
             if name in tags:
                 self.value.set_kind(tags[name]['type'],self.samples[name].value)
                 self.quality.setCurrentIndex(self.quality.findData(self.samples[name].quality))
-        self.tag.currentTextChanged.connect(select);select()
+        self.tag.textChanged.connect(select);select()
         def change():
             try:
-                name=self.tag.currentText()
+                name=self.tag.text().strip()
                 if name not in tags:raise ValueError(tr('Variable inexistente'))
                 self.samples[name]=Sample(self.value.value(),self.quality.currentData(),time.time())
                 for item in [i for i in self.scene.items() if isinstance(i,ElementItem)]:

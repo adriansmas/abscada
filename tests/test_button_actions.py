@@ -209,15 +209,15 @@ def test_switching_to_a_list_keeps_the_single_action_as_first_step(studio):
     studio.mutate(lambda: studio.document()["elements"].append(
         dict(id="b2", kind="button", x=0, y=200, w=80, h=30, text="B", action="set", tag="Mode", value=5)))
     select(studio, "b2")
-    studio.action_field.setCurrentIndex(studio.action_field.findData("sequence"))
-    studio.apply_fields()
+    studio.inspector.element["action"].setCurrentIndex(studio.inspector.element["action"].findData("sequence"))
+    studio.inspector.element.apply_now()
     element = next(e for e in studio.document()["elements"] if e["id"] == "b2")
     assert element["action"] == "sequence" and "tag" not in element and "value" not in element
     assert element["actions"] == [dict(action="set", tag="Mode", value=5)]
-    assert studio.sequence_button.isVisible()
-    studio.action_field.setCurrentIndex(studio.action_field.findData("toggle"))
-    studio.tag_field.setCurrentText("Run")
-    studio.apply_fields()
+    assert studio.inspector.element["edit_actions"].isVisible()
+    studio.inspector.element["action"].setCurrentIndex(studio.inspector.element["action"].findData("toggle"))
+    studio.inspector.element["tag"].setText("Run")
+    studio.inspector.element.apply_now()
     element = next(e for e in studio.document()["elements"] if e["id"] == "b2")
     assert element["action"] == "toggle" and "actions" not in element
 
@@ -246,7 +246,7 @@ def test_actions_dialog_adds_reorders_and_validates(studio):
         dialog.check()
     dialog.type_field.setCurrentIndex(dialog.type_field.findData("set"))
     dialog.change_type()
-    dialog.tag_field.setCurrentText("Speed")
+    dialog.tag_field.setText("Speed")
     dialog.value_field.setText("12,5")
     dialog.changed()
     dialog.check()

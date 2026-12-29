@@ -108,6 +108,22 @@ def no_hidden_errors(monkeypatch):
         pytest.fail("Errores no controlados durante la prueba:\n" + "\n".join(errors), pytrace=False)
 
 
+@pytest.fixture(autouse=True)
+def no_unrecorded_edits(monkeypatch, no_hidden_errors):
+    """Studio changes the project only through ``Window.change``, ``mutate`` or a live edit it
+    records. A command that writes in the project on its own fails the test at the next step.
+    A test that edits the model by hand must say so: ``window.history.reset(window.project)``."""
+    if "abscada.ui" not in sys.modules:
+        return
+    from abscada.ui import Window
+
+    def found(window, collections):
+        no_hidden_errors.append("Cambios del proyecto fuera de Window.change: " + ", ".join(collections)
+                                + "\n" + "".join(traceback.format_stack(limit=8)))
+        window.history.reset(window.project)      # told once
+    monkeypatch.setattr(Window, "unrecorded_edit", found)
+
+
 @pytest.fixture(scope='session',autouse=True)
 def isolated_studio_preferences(tmp_path_factory):
     from PySide6.QtCore import QSettings

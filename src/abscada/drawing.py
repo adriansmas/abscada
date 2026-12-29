@@ -4,6 +4,16 @@ from .i18n import tr
 
 PATH_KINDS = {"line", "polyline", "pipe"}
 SHAPE_KINDS = {"rectangle", "ellipse"}
+STROKE_WIDTH = (1, 100)
+
+
+def stroke_width(kind):
+    """Of a drawing that does not say it."""
+    return 12 if kind == "pipe" else 2
+
+
+def stroke_color(kind):
+    return "#75879a" if kind == "pipe" else "#334155"
 
 
 def world_points(element):
@@ -29,8 +39,8 @@ def validate_drawing(element):
         if all(point == points[0] for point in points):
             raise ValueError(tr("El trazado no puede tener longitud cero"))
     if element["kind"] in PATH_KINDS | SHAPE_KINDS:
-        width = element.get("stroke_width", 12 if element["kind"] == "pipe" else 2)
-        if isinstance(width,bool) or not isinstance(width,(int,float)) or not math.isfinite(width) or not 1 <= width <= 100:
+        width = element.get("stroke_width", stroke_width(element["kind"]))
+        if isinstance(width,bool) or not isinstance(width,(int,float)) or not math.isfinite(width) or not STROKE_WIDTH[0] <= width <= STROKE_WIDTH[1]:
             raise ValueError(tr("El grosor debe estar entre 1 y 100"))
         if element.get("stroke_style", "solid") not in {"solid", "dash", "dot"}:
             raise ValueError(tr("Estilo de línea inválido"))

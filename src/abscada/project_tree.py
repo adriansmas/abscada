@@ -28,6 +28,12 @@ class ProjectTree(QTreeWidget):
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(lambda position: host.tree_menu(self.itemAt(position), self.viewport().mapToGlobal(position)))
 
+    def show_document(self, value):
+        """Point at a document without opening it."""
+        self.blockSignals(True)
+        self.setCurrentItem(next((item for item in self.host._tree_items() if item.data(0, ROLE) == value), None))
+        self.blockSignals(False)
+
     def keyPressEvent(self, event):
         if event.key() == Qt.Key.Key_F2:
             self.host.tree_rename(self.currentItem())
@@ -150,6 +156,7 @@ class ProjectTreeActions:
             else:
                 item.setExpanded(value not in collapsed)
         tree.blockSignals(False)
+        self.shown_navigation = self.navigation_signature()
 
     def _tree_items(self):
         stack = [self.navigation.topLevelItem(i) for i in range(self.navigation.topLevelItemCount())]
@@ -162,11 +169,12 @@ class ProjectTreeActions:
 
     def tree_mutate(self, callback, document=None):
         """Change the project from the tree; ``document`` is the document to show afterwards."""
+        if not self.drafts.resolve():
+            return False
         previous = (self.document_kind, self.document_name)
 
         def run():
             callback()
-            self.project.validate()
             if document:
                 self.document_kind, self.document_name = document
             elif self.document_name not in getattr(self.project, self.document_kind):

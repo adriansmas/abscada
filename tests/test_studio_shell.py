@@ -42,7 +42,7 @@ def menu_titles(window):
 
 def test_commands_live_in_menus_and_the_toolbar_is_short(window):
     menus = menu_titles(window)
-    assert list(menus) == ["Archivo", "Edición", "Proyecto", "Herramientas", "Ayuda"]
+    assert list(menus) == ["Archivo", "Edición", "Ver", "Proyecto", "Herramientas", "Ayuda"]
     assert {"Copiar", "Cortar", "Pegar", "Duplicar", "Eliminar", "Deshacer", "Rehacer"} <= set(menus["Edición"])
     assert "Ajustes del proyecto…" in menus["Proyecto"]
     assert "Simuladores de PLC…" in menus["Herramientas"]
@@ -174,18 +174,19 @@ def test_arrow_keys_move_without_rebuilding_and_skip_locked_elements(window, mon
     window.render_scene()
     items = [i for i in window.scene.items() if hasattr(i, "element")][:2]
     items[1].element["editor_locked"] = True
+    window.history.reset(window.project)
     for item in items:
         item.setSelected(True)
     free, locked = (dict(items[0].element), dict(items[1].element))
     rebuilt = []
     monkeypatch.setattr(window, "render_scene", lambda *a, **k: rebuilt.append(1))
-    history = len(window.undo_stack)
+    history = len(window.history.past)
     for _ in range(5):
         QTest.keyClick(window.view, Qt.Key.Key_Right)
     assert items[0].element["x"] == free["x"] + 5 and items[1].element["x"] == locked["x"]
-    assert not rebuilt and len(window.undo_stack) == history
+    assert not rebuilt and len(window.history.past) == history
     window.view.finish_nudge()
-    assert len(window.undo_stack) == history + 1
+    assert len(window.history.past) == history + 1
 
 
 def test_undo_back_to_the_saved_state_is_not_a_pending_change(window):

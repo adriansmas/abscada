@@ -5,6 +5,7 @@ alone; paint_gauge draws with a QPainter supplied by graphics.py.
 """
 from functools import lru_cache
 import math
+from .geometry import DECIMALS
 from .i18n import tr
 
 STYLES = {"dial": tr("Esfera 240°"), "semi": tr("Semicírculo 180°"), "thermometer": tr("Termómetro")}
@@ -67,8 +68,45 @@ def validate(element):
         raise ValueError(tr("El máximo del indicador debe ser mayor que el mínimo"))
     if "warning" in element and "alarm" in element and element["alarm"] < element["warning"]:
         raise ValueError(tr("El umbral de alarma no puede ser menor que el de aviso"))
-    if not isinstance(element.get("decimals", 1), int) or not 0 <= element.get("decimals", 1) <= 10:
+    if not isinstance(element.get("decimals", 1), int) or not DECIMALS[0] <= element.get("decimals", 1) <= DECIMALS[1]:
         raise ValueError(tr("decimals debe estar entre 0 y 10"))
+
+
+def linkable(project, tag):
+    """The alarms whose threshold can be a limit of an indicator of ``tag``: it marks from a value up."""
+    return [alarm for alarm in project.alarms["items"] if alarm.get("tag") == tag and alarm.get("condition") == "high"]
+
+
+def with_limits(element, project):
+    """The indicator with ``limits`` turned into the current ``warning`` and ``alarm`` values.
+
+    ``limits`` = ``{"warning": alarm id, "alarm": alarm id}`` (either or both) links a band to the
+    threshold of an alarm. Without it the numbers of the element are independent of the alarms."""
+    limits = element.get("limits")
+    if not limits:
+        return element
+    thresholds = {alarm["id"]: alarm.get("threshold", 0) for alarm in project.alarms["items"] if alarm["id"] in limits.values()}
+    return {**element, **{band: thresholds[alarm] for band, alarm in limits.items() if alarm in thresholds}}
+
+
+def validate_limits(element, project):
+    limits = element.get("limits")
+    if limits is None:
+        return
+    if not isinstance(limits, dict) or not set(limits) <= {"warning", "alarm"} or not all(isinstance(value, str) for value in limits.values()):
+        raise ValueError(tr("limits debe indicar una alarma para warning, para alarm o para las dos"))
+    possible = {alarm["id"] for alarm in linkable(project, element.get("tag", ""))}
+    known = {alarm["id"] for alarm in project.alarms["items"]}
+    for band, alarm in limits.items():
+        if band in element:
+            raise ValueError(tr("{band}: escribe un número o vincula una alarma, no las dos cosas", band=band))
+        name = tr("El límite de aviso") if band == "warning" else tr("El límite de alarma")
+        if alarm not in known:
+            raise ValueError(tr("{limit} sale de la alarma «{alarm}», que no existe: elige otra o ponle un valor propio", limit=name, alarm=alarm))
+        if alarm not in possible:
+            raise ValueError(tr("{limit} sale de la alarma «{alarm}», que debe ser «Mayor o igual» y de la variable del indicador: elige otra o ponle un valor propio",
+                                limit=name, alarm=alarm))
+    validate(with_limits(element, project))
 
 
 # --------------------------------------------------------------------------

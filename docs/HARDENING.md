@@ -60,11 +60,11 @@ Abrir, editar y guardar un proyecto no ejecuta nada de lo que trae: ni sus scrip
 
 Los certificados del proyecto (`pki\own\client.der` y `server.der`) duran 5 años; abSCADA avisa desde 90 días antes. Al renovar uno, **los equipos que confiaban en el anterior rechazan la conexión hasta que acepten el nuevo**: hazlo en una parada planificada y de uno en uno.
 
-1. Detén Runtime y cierra el proyecto. Haz una copia de `pki\own\`.
-2. Retira de `pki\own\` los dos archivos del certificado: `client.der` y `client.pem` (conexiones a PLC), o `server.der` y `server.pem` (servidor OPC UA de abSCADA).
-3. Abre Runtime: crea el nuevo, con el mismo URI de aplicación, en el primer intento de conexión o al arrancar el servidor.
-4. Acéptalo en los otros equipos después de comprobar la huella: en el PLC (TIA Portal, clientes de confianza) para `client`; en cada cliente externo para `server`.
-5. Comprueba que las conexiones vuelven a calidad buena y quita el certificado viejo de esas listas de confianza. Si algo falla, repón la copia: el anterior vale hasta su fecha.
+1. Detén Runtime: con él en marcha no se puede renovar.
+2. En **Proyecto → Certificados OPC UA**, selecciona el certificado propio: *Cliente* para las conexiones a PLC o *Servidor* para el servidor OPC UA de abSCADA. Pulsa **Renovar el seleccionado…** y confirma. El nuevo conserva el URI de aplicación y el anterior queda en `pki\own\previous\`.
+3. Abre Runtime para que el nuevo llegue a los otros equipos.
+4. Acéptalo en ellos después de comprobar la huella, que es la que muestra esa misma ventana: en el PLC (TIA Portal, clientes de confianza) para el de cliente; en cada cliente externo para el de servidor.
+5. Comprueba que las conexiones vuelven a calidad buena y quita el certificado viejo de esas listas de confianza. Si algo falla, detén Runtime y repón en `pki\own\` los dos archivos (`.der` y `.pem`) de `previous\`: el anterior vale hasta su fecha.
 
 ## 5. Desmantelamiento
 

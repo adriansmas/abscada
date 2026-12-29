@@ -1,9 +1,9 @@
 """Studio drawing commands, all recorded through the project's undo boundary."""
 import uuid
-import copy
 from PySide6.QtCore import Qt, QPointF
 from PySide6.QtWidgets import QListWidgetItem,QMenu,QInputDialog
-from .drawing import set_points
+from .drawing import set_points, stroke_color, stroke_width
+from .element_commands import edit_json
 from .i18n import tr
 
 
@@ -16,14 +16,14 @@ class DrawingActions:
 
     def set_document_snap(self, checked):
         if self.document().get("snap_to_grid",True) != checked:
-            previous = copy.deepcopy(self.project)
+            self.close_live_edit()
             self.document()["snap_to_grid"] = checked
-            self.record_history(previous); self.mark_dirty()
-            self.screen_properties.refresh()
+            self.record_live_edit()      # nothing drawn depends on it
+            self.inspector.screen.refresh()
 
     def insert_path(self, kind, points):
         element = dict(id=kind+"_"+uuid.uuid4().hex[:6],kind=kind,
-            stroke_width=12 if kind=="pipe" else 2,stroke_color="#75879a" if kind=="pipe" else "#334155")
+            stroke_width=stroke_width(kind),stroke_color=stroke_color(kind))
         set_points(element,points)
         self.mutate(lambda: self.document()["elements"].append(element),selected_ids=[element["id"]])
 
@@ -101,7 +101,7 @@ class DrawingActions:
                 menu.addAction(tr('Nombre descriptivo…'),self.describe_element)
                 from .dynamic_editor import edit_dynamics
                 menu.addAction(tr('Propiedades dinámicas…'),lambda:edit_dynamics(self))
-                menu.addAction(tr('Editar el elemento como JSON…'),self.edit_selected_json)
+                menu.addAction(tr('Editar el elemento como JSON…'),lambda: edit_json(self.inspector.element))
             from .selection_editor import copy_style,paste_style
             menu.addSeparator()
             if len(selected)==1: menu.addAction(tr('Copiar formato'),lambda:copy_style(self))

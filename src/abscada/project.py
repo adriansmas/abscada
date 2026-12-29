@@ -144,12 +144,13 @@ class Project:
         from .project_validation import validate
         validate(self)
 
-    def validate_screen(self, screen):
+    def validate_screen(self, screen, tags=None):
         """Quick check after a change inside one screen and nowhere else (Studio, while
         drawing): the same checks as ``validate`` for that screen and for what depends on
-        screens. ``validate`` still runs in full before saving and before operating."""
+        screens. ``validate`` still runs in full before saving and before operating. ``tags``
+        are the current ones, when the caller already has them: drawing does not change them."""
         from .project_validation import validate_screen
-        validate_screen(self, screen)
+        validate_screen(self, screen, tags)
 
     def binding_fits(self, source, kind, roots, references=None):
         """A faceplate parameter of ``kind`` can take ``source``.
@@ -211,18 +212,7 @@ class Project:
         if binding is not None:
             variable_links.check_link(name, binding)
         source = next(v for v in self.variables if v["name"] == structures.root(name))
-        if structures.relative(name):
-            bindings = source.setdefault("bindings", {})
-            if binding is not None:
-                bindings[name] = copy.deepcopy(binding)
-            else:
-                bindings.pop(name, None)
-                if not bindings:
-                    source.pop("bindings", None)
-        elif binding is not None:
-            source["binding"] = copy.deepcopy(binding)
-        else:
-            source.pop("binding", None)
+        variable_links.put(source, name, copy.deepcopy(binding))
 
     def configure_tag(self, name, initial, writable, binding):
         tag = self.tags()[name]

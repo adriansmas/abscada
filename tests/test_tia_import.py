@@ -204,8 +204,8 @@ def test_studio_imports_into_a_folder(tmp_path, monkeypatch):
         window.mutate(lambda: tia_import.apply(window.project, result, dialog.folder()))
         dialog.close()
         window.navigate("variables")
-        folder = window.variable_item(FOLDER_ROW + "PLC")
-        assert folder is not None and folder.child(0).data(0, 256) == "DB_Valvulas"
+        folder = window.table.find(FOLDER_ROW + "PLC")
+        assert folder.isValid() and window.table.rows(folder)[0] == "DB_Valvulas"
         window.add_variable("PLC")
         window.new_variable_field.setText("Nueva"); window.new_variable_field.editingFinished.emit()
         for _ in range(5):

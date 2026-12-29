@@ -10,7 +10,8 @@ from PySide6.QtWidgets import QGraphicsObject, QGraphicsItem, QGraphicsView, QGr
 
 from .text_lists import display_text
 from .paint_objects import color as shared_color, font as shared_font, is_dark, pen as shared_pen, rectangle, text_width
-from .drawing import PATH_KINDS, SHAPE_KINDS, world_points, set_points
+from .drawing import PATH_KINDS, SHAPE_KINDS, stroke_width, world_points, set_points
+from .geometry import minimum_size
 from .vector_graphics import element_path, paint_vector, DrawingInteraction
 from .i18n import tr, tr_existing, using_language
 
@@ -238,6 +239,15 @@ def painted_texts(e, code, default):
     return dict(e, **changed) if changed else e
 
 
+def text_color(e):
+    """The one of the element or, without it, one that can be read on its background."""
+    return e.get("text_color") or ("#f8fafc" if is_dark(e.get("color", "#f1f5f9")) else "#273b53")
+
+
+def border_color(e):
+    return e.get("border_color") or ("#9bc9c4" if e["kind"] == "button" else "#ccd7e3")
+
+
 def _paint(painter, e, host, rect):
     """Paint an element whose dynamics are already applied (see ``dynamics.effective``)."""
     from .project_languages import default_language, resolve
@@ -253,8 +263,8 @@ def _paint(painter, e, host, rect):
     value = sample.value if sample else None
     good = sample is None or sample.quality == "good"
     background = e.get("color", "#f1f5f9")
-    foreground = shared_color(e.get("text_color", "#f8fafc" if is_dark(background) else "#273b53"))
-    painter.setPen(shared_pen(e.get("border_color", "#ccd7e3")))
+    foreground = shared_color(text_color(e))
+    painter.setPen(shared_pen(border_color(e)))
     painter.setBrush(shared_color(background))
     family, size, bold = host.font().family(), int(e.get("font_size", 15)), e.get("bold", False)
     painter.setFont(shared_font(family, size, bold))
@@ -325,9 +335,9 @@ def _paint(painter, e, host, rect):
             painter.setPen(shared_color('#17273d')); painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, '!')
         return
     if kind == "gauge":
-        from .gauges import paint_gauge
+        from .gauges import paint_gauge, with_limits
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        paint_gauge(painter, e, rect, value, good, design)
+        paint_gauge(painter, with_limits(e, host.project), rect, value, good, design)
         return
     if kind == "bar":
         painter.setBrush(shared_color("#f0f4f8"))
@@ -366,7 +376,7 @@ def _paint(painter, e, host, rect):
         return
     if kind == "button":
         painter.setBrush(shared_color(e.get("color", "#e6f3f1")))
-        painter.setPen(shared_pen(e.get("border_color", "#9bc9c4")))
+        painter.setPen(shared_pen(border_color(e)))
         painter.drawRoundedRect(rectangle(x+1, y+1, w-2, h-2), 6, 6)
     elif kind == "input":
         painter.setBrush(shared_color(e.get("color", "#ffffff")))
@@ -662,7 +672,7 @@ class ElementItem(QGraphicsObject):
         return self.bounds() if self.host.design_mode else self.fixed_bounds
 
     def bounds(self):
-        pad = max(8, self.element.get("stroke_width",12 if self.element["kind"] == "pipe" else 2)*2)
+        pad = max(8, self.element.get("stroke_width", stroke_width(self.element["kind"]))*2)
         w, h = self.element["w"], self.element["h"]
         dynamics = {} if self.host.design_mode else self.element.get("dynamics", {})
         if {"rotation", "spin"} & set(dynamics):
@@ -679,7 +689,7 @@ class ElementItem(QGraphicsObject):
 
     def shape(self):
         if self.element["kind"] in PATH_KINDS:
-            stroker = QPainterPathStroker(); stroker.setWidth(max(12,self.element.get("stroke_width",12 if self.element["kind"]=="pipe" else 2)))
+            stroker = QPainterPathStroker(); stroker.setWidth(max(12,self.element.get("stroke_width", stroke_width(self.element["kind"]))))
             path = stroker.createStroke(element_path(self.element))
             if self.isSelected():
                 for x,y in self.element["points"]:
@@ -806,7 +816,7 @@ class ElementItem(QGraphicsObject):
             original = self.resize_origin
             delta = event.scenePos()-self.resize_start
             left,top,right,bottom = original["x"],original["y"],original["x"]+original["w"],original["y"]+original["h"]
-            minimum = (400,280) if self.element["kind"] in {"trend","alarm_view"} else (20,20)
+            minimum = minimum_size(self.element["kind"])
             if "w" in self.resizing: left = min(right-minimum[0],left+delta.x())
             if "e" in self.resizing: right = max(left+minimum[0],right+delta.x())
             if "n" in self.resizing: top = min(bottom-minimum[1],top+delta.y())
@@ -892,10 +902,7 @@ class ElementItem(QGraphicsObject):
                 QTimer.singleShot(0, lambda: host.open_faceplate_template(template))
             elif self.element["kind"] in {"trend", "alarm_view"}:
                 QTimer.singleShot(0, self.host.configure_viewer)
-            elif self.element["kind"] in PATH_KINDS | SHAPE_KINDS:
-                self.host.drawing_properties.width.setFocus()
             else:
-                self.host.text_field.setFocus()
-                self.host.text_field.selectAll()
+                self.host.inspector.element.focus_main(self.element)
         else:
             super().mouseDoubleClickEvent(event)

@@ -99,6 +99,13 @@ class ProjectTextsDialog(EditorDialog):
         self.studio.mutate(apply)
         self.refresh()
 
+    def done(self, result):
+        """A cell still open when the window closes is applied, not lost."""
+        focus = self.focusWidget()
+        if focus is not None:
+            focus.clearFocus()
+        super().done(result)
+
     def export(self):
         path, _ = QFileDialog.getSaveFileName(self, tr('Exportar CSV'), 'textos.csv', 'CSV (*.csv)')
         if path:

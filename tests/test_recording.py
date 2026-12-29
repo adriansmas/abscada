@@ -164,9 +164,8 @@ def test_chart_queries_previous_days_across_daily_files(operational_project):
 def test_variable_table_assigns_moves_and_unsets_recording_with_undo(operational_studio):
     window = operational_studio
     window.navigate("variables")
-    item = next(window.table.topLevelItem(i) for i in range(window.table.topLevelItemCount()) if window.table.topLevelItem(i).text(0) == "Level")
-    window.table.setCurrentItem(item)   # the row's lists appear on the current row
-    combo = window.table.itemWidget(item, 7)
+    window.table.select("Level")   # the row's lists appear on the current row
+    combo = window.table.row_widget(7)
     assert isinstance(combo, QComboBox)
     combo.setCurrentIndex(combo.findData(""))
     assert recording.assignment(window.project, "Level") == ""
@@ -177,6 +176,7 @@ def test_variable_table_assigns_moves_and_unsets_recording_with_undo(operational
 def test_control_addition_needs_no_predefined_views_and_runtime_has_only_screen(operational_studio):
     window = operational_studio
     window.project.trends.clear(); window.project.alarm_views.clear()
+    window.history.reset(window.project)
     window.add_element("trend")
     assert window.project.trends[window.scene.selectedItems()[0].element["view"]]["curves"] == []
     window.add_element("alarm_view")

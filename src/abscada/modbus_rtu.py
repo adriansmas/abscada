@@ -7,7 +7,7 @@ slave that does not answer only marks its own variables as bad.
 import struct
 import time
 from . import modbus
-from .protocol_definition import AddressError, DeviceError, Field, ProtocolDefinition
+from .protocol_definition import AddressError, DeviceError, Extent, Field, ProtocolDefinition
 from .serial_link import Link, transport_fields
 from .i18n import tr
 
@@ -48,6 +48,12 @@ def describe(address, kind):
     return f"#{address.get('unit_id', 1)} · " + modbus.describe(address, kind)
 
 
+def extent(address, kind):
+    """As in Modbus TCP, in each slave."""
+    found = modbus.extent(address, kind)
+    return Extent((address["unit_id"], *found.area), found.start, found.end, f"#{address['unit_id']} · {found.text}")
+
+
 DEFINITION = ProtocolDefinition(
     tr("Modbus RTU"),
     transport_fields() + (
@@ -56,7 +62,8 @@ DEFINITION = ProtocolDefinition(
         Field("gap_ms", tr("Pausa entre peticiones (ms)"), 0, 0, 1000),
         Field("gap_registers", tr("Leer huecos de hasta (registros)"), 0, 0, 100)),
     (Field("unit_id", tr("Esclavo (1-247)"), 1, 1, 247),) + modbus.DEFINITION.binding_fields,
-    modbus.normalize, check_binding, describe)
+    modbus.normalize, check_binding, describe, notation=modbus.DEFINITION.notation, extent=extent,
+    place=modbus.place, synonyms=modbus.SYNONYMS)
 
 
 class ModbusRTU:

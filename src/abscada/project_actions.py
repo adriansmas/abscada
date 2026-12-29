@@ -1,11 +1,11 @@
 """Project file operations and advanced document editing for Studio."""
-import copy
 from pathlib import Path
 import json
 import time
 from PySide6.QtCore import QEventLoop, Qt, QTimer
 from PySide6.QtWidgets import QVBoxLayout, QPlainTextEdit, QDialogButtonBox, QMessageBox, QProgressDialog
 from .project import Project
+from .project_index import ProjectIndex
 from .dialogs import EditorDialog
 from .i18n import tr
 
@@ -63,17 +63,17 @@ class ProjectActions:
 
     def save_project(self):
         try:
-            if hasattr(self, 'automation_editor'): self.automation_editor.end_edit_group()
-            if hasattr(self, 'flush_nudge'): self.flush_nudge()
-            focus = self.focusWidget()
-            if focus: focus.clearFocus()
+            if not self.drafts.resolve():
+                return False      # already explained; nothing has been written
+            self.settle_edits()
             self.project.save()
             self.mark_saved()
             self.statusBar().showMessage(tr("Proyecto guardado"), 5000)
             self.commit_version()
             return True
         except Exception as exc:
-            self.error(exc)
+            self.show_problem(exc)
+            return False
 
     def commit_version(self, message=None):
         """The Git version of the save just made, in the background: Git takes most of a second."""
@@ -123,15 +123,22 @@ class ProjectActions:
         self.check_version()
 
     def maybe_save(self):
-        if not self.dirty:
+        """Before closing or replacing the project: save, discard or cancel. True to go on.
+
+        «Discard» loses nothing here: the changes and the typed text go when the project is really
+        replaced or the window closed, and the user can still cancel what comes next."""
+        drafts = self.drafts.pending()
+        if not self.dirty and not drafts:
             return True
-        choice = QMessageBox.question(self, tr("Cambios pendientes"), tr("¿Guardar los cambios del proyecto?"),
+        question = tr("¿Guardar los cambios del proyecto?")
+        if drafts:
+            question = tr("Hay texto sin confirmar en: {places}.", places=", ".join(draft.title for draft in drafts)) + "\n\n" + question
+        choice = QMessageBox.question(self, tr("Cambios pendientes"), question,
                                       QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel)
         if choice == QMessageBox.StandardButton.Cancel:
             return False
         if choice == QMessageBox.StandardButton.Save:
-            self.save_project()
-            return not self.dirty
+            return self.drafts.confirm_all() and self.save_project() and not self.dirty
         return True
 
     def replace_project(self, path):
@@ -141,22 +148,23 @@ class ProjectActions:
                 return
             from .start_dialog import remember_project
             remember_project(project.manifest_path)
+            self.drafts.discard()
             self.project = project
+            self.index = ProjectIndex(project)
+            self.history.reset(project)
             from .project_languages import default_language
             self.editing_language = default_language(project)
             self.fill_language_field()
             self.document_kind, self.document_name = "screens", project.manifest["startup_screen"]
-            self.dirty = False
-            self.saved_project = copy.deepcopy(project)
-            self.undo_stack.clear()
-            self.redo_stack.clear()
+            self.table.forget()
+            self.pending_variable_index, self.pending_variable_folder = None, ""
+            self.mark_saved()
             self.update_history_actions()
             self.refresh_catalogs()
-            self.project_label.setText(project.manifest["name"])
             self.populate_navigation()
             self.refresh_variables()
             self.render_scene()
-            self.setWindowTitle("abSCADA Studio · " + project.manifest["name"])
+            self.first_steps.start()
         except Exception as exc:
             self.error(exc)
 

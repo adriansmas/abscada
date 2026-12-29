@@ -5,12 +5,14 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialogButtonBox, QFormLayo
 from .button_actions import STEP_ACTIONS, label
 from .dialogs import EditorDialog
 from .i18n import tr
-from .structures import PRIMITIVES
 from .project_text_editor import ProjectTextField
+from .tag_picker import TagLine
 
-TITLES = {"set": tr("Escribir valor"), "toggle": tr("Alternar marcha / paro"), "script": tr("Ejecutar script"),
-          "set_language": tr("Cambiar idioma"), "screen": tr("Abrir pantalla"), "popup": tr("Abrir emergente"),
-          "faceplate_popup": tr("Abrir objeto de librería emergente"), "close_popup": tr("Cerrar emergente")}
+TITLES = {"toggle": tr("Alternar marcha / paro"), "set": tr("Escribir valor"), "screen": tr("Abrir pantalla"),
+          "popup": tr("Abrir emergente"), "faceplate_popup": tr("Abrir objeto de librería emergente"),
+          "close_popup": tr("Cerrar emergente"), "script": tr("Ejecutar script"), "set_language": tr("Cambiar idioma"),
+          "momentary": tr("Pulsador momentáneo (1 / 0)"), "press_release": tr("Escribir al pulsar y soltar"),
+          "sequence": tr("Lista de acciones")}
 
 
 def seed(element):
@@ -51,9 +53,9 @@ class ButtonActionsDialog(EditorDialog):
             self.type_field.addItem(TITLES[action], action)
         self.type_field.activated.connect(self.change_type)
         form.addRow(tr("Tipo"), self.type_field)
-        self.tag_field = QComboBox(); self.tag_field.setEditable(True)
-        self.tag_field.activated.connect(self.changed)
-        self.tag_field.lineEdit().editingFinished.connect(self.changed)
+        self.tag_field = TagLine(studio)
+        self.tag_field.picked.connect(self.changed)
+        self.tag_field.editingFinished.connect(self.changed)
         form.addRow(tr("Variable"), self.tag_field)
         self.value_field = QLineEdit(); self.value_field.editingFinished.connect(self.changed)
         form.addRow(tr("Valor"), self.value_field)
@@ -134,7 +136,7 @@ class ButtonActionsDialog(EditorDialog):
 
     # --- form ------------------------------------------------------------------------------
     def tag_kind(self, tag):
-        tags = self.studio.project.tags()
+        tags = self.studio.index.tags()
         if tag in tags:
             return tags[tag]["type"]
         return self.studio.document_references().get(tag.lstrip("$"))
@@ -143,14 +145,10 @@ class ButtonActionsDialog(EditorDialog):
         self._loading = True
         project, action = self.studio.project, step.get("action", "set")
         self.type_field.setCurrentIndex(max(0, self.type_field.findData(action)))
-        self.tag_field.clear()
-        options = [name for name, tag in project.tags().items() if tag.get("writable")
-                   and (action != "toggle" or tag["type"] == "bool")]
-        if self.studio.document_kind == "faceplates":
-            options = ["$" + name for name, kind in self.studio.document_references().items()
-                       if kind in PRIMITIVES and (action != "toggle" or kind == "bool")] + options
-        self.tag_field.addItems(options)
-        self.tag_field.setCurrentText(step.get("tag", ""))
+        from .dynamic_editor import available_tags
+        self.tag_field.options = lambda: [name for name, tag in available_tags(self.studio).items()
+                                          if tag.get("writable") and (action != "toggle" or tag["type"] == "bool")]
+        self.tag_field.setText(step.get("tag", ""))
         self.value_field.setText(str(step.get("value", "")))
         from .script_tree import choices as script_choices
         self.script_field.clear()
@@ -192,12 +190,12 @@ class ButtonActionsDialog(EditorDialog):
         if template not in self.studio.project.faceplates:
             return
         for parameter, kind in self.studio.project.faceplates[template].get("parameters", {}).items():
-            from .popup_variants_editor import binding_combo
-            combo = binding_combo(self.studio, template, parameter, kind, bindings.get(parameter, ""))
-            combo.activated.connect(self.changed)
-            combo.lineEdit().editingFinished.connect(self.changed)
-            self.binding_fields[parameter] = combo
-            self.binding_form.addRow(parameter, combo)
+            from .popup_variants_editor import binding_line
+            line = binding_line(self.studio, template, parameter, kind, bindings.get(parameter, ""))
+            line.picked.connect(self.changed)
+            line.editingFinished.connect(self.changed)
+            self.binding_fields[parameter] = line
+            self.binding_form.addRow(parameter, line)
 
     def change_type(self, *args):
         self.store()
@@ -225,7 +223,7 @@ class ButtonActionsDialog(EditorDialog):
         action = self.type_field.currentData()
         step = {"action": action}
         if action in {"set", "toggle"}:
-            step["tag"] = self.tag_field.currentText().strip()
+            step["tag"] = self.tag_field.text().strip()
         if action == "set":
             from .value_editor import engineering_value
             raw, kind = self.value_field.text(), self.tag_kind(step["tag"])
@@ -248,8 +246,7 @@ class ButtonActionsDialog(EditorDialog):
                 step["window"] = copy.deepcopy(previous["window"])
         if action == "faceplate_popup":
             step["template"] = self.template_field.currentText()
-            from .popup_variants_editor import combo_value
-            step["bindings"] = {parameter: combo_value(combo) for parameter, combo in self.binding_fields.items()}
+            step["bindings"] = {parameter: line.text().strip() for parameter, line in self.binding_fields.items()}
             if self.title_field.text().strip() or isinstance(self.title_field.original, dict):
                 step["title"] = self.title_field.translated_value()
         self.steps[self.current] = step
