@@ -64,9 +64,9 @@ ICONS = Path(__file__).with_name("icons")
 # the scroll bars inside something transparent: Qt draws them then as in Windows 95, in every
 # system. All their parts are defined here, for the windows and for the viewers.
 CONTROLS = """
-QComboBox::drop-down { subcontrol-origin: border; subcontrol-position: center right; width: 20px; border: none; }
-QComboBox::down-arrow { image: url("@/down.svg"); width: 10px; height: 10px; }
-QComboBox::down-arrow:disabled { image: url("@/down-disabled.svg"); }
+QComboBox::drop-down, QDateTimeEdit::drop-down { subcontrol-origin: border; subcontrol-position: center right; width: 20px; border: none; }
+QComboBox::down-arrow, QDateTimeEdit::down-arrow { image: url("@/down.svg"); width: 10px; height: 10px; }
+QComboBox::down-arrow:disabled, QDateTimeEdit::down-arrow:disabled { image: url("@/down-disabled.svg"); }
 QAbstractSpinBox::up-button, QAbstractSpinBox::down-button { subcontrol-origin: border; width: 18px; border: none; background: transparent; }
 QAbstractSpinBox::up-button { subcontrol-position: top right; margin-top: 1px; }
 QAbstractSpinBox::down-button { subcontrol-position: bottom right; margin-bottom: 1px; }

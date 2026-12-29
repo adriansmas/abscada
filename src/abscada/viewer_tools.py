@@ -24,8 +24,9 @@ QPushButton:hover, QToolButton:hover { background: #edf3fa; }
 QPushButton:focus, QToolButton:focus { border: 1px solid #147d75; }
 QToolButton:checked { background: #dcebf0; border-color: #7fa9b8; }
 QPushButton:disabled { color: #8a96a5; background: #f1f4f7; border-color: #dfe5ec; }
-QLineEdit { background: white; border: 1px solid #c4d0dd; border-radius: 4px; padding: 3px 5px; }
-QLineEdit:focus { border-color: #147d75; }
+QLineEdit, QComboBox, QAbstractSpinBox { background: white; border: 1px solid #c4d0dd; border-radius: 4px; padding: 3px 5px; }
+QComboBox, QAbstractSpinBox { padding-right: 20px; }
+QLineEdit:focus, QComboBox:focus, QAbstractSpinBox:focus { border-color: #147d75; }
 QTableView { background: white; alternate-background-color: #f8fafc; border: 1px solid #d3dce7; gridline-color: #edf1f6;
   selection-background-color: #cfe3f3; selection-color: #17273d; }
 QHeaderView::section { background: #eef2f6; color: #44546a; border: none; border-right: 1px solid #dfe5ec; border-bottom: 1px solid #d3dce7;

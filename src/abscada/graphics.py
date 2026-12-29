@@ -9,7 +9,7 @@ from PySide6.QtGui import QColor, QPainter, QPen, QPixmap, QIcon, QImage, QFont,
 from PySide6.QtWidgets import QGraphicsObject, QGraphicsItem, QGraphicsView, QGraphicsScene, QGraphicsProxyWidget, QLabel, QLineEdit
 
 from .text_lists import display_text
-from .paint_objects import color as shared_color, font as shared_font, is_dark, pen as shared_pen, rectangle, text_width
+from .paint_objects import color as shared_color, font as shared_font, is_dark, pen as shared_pen, rectangle, text_width, wrapped_size
 from .drawing import PATH_KINDS, SHAPE_KINDS, stroke_width, world_points, set_points
 from .geometry import minimum_size
 from .vector_graphics import element_path, paint_vector, DrawingInteraction
@@ -408,6 +408,9 @@ def _paint(painter, e, host, rect):
         flags = alignment | Qt.AlignmentFlag.AlignVCenter
     else:
         flags = alignment | Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextWordWrap
+        fitted = wrapped_size(family, size, bold, text, room, h)
+        if fitted != size:
+            painter.setFont(shared_font(family, fitted, bold))
     painter.drawText(rectangle(x+8, y+3, room, h-6), flags, text)
 
 

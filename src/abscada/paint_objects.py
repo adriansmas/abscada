@@ -60,3 +60,17 @@ def _metrics(family, pixels, bold):
 @lru_cache(16384)
 def text_width(family, pixels, bold, text):
     return _metrics(family, max(1, int(pixels)), bool(bold)).horizontalAdvance(text)
+
+
+@lru_cache(4096)
+def wrapped_size(family, size, bold, text, width, height):
+    """The size of letter, ``size`` or less, with which ``text`` is not cut when it goes on in the next
+    lines: the letters of another system are wider. A single line higher than its box stays as it is."""
+    if width <= 0 or not text:
+        return size
+    for smaller in range(int(size), 5, -1):
+        metrics = _metrics(family, smaller, bool(bold))
+        needed = metrics.boundingRect(QRectF(0, 0, width, 100000), Qt.TextFlag.TextWordWrap, text)
+        if needed.width() <= width and (needed.height() <= height or needed.height() < 2 * metrics.height()):
+            return size if smaller == int(size) else smaller
+    return min(size, 5)
