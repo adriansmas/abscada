@@ -79,7 +79,7 @@ CASES = [
     ("log", lambda p: p.historian["files"].append(dict(id="f", name="F", interval_ms=1000, variables=["No"])), "no existe la variable «No»", "historian.json"),
     ("log name", lambda p: p.historian["files"].append(dict(id="CON", name="F", interval_ms=1000, variables=[])), "reservado", "historian.json"),
     ("trend", put("trends", "t", value=dict(title="", axes=[], curves=[])), "nombre y título", "trends.json"),
-    ("alarm view", put("alarm_views", "v", value=dict(title="V", categories=["x"])), "Visor de alarmas", "alarm_views.json"),
+    ("alarm view", put("alarm_views", "v", value=dict(title="V", categories=["x"])), "categoría «x»", "alarm_views.json"),
     ("security", put("security", "roles", value=[]), "al menos un rol", "security.json"),
     ("server", put("opcua_server", "port", value=0), "puerto entre", "opcua_server.json"),
     ("script", put("scripts", "a b", value=""), "Nombre o contenido de script", "scripts/a b.py"),

@@ -24,7 +24,7 @@ Estado: fase 1 (prácticas sin coste). Revisión: octubre de 2026.
 | Requisito | Estado |
 | --- | --- |
 | Sin vulnerabilidades explotables conocidas al comercializarse | `pip-audit` en CI; revisión antes de cada versión |
-| Configuración segura por defecto | Parcial: OPC UA seguro por defecto y servidor OPC UA desactivado; **la seguridad de usuarios está desactivada por defecto** para no romper proyectos existentes. Antes de comercializar, el asistente de nuevo proyecto debería activarla |
+| Configuración segura por defecto | Parcial: OPC UA seguro por defecto y servidor OPC UA desactivado; **la seguridad de usuarios está desactivada por defecto** (Studio ofrece activarla al crear el proyecto) para no romper proyectos existentes. Antes de comercializar, el asistente de nuevo proyecto debería activarla |
 | Actualizaciones de seguridad | Versiones con SBOM y procedencia; falta aviso automático |
 | Protección frente a acceso no autorizado (autenticación, gestión de identidades) | Usuarios, roles, bloqueo por intentos, caducidad de sesión, cambio de contraseña en el primer acceso; OPC UA con usuario y certificado |
 | Confidencialidad (cifrado) | OPC UA con firma y cifrado. Las contraseñas de conexión van en el proyecto codificadas, no cifradas: la confidencialidad depende del acceso al proyecto. **S7 clásico, Modbus TCP y RTU y la conexión serie en bruto no admiten cifrado**: mitigación por arquitectura de red ([HARDENING.md](HARDENING.md)) |

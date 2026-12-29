@@ -6,6 +6,10 @@ Studio edita el proyecto; Runtime lo opera en otra ventana sobre una copia tomad
 
 Sin argumentos, abSCADA muestra proyectos recientes y ejemplos. **Archivo → Nuevo proyecto…** crea una carpeta con un manifiesto `.abscada` y sus documentos JSON.
 
+Al crearlo, Studio ofrece dar de alta al **administrador** y, si quieres, a un **operador**. Sin usuarios, cualquiera que abra Runtime puede mandar, cambiar consignas y reconocer alarmas; con ellos, Runtime arranca solo para mirar y cada orden queda a nombre de quien la da. **Seguir sin usuarios** (o Esc) lo deja para después: está en **Primeros pasos → Crear usuarios…** y en **Proyecto → Usuarios y roles…**, donde también se cambian los roles y la política de contraseñas.
+
+Studio se puede usar desde 1366 × 768 con los textos de Windows al 150 %. Cuando falta sitio, la barra superior acorta sus textos (el completo queda en la ayuda del botón), las listas se desplazan en horizontal y los paneles y diálogos largos, en vertical.
+
 Un proyecto vacío muestra **Primeros pasos** sobre el lienzo: conectar, crear una variable, dibujar y probar. Se marcan solos y la guía desaparece al terminarlos o al cerrarla.
 
 - **+ Pantalla**, encima del árbol, crea una pantalla.
@@ -21,7 +25,7 @@ Lo que escribes en un campo de Studio pasa al proyecto al pulsar **Intro** o al 
 
 Mientras quede texto sin confirmar, un aviso en la barra superior dice dónde está y, si se ha rechazado, por qué. Púlsalo para ir al campo. Guardar, abrir Runtime, deshacer, cambiar de sección o de pantalla y las órdenes de los menús confirman antes ese texto. Si no es válido, la acción no se hace y Studio explica el motivo. Al cerrar, abrir otro proyecto o recargar, puedes guardar, descartar o cancelar. Descartar no borra nada hasta que el otro proyecto se abre o la ventana se cierra: si cancelas la elección de archivo, todo sigue como estaba.
 
-Cuando un error impide guardar o abrir Runtime, o lo encuentra **Proyecto → Revisar el proyecto**, Studio explica el motivo y abre después el sitio donde se corrige: el elemento seleccionado en su pantalla, la variable, la conexión, la línea del script o los ajustes.
+Cuando un error impide guardar o abrir Runtime, o lo encuentra **Proyecto → Revisar el proyecto**, Studio explica el motivo y abre después el sitio donde se corrige: el elemento seleccionado en su pantalla, la variable, la conexión, la alarma, el fichero de registro, la línea del script o los ajustes. Si el error es de una gráfica o de un visor de alarmas, abre su configuración en la curva, el eje o el campo que falla.
 
 La pestaña **Forzado** es distinta porque escribe en el proceso en marcha: solo envía el valor al pulsar **Intro** en su celda. Lo que no se ha enviado se conserva marcado «Sin enviar».
 

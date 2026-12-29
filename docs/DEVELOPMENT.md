@@ -51,6 +51,9 @@ Monolito modular. El dominio y las comunicaciones no importan Qt; los adaptadore
 | `tag_picker`, `engineering` | Selector único de variables; listas y formularios de alarmas, registros y visores |
 | `element_properties`, `inspector`, `element_commands` | Propiedades de cada control: su definición única, el panel que se construye con ella y los editores que abre |
 | `history`, `drafts`, `project_index`, `variable_tree`, `geometry` | Base de Studio: deshacer, texto sin confirmar, datos derivados de las variables, lista de variables y límites de tamaño |
+| `checked_variables` | Qué variables ya se han comprobado y con qué contenido, para revisar solo la que cambia |
+| `theme`, `icons/`, `flexible_bar`, `column_widths` | Aspecto común (estilo Fusion, colores, iconos de los controles), barras que ceden sitio y anchos de columna |
+| `start_dialog`, `first_steps`, `first_users` | Ventana de inicio, guía de un proyecto vacío y primeras cuentas |
 | `runtime_window`, `screen_container`, `operation_windows`, `communications_window` | Ventanas de Runtime |
 | `viewers`, `alarm_viewer`, `trend_viewer`, `trend_plot`, `viewer_tools` | Controles de alarmas y tendencias, en operación y dibujados en Studio (`viewers.picture`) |
 | `paint_objects` | Colores, plumas, fuentes y rectángulos compartidos para pintar |
@@ -80,7 +83,7 @@ Monolito modular. El dominio y las comunicaciones no importan Qt; los adaptadore
 - `history.History` guarda diferencias en bytes, sin objetos compartidos con el modelo. Al deshacer se sustituyen las colecciones afectadas: no guardes referencias a documentos entre cambios. `Changes.fields` dice qué vistas refrescar.
 - `project_index.ProjectIndex` (`studio.index`) calcula una vez por estado `tags()` y los demás datos derivados. En Studio úsalo en lugar de `project.tags()`, sin modificar lo que devuelve.
 - **Un campo de texto nuevo se adscribe a un `drafts.Draft`** con `watch`, y su función `apply` lanza una excepción si no puede aplicarlo. No conectes `editingFinished` ni aplaces el alta con un temporizador. Las órdenes de menú se envuelven en `Window.guarded`. Los diálogos modales confirman al aceptar (`EditorDialog.accept`).
-- **Un error que impide usar el proyecto se muestra con `Window.show_problem`**, que después abre el sitio donde se corrige. Lo decide `problem_places` con `exc.document` y `exc.item`, que pone `validation.located`; un documento nuevo del proyecto se añade ahí.
+- **Un error que impide usar el proyecto se muestra con `Window.show_problem`**, que después abre el sitio donde se corrige. Lo decide `problem_places` con `exc.document`, `exc.item` y `exc.part` (la fila de una lista, como `("curves", id)`), que pone `validation.located`; un documento nuevo del proyecto se añade ahí.
 - **Las propiedades de un control se declaran solo en `element_properties.definition()`**: controles o acciones que la tienen, límites, valor por defecto y tipo de campo. De ahí salen el inspector, las propiedades comunes de una selección, **Copiar formato** y lo que se retira al cambiar la acción de un botón. Al aplicar se escribe únicamente lo que el usuario ha cambiado. El valor por defecto debe ser el que usa el renderizador: compártelo con él, como `drawing.stroke_width` o `graphics.border_color`.
 
 ### Consumir cambios
@@ -121,6 +124,12 @@ Las reglas nuevas van en el módulo de su dominio, dentro de `with located("docu
 5. Prueba contra un servidor TCP real, incluidos fallos de conexión.
 
 No añadas condiciones por protocolo en la validación del proyecto ni en el editor: todo pasa por la definición. Si cambia el formato de enlace, sube su versión y añade una migración probada. No hay descubrimiento automático de plugins.
+
+### Aspecto y tamaño
+
+- `theme.prepare_application()` fija el estilo, la paleta y la letra antes de crear ninguna ventana. En cuanto una hoja de estilos toca un control, Qt dibuja con el estilo antiguo de Windows las partes que no define (flechas, botones, barras): todas están en `theme.CONTROLS`. Un icono nuevo va en `icons/`.
+- Studio debe caber en 911 × 434 (1366 × 768 al 150 %, sin la barra del sistema). Una fila de órdenes es un `FlexibleBar`; lo que oculta tiene que estar también en un menú. La parte larga de un diálogo va dentro de `dialogs.Scrolling`, con los botones fuera. `tests/test_look_and_sizes.py` lo comprueba: añade ahí un diálogo nuevo.
+- `tests/test_inspector_look.py` mide las propiedades de todos los controles y acciones en los dos idiomas. Una propiedad con textos largos se declara con `above=True`.
 
 ## Añadir un elemento gráfico
 
