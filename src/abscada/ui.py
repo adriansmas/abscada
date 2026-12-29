@@ -23,6 +23,7 @@ from .connectors import REGISTRY, definition, binding_summary
 from .protocol_editor import ProtocolForm
 from .project_actions import ProjectActions
 from .graphics import TOOL_NAMES, tool_icon, CanvasScene, CanvasView, ElementItem
+from .image_limits import read_image
 from .theme import STYLE, STUDIO_STYLE, configure_fonts
 from .runtime_window import RuntimeWindow
 from .engineering import OperationalEngineering
@@ -1266,6 +1267,7 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         if filename:
             try:
                 source = Path(filename).resolve()
+                read_image(source)      # refused with its reason before it is copied
                 if not source.is_relative_to(self.project.root):
                     assets = self.project.root / "assets"
                     assets.mkdir(exist_ok=True)
@@ -1276,7 +1278,7 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
                     source = target
                 e = selected[0].element
                 self.mutate(lambda: e.__setitem__("source", source.relative_to(self.project.root).as_posix()))
-            except OSError as exc:
+            except (ValueError, OSError) as exc:
                 self.error(exc)
 
     def edit_selected_json(self):
