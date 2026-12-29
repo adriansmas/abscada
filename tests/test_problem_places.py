@@ -1,0 +1,99 @@
+"""An error of the project takes the user to the place where it is corrected."""
+import os
+import shutil
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import pytest
+from PySide6.QtWidgets import QApplication, QMessageBox
+
+from abscada.problem_places import place_of
+from abscada.project import Project
+from abscada.project_documents import DOCUMENTS
+from abscada.ui import Window
+
+ROOT = Path(__file__).parents[1]
+
+
+@pytest.fixture
+def studio(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    shown = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: shown.append(a[2]))
+    shutil.copytree(ROOT / "examples/showcase", tmp_path / "p", ignore=shutil.ignore_patterns("runtime"))
+    window = Window(Project.load(tmp_path / "p"))
+    window.messages = shown
+    window.show(); app.processEvents()
+    yield window
+    window.history.reset(window.project); window.drafts.discard(); window.dirty = False
+    window.close(); app.processEvents()
+
+
+def broken(studio, edit):
+    """The project as a file edited by hand, or a script being written, may leave it."""
+    edit(studio.project)
+    studio.history.reset(studio.project)
+
+
+@pytest.mark.parametrize("command", ["save_project", "start_runtime", "review_project"])
+def test_an_element_that_is_wrong_is_shown_selected(studio, command):
+    other = next(name for name, screen in studio.project.screens.items()
+                 if name != studio.document_name and any(e["kind"] == "text" for e in screen["elements"]))
+    element = next(e for e in studio.project.screens[other]["elements"] if e["kind"] == "text")
+    studio.navigate("variables")
+    broken(studio, lambda project: element.__setitem__("font_size", 500))
+    getattr(studio, command)()
+    assert "font_size" in studio.messages[0] and other in studio.messages[0]
+    assert studio.active_section == "screens" and studio.document_name == other
+    assert [item.element["id"] for item in studio.scene.selectedItems()] == [element["id"]]
+    assert studio.runtime_window is None
+
+
+def test_a_script_that_does_not_compile_is_opened_at_its_line(studio):
+    name = list(studio.project.scripts)[-1]
+    broken(studio, lambda project: project.scripts.__setitem__(name, "a = 1\nb = = 2\n"))
+    assert not studio.save_project()
+    editor = studio.automation_editor
+    assert studio.active_section == "automation" and editor.current == name
+    assert editor.code.textCursor().blockNumber() == 1
+
+
+def test_a_variable_hidden_by_the_filter_is_shown_selected(studio):
+    variable = studio.project.variables[-1]
+    studio.navigate("variables"); studio.filter.setText("nothing has this")
+    studio.navigate("screens")
+    broken(studio, lambda project: variable.pop("initial"))
+    assert not studio.save_project()
+    assert studio.active_section == "variables" and studio.table.current_key() == variable["name"]
+
+
+def test_a_connection_is_shown_selected(studio):
+    connection = studio.project.connections[-1]
+    broken(studio, lambda project: connection.__setitem__("poll_ms", 1))
+    assert not studio.save_project()
+    table = studio.connections_table
+    assert studio.active_section == "connections" and table.item(table.currentRow(), 0).text() == connection["id"]
+
+
+def test_what_is_edited_in_a_dialog_opens_it(studio, monkeypatch):
+    opened = []
+    monkeypatch.setattr("abscada.project_settings.edit_project_settings", lambda host: opened.append("settings"))
+    monkeypatch.setattr("abscada.security_editor.edit_security", lambda host: opened.append("users"))
+    broken(studio, lambda project: project.manifest.__setitem__("startup_screen", "none"))
+    assert not studio.save_project()
+    studio.project.manifest["startup_screen"] = next(iter(studio.project.screens))
+    broken(studio, lambda project: project.security.__setitem__("roles", "x"))
+    assert not studio.save_project()
+    assert opened == ["settings", "users"]
+
+
+def test_every_document_has_its_place(studio):
+    """The views of curves and alarms are the exception: they have no section of their own."""
+    def place(document):
+        exc = ValueError("x"); exc.document, exc.item = document, ""
+        return place_of(studio, exc)
+    without = {document.file for document in DOCUMENTS if place(document.file) is None}
+    assert without == {"trends.json", "alarm_views.json"}
+    for document in (studio.project.manifest_file, "screens/", "faceplates/", "scripts/", "screens/gone.json"):
+        assert place(document) is not None
+    assert place_of(studio, ValueError("x")) is None

@@ -17,7 +17,7 @@ import struct
 import time
 
 from .block_reads import describe_chunks
-from .protocol_definition import AddressError, Field, ProtocolDefinition, ValueRangeError, pack
+from .protocol_definition import AddressError, AddressNotation, Extent, Field, ProtocolDefinition, ValueRangeError, pack
 from .i18n import tr
 
 AMS_TCP_PORT = 48898
@@ -136,6 +136,23 @@ def describe(address, kind):
     return f"{a.get('symbol', '?')} · {detail}"
 
 
+def extent(address, kind):
+    """Bytes of a group:offset; a symbol has no position."""
+    raw = raw_address(address["symbol"].strip())
+    if raw is None:
+        return None
+    group, start = raw
+    return Extent((group,), start, start + size_of(address), f"0x{group:X} · {start}…{start + size_of(address) - 1}")
+
+
+def place(address, kind, position):
+    """The next address written like this one, group in the same base."""
+    group = address["symbol"].partition(":")[0].strip()
+    align = 1 if address["encoding"] == "STRING" else size_of(address)
+    return {**address, "symbol": f"{group}:{-(-position // align) * align}"}
+
+
+SYMBOL = Field("symbol", tr("Símbolo o grupo:offset"), "MAIN.variable")
 DEFINITION = ProtocolDefinition(
     tr("Beckhoff TwinCAT ADS"),
     (Field("host", tr("IP del PLC"), "192.168.1.100"),
@@ -144,10 +161,10 @@ DEFINITION = ProtocolDefinition(
      Field("ams_port", tr("Puerto ADS (851 TC3 · 801 TC2)"), 851, 1, 65535),
      Field("local_ams_net_id", tr("AMS Net ID local (auto = IP + .1.1)"), "auto"),
      Field("timeout_ms", tr("Timeout (ms)"), 1000, 100, 10000)),
-    (Field("symbol", tr("Símbolo o grupo:offset"), "MAIN.variable"),
+    (SYMBOL,
      Field("encoding", tr("Tipo PLC"), "REAL", choices=tuple((name, name, (spec[2],)) for name, spec in TYPES.items())),
      Field("length", tr("Longitud STRING"), 80, 1, 255, kinds=("string",))),
-    normalize, check_binding, describe)
+    normalize, check_binding, describe, notation=AddressNotation.of(SYMBOL), extent=extent, place=place)
 
 
 # --------------------------------------------------------------------------

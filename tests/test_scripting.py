@@ -63,7 +63,7 @@ def test_screen_open_once_per_open_shared_with_popup(operational_studio):
 
 
 def test_editor_source_save_and_undo(operational_studio):
-    w=operational_studio;w.project.scripts={'sample':'print(1)'};w.automation_editor.refresh()
+    w=operational_studio;w.project.scripts={'sample':'print(1)'};w.history.reset(w.project);w.automation_editor.refresh()
     w.navigate('automation');w.automation_editor.code.setPlainText('print(2)')
     assert w.dirty and w.project.scripts['sample']=='print(2)'
     w.undo();assert w.project.scripts['sample']=='print(1)'
@@ -93,7 +93,7 @@ def test_runtime_exposes_script_errors_without_editor_page(operational_studio):
 def test_task_and_screen_event_forms(operational_studio):
     from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import QApplication,QDialogButtonBox
-    w=operational_studio;w.project.scripts={'check':'print(ctx.event)'}
+    w=operational_studio;w.project.scripts={'check':'print(ctx.event)'};w.history.reset(w.project)
     def task():
         d=QApplication.activeModalWidget()
         d.fields['id'].setText('health');d.fields['interval_ms'].setValue(2500)
@@ -103,7 +103,7 @@ def test_task_and_screen_event_forms(operational_studio):
     def event():
         from PySide6.QtCore import Qt
         d=QApplication.activeModalWidget();d.fields['on_open'].item(0).setCheckState(Qt.CheckState.Checked);d.accept()
-    QTimer.singleShot(0,event);w.screen_properties.edit_events()
+    QTimer.singleShot(0,event);w.inspector.screen.edit_events()
     assert w.document()['on_open']==['check']
 
 

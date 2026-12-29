@@ -21,7 +21,7 @@ import threading
 import time
 
 from .block_reads import describe_chunks
-from .protocol_definition import AddressError, DeviceError, Field, ProtocolDefinition, Uncertain, pack
+from .protocol_definition import AddressError, AddressNotation, DeviceError, Field, ProtocolDefinition, Uncertain, pack
 from .i18n import tr
 
 SECURITY = (
@@ -52,14 +52,14 @@ def describe(address, kind):
     return normalize(address, kind)["node"]
 
 
+NODE = Field("node", tr("NodeId"), 'ns=3;s="DB".Variable')
 DEFINITION = ProtocolDefinition(
     "OPC UA",
     (Field("endpoint", tr("Endpoint"), "opc.tcp://127.0.0.1:4840"),
      Field("security", tr("Seguridad"), "Basic256Sha256_SignAndEncrypt", choices=SECURITY),
      Field("username", tr("Usuario (vacío = anónimo)"), "", optional=True),
      Field("timeout_ms", tr("Timeout (ms)"), 4000, 500, 60000)),
-    (Field("node", tr("NodeId"), 'ns=3;s="DB".Variable'),),
-    normalize, check_binding, describe)
+    (NODE,), normalize, check_binding, describe, notation=AddressNotation.of(NODE))
 
 _INTEGERS = {"SByte": "b", "Byte": "B", "Int16": "h", "UInt16": "H", "Int32": "i", "UInt32": "I", "Int64": "q", "UInt64": "Q"}
 _REALS = {"Float": "f", "Double": "d"}

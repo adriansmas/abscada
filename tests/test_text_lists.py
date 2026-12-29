@@ -39,15 +39,15 @@ def test_invalid_and_duplicate_values(kind, values):
 def test_editor_configures_list_atomically_and_roundtrips(operational_studio):
     w = operational_studio
     w.add_element('text_list')
-    w.tag_field.setCurrentText('Level'); w.apply_fields()
-    assert w.text_list_button.isVisible() and not w.unit_field.isVisible()
+    w.inspector.element["tag"].setText('Level'); w.inspector.element.apply_now()
+    assert w.inspector.element["edit_texts"].isVisible() and not w.inspector.element["unit"].isVisible()
     def edit():
         dialog = QApplication.activeModalWidget()
         assert isinstance(dialog, TextListDialog)
         dialog.add_row('0','Parado'); dialog.add_row('1','En marcha')
         dialog.default.setText('Desconocido'); dialog.accept()
     QTimer.singleShot(0, edit)
-    w.text_list_button.click()
+    w.inspector.element["edit_texts"].click()
     e = w.scene.selectedItems()[0].element
     assert len(e['texts']) == 2
     w.undo(); assert w.document()['elements'][0]['texts'] == []

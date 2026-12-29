@@ -4,7 +4,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox, QLineEdit
+from PySide6.QtWidgets import QApplication, QInputDialog, QLineEdit, QMessageBox
 
 from abscada.forcing_editor import FORCE, NAME, STATE, parse_value
 from abscada.graphics import ElementItem
@@ -20,6 +20,19 @@ def test_values_are_parsed_by_the_type_of_the_variable():
         except ValueError:
             continue
         raise AssertionError(text)
+
+
+def type_force(page, name, text, key=Qt.Key.Key_Return):
+    """Type in the «Forzar a» cell of a variable as a user does; ``key`` None: leave it open."""
+    index = page.table.model().index(forcing_row(page, name), FORCE)
+    page.table.setCurrentIndex(index)
+    page.table.edit(index)
+    editor = page.table.indexWidget(index) or page.table.viewport().findChild(QLineEdit)
+    editor.selectAll()
+    QTest.keyClicks(editor, text)
+    if key is not None:
+        QTest.keyClick(editor, key)
+    QApplication.processEvents()
 
 
 def forcing_row(page, name):
@@ -39,13 +52,42 @@ def test_forcing_tab_writes_values_while_the_runtime_runs(operational_studio):
     pump_until(lambda: page.live)
     row = forcing_row(page, "Level")
     assert page.table.item(row, FORCE).flags() & Qt.ItemFlag.ItemIsEditable
-    page.table.item(row, FORCE).setText("42,5")
+    type_force(page, "Level", "42,5")
     assert studio.runtime.snapshot()["Level"].value == 42.5
     assert page.table.item(row, STATE).text() == "Escrito"
     pump_until(lambda: page.table.item(row, 3).text() == "42.5")
-    page.table.item(forcing_row(page, "Fault"), FORCE).setText("quizá")
+    type_force(page, "Fault", "quiza")
     assert page.table.item(forcing_row(page, "Fault"), STATE).text() == "Escribe verdadero o falso (1 / 0)"
     assert studio.runtime.snapshot()["Fault"].value is False
+
+
+def test_only_enter_sends_a_forced_value(operational_studio, monkeypatch):
+    """Leaving the cell, saving and changing tab keep the text unsent and never write it."""
+    studio = operational_studio
+    studio.navigate("variables")
+    page = studio.forcing_page
+    studio.variables_tabs.setCurrentWidget(page)
+    studio.start_runtime()
+    pump_until(lambda: page.isVisible() and page.live)
+    before = studio.runtime.snapshot()["Level"].value
+    type_force(page, "Level", "61", Qt.Key.Key_Tab)
+    assert page.unsent == {"Level": "61"}
+    assert page.table.item(forcing_row(page, "Level"), STATE).text() == "Sin enviar: pulsa Intro"
+    assert studio.draft_label.isVisible()
+    assert studio.save_project()
+    studio.variables_tabs.setCurrentIndex(0)
+    page.rebuild()
+    assert page.table.item(forcing_row(page, "Level"), FORCE).text() == "61"
+    assert studio.runtime.snapshot()["Level"].value == before
+    asked = []
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: asked.append(a[2]) or QMessageBox.StandardButton.Cancel)
+    assert not studio.maybe_save() and "Forzado de variables" in asked[0]
+    studio.show_draft()
+    assert studio.variables_tabs.currentWidget() is page
+    type_force(page, "Level", "61")
+    assert studio.runtime.snapshot()["Level"].value == 61 and not page.unsent
+    type_force(page, "Level", "70", Qt.Key.Key_Escape)
+    assert not page.unsent and not studio.draft_label.isVisible()
 
 
 def test_an_input_is_typed_in_place_without_a_dialog(operational_studio, monkeypatch):
@@ -154,6 +196,6 @@ def test_forcing_corrects_a_value_that_is_not_valid_and_says_why(uninitialised):
     pump_until(lambda: page.live)
     state = lambda: page.table.item(forcing_row(page, "Real"), STATE).text()
     pump_until(lambda: "Sin valor válido" in state() and "no finito" in state())
-    page.table.item(forcing_row(page, "Real"), FORCE).setText("12,5")
+    type_force(page, "Real", "12,5")
     pump_until(lambda: state() == "Escrito")
     assert device.sent == [12.5] and studio.runtime.sample("Real")[:2] == (12.5, "good")

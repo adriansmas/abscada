@@ -137,7 +137,7 @@ El orden de `elements` es el orden de dibujo. Cada elemento tiene `id` único en
 | `button` | `text` y acción; véase [Botones y acciones](#botones-y-acciones) |
 | `input` | `text`, `tag`, `unit`; doble clic para escribir en Runtime |
 | `bar` | `tag` numérico, `min`, `max` |
-| `gauge` | `tag`, `min`, `max`, `gauge_style` (dial, semi, thermometer), `warning`, `alarm` ≥ `warning` |
+| `gauge` | `tag`, `min`, `max`, `gauge_style` (dial, semi, thermometer), `warning`, `alarm` ≥ `warning`, `limits` |
 | `text_list` | `tag`, `texts`, `default_text`; véase [Listas de textos](#listas-de-textos) |
 | `image` | `source`: ruta relativa dentro del proyecto |
 | `line`, `polyline`, `pipe` | `points`, `stroke_color`, `stroke_width` (1–100), `stroke_style` (solid, dash, dot), `arrows` (none, start, end, both) |
@@ -160,6 +160,8 @@ Una imagen (PNG, JPEG, BMP o SVG) no se dibuja, y en su lugar se explica el moti
 **Solo diseño**: `editor_hidden`, `editor_locked`, `group` y `description` afectan solo a Studio. `visible: false` oculta el elemento en Runtime.
 
 Las imágenes deben estar dentro de la carpeta del proyecto; no se incrustan en el JSON ni se cargan de la red.
+
+Los límites de un `gauge` son números propios (`warning`, `alarm`) o los umbrales de alarmas, con `limits`: `{"warning": "nivel_aviso", "alarm": "nivel_alto"}`, uno o los dos. Un límite vinculado sigue al umbral de la alarma y no puede llevar además su número. La alarma debe existir, tener condición `high` y ser de la misma variable que el indicador; en un objeto de librería no se puede vincular. Sin `limits`, los límites son independientes de las alarmas.
 
 ## Botones y acciones
 

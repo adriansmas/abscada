@@ -11,6 +11,7 @@ import math
 
 from . import button_actions, dynamics, structures
 from .drawing import PATH_KINDS, SHAPE_KINDS, validate_drawing
+from .geometry import DECIMALS, FONT_SIZE, MAX_COORDINATE, check_size
 from .i18n import tr
 from .operation_windows import validate_popup_button, validate_popup_writes, validate_window
 from .operational_config import number
@@ -42,6 +43,7 @@ class DocumentCheck:
         ids = set()
         for element in self.document["elements"]:
             place.item = str(element.get("id", ""))
+            stored = element
             element = self.project._concrete(self.name, element, self.tags, self.roots, self.parameters, self.values)
             self._identity(element, ids)
             self._geometry(element)
@@ -51,6 +53,8 @@ class DocumentCheck:
             self._actions(element)
             self._writable(element)
             self._content(element, kind)
+            if element["kind"] == "gauge":
+                self._limits(stored)
         place.item = ""
 
     # -- the document --
@@ -59,7 +63,7 @@ class DocumentCheck:
         document, name = self.document, self.name
         for dimension in ("width", "height"):
             value = document.get(dimension)
-            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not 0 < value <= 10000:
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not 0 < value <= MAX_COORDINATE:
                 raise ValueError(tr("{name}: dimensiones inválidas", name=name))
         dynamics.validate_color(document.get("background", "#ffffff"))
         number(document.get("grid_size", 10), 1, 200)
@@ -93,7 +97,7 @@ class DocumentCheck:
     def _geometry(self, element):
         for key in ("x", "y", "w", "h"):
             value = element[key]
-            if isinstance(value, bool) or not isinstance(value, (float, int)) or not math.isfinite(value) or abs(value) > 10000:
+            if isinstance(value, bool) or not isinstance(value, (float, int)) or not math.isfinite(value) or abs(value) > MAX_COORDINATE:
                 raise ValueError(tr("{name}: geometría inválida", name=self.name))
         if element["w"] <= 0 or element["h"] <= 0:
             raise ValueError(tr("{name}: tamaño inválido", name=self.name))
@@ -162,13 +166,25 @@ class DocumentCheck:
         if what in {"trend", "alarm_view"}:
             self._viewer(element)
         size = element.get("font_size", 15)
-        if not isinstance(size, int) or not 8 <= size <= 72:
+        if not isinstance(size, int) or not FONT_SIZE[0] <= size <= FONT_SIZE[1]:
             raise ValueError(tr("font_size debe ser un entero entre 8 y 72"))
         decimals = element.get("decimals", 2)
-        if what in {"text", "input"} and (not isinstance(decimals, int) or not 0 <= decimals <= 10):
+        if what in {"text", "input"} and (not isinstance(decimals, int) or not DECIMALS[0] <= decimals <= DECIMALS[1]):
             raise ValueError(tr("decimals debe estar entre 0 y 10"))
         if what == "faceplate":
             self._instance(element)
+
+    def _limits(self, element):
+        """The bands of an indicator linked to alarms, as they are stored: an index that changes is
+        not the variable of the alarm."""
+        if self.is_object and element.get("limits") is not None:
+            raise ValueError(tr("{name} / {id}: en un objeto de librería los límites no pueden vincularse a una alarma del proyecto",
+                                name=self.name, id=element["id"]))
+        from .gauges import validate_limits
+        try:
+            validate_limits(element, self.project)
+        except ValueError as exc:
+            raise ValueError(tr("Pantalla «{screen}», indicador «{id}»: {reason}", screen=self.name, id=element["id"], reason=exc)) from exc
 
     def _viewer(self, element):
         views = self.project.trends if element["kind"] == "trend" else self.project.alarm_views
@@ -176,8 +192,7 @@ class DocumentCheck:
             raise ValueError(tr("Configuración del visor inexistente"))
         if self.is_object:
             raise ValueError(tr("Los visores deben colocarse directamente en una pantalla"))
-        if element["w"] < 400 or element["h"] < 280:
-            raise ValueError(tr("El visor necesita al menos 400 × 280"))
+        check_size(element["kind"], element["w"], element["h"])
 
     def _instance(self, element):
         template = self.project.faceplates.get(element.get("template"))

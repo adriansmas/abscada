@@ -21,6 +21,23 @@ def links(variable):
     return variable.get("bindings", {})
 
 
+def put(variable, path, link):
+    """Write the link of the variable or of one of its fields; None makes it local."""
+    if path == variable["name"]:
+        if link is None:
+            variable.pop("binding", None)
+        else:
+            variable["binding"] = link
+        return
+    found = variable.setdefault("bindings", {})
+    if link is None:
+        found.pop(path, None)
+    else:
+        found[path] = link
+    if not found:
+        del variable["bindings"]
+
+
 def check_link(name, link):
     """A link that says where it goes. Whether it exists there is up to the protocol."""
     if (not isinstance(link, dict) or not isinstance(link.get("connection"), str) or not link["connection"].strip()

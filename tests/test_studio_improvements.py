@@ -38,12 +38,13 @@ def test_a_container_can_exist_without_a_screen(studio):
     studio.project.manifest["startup_screen"] = next(iter(studio.project.screens))
     studio.document_kind, studio.document_name = "screens", studio.project.manifest["startup_screen"]
     studio.project.screens[studio.document_name]["elements"] = []
+    studio.history.reset(studio.project)
     studio.render_scene()
     studio.add_element("screen_container")
     element = studio.document()["elements"][0]
     assert element["kind"] == "screen_container" and element["screen"] == ""
     studio.project.validate()
-    assert studio.container_screen_field.currentData() == ""
+    assert studio.inspector.element["container_screen"].currentData() == ""
 
 
 def test_file_name_comes_from_the_title(studio):
@@ -69,15 +70,14 @@ def test_right_click_menu_offers_delete(studio, monkeypatch):
 def test_variables_are_typed_in_the_last_row_numbered_and_inserted_in_the_middle(studio):
     studio.navigate("variables")
     count = len(studio.project.variables)
-    last = studio.table.topLevelItem(studio.table.topLevelItemCount() - 1)
-    assert last.data(0, Qt.ItemDataRole.UserRole) == "\0new-variable"
+    model = studio.table.model()
+    assert model.index(model.rowCount() - 1, 0).data(Qt.ItemDataRole.UserRole) == "\0new-variable"
     studio.new_variable_field.setText("Alfa"); studio.new_variable_field.editingFinished.emit(); pump()
     assert [v["name"] for v in studio.project.variables][-1] == "Alfa"
     assert studio.project.variables[-1]["type"] == "float"
     assert len(studio.project.variables) == count + 1
-    first = studio.table.topLevelItem(0)
     from abscada.numbered_rows import NUMBER_ROLE
-    assert first.data(0, NUMBER_ROLE) == 1 and studio.table.topLevelItem(1).data(0, NUMBER_ROLE) == 2
+    assert [model.index(row, 0).data(NUMBER_ROLE) for row in range(2)] == [1, 2]
     studio.insert_variable_at(1); pump()
     studio.new_variable_field.setText("Medio"); studio.new_variable_field.editingFinished.emit(); pump()
     assert studio.project.variables[1]["name"] == "Medio"
@@ -112,6 +112,7 @@ def test_scripts_page_explains_itself_and_creates_inline(studio):
     studio.project.scripts.clear(); studio.project.automation = {}
     for document in studio.project.screens.values():
         document.pop("on_open", None)
+    studio.history.reset(studio.project)
     studio.navigate("automation")
     editor = studio.automation_editor
     editor.refresh()
@@ -125,7 +126,7 @@ def test_screen_open_scripts_without_scripts_points_to_the_scripts_section(studi
     opened = []
     monkeypatch.setattr(QMessageBox, "exec", lambda self: opened.append(self.text()) or 0)
     monkeypatch.setattr(QMessageBox, "clickedButton", lambda self: None)
-    studio.screen_properties.edit_events()
+    studio.inspector.screen.edit_events()
     assert opened and "Scripts" in opened[0]
 
 
@@ -165,6 +166,7 @@ def test_library_objects_can_be_placed_before_their_variables_exist(tmp_path):
                       {"main": dict(width=800, height=600, elements=[])},
                       {"bomba": dict(width=100, height=60, parameters={"marcha": "bool"},
                                      elements=[dict(id="lamp", kind="lamp", x=0, y=0, w=40, h=40, tag="$marcha")])})
+    project.validate()      # links the standard library, as loading does
     studio = Window(project)
     try:
         assert not project.variables
@@ -175,13 +177,15 @@ def test_library_objects_can_be_placed_before_their_variables_exist(tmp_path):
         assert any("sin variable asignada" in message for message in issues(project))
         assert len(list(project.elements("main"))) == 1          # expands with nothing assigned
         studio.render_scene([element["id"]])
-        combo = studio.binding_fields["marcha"]
-        assert combo.currentData() == "" and combo.currentText() == "(sin asignar)"
+        line = studio.inspector.element.properties["bindings"].lines["marcha"]
+        assert line.text() == "" and line.placeholderText() == "(sin asignar)"
         # the variable is created later and assigned from the properties panel
         studio.mutate(lambda: project.variables.append(dict(name="Marcha", type="bool", initial=False, writable=True)))
         studio.render_scene([element["id"]])
-        studio.binding_fields["marcha"].setCurrentIndex(studio.binding_fields["marcha"].findData("Marcha"))
-        studio.apply_fields()
+        line = studio.inspector.element.properties["bindings"].lines["marcha"]
+        assert line.options() == ["Marcha"]
+        line.setText("Marcha")
+        studio.inspector.element.apply_now()
         assert studio.document()["elements"][-1]["bindings"] == {"marcha": "Marcha"}
     finally:
         studio.dirty = False
@@ -192,6 +196,7 @@ def test_a_language_is_added_from_the_combo_and_dropped_from_settings(studio, mo
     from abscada import ui
     from abscada.project_languages import languages, set_languages, validate
     studio.project.manifest["languages"] = ["es"]; studio.project.manifest["default_language"] = "es"
+    studio.history.reset(studio.project)
     studio.fill_language_field()
     field = studio.editing_language_field
     assert [field.itemText(i) for i in range(field.count())] == ["es", ui.ADD_LANGUAGE]
@@ -214,6 +219,7 @@ def test_a_language_is_added_from_the_combo_and_dropped_from_settings(studio, mo
 def test_add_language_dialog_adds_english_and_selects_it(studio):
     from PySide6.QtWidgets import QDialogButtonBox, QLineEdit as Line
     studio.project.manifest["languages"] = ["es"]; studio.project.manifest["default_language"] = "es"
+    studio.history.reset(studio.project)
     studio.fill_language_field()
     def answer():
         dialog = QApplication.activeModalWidget()

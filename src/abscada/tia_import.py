@@ -586,13 +586,8 @@ def apply(project, result, folder=""):
     variable = copy.deepcopy(result.variable)
     folder = structures_folder(folder)
     if folder:
-        from .screen_tree import folders, add_folder, parent_folder
-        if folder not in folders(project, "variables"):
-            parent, _, leaf = folder.rpartition("/")
-            if parent and parent not in folders(project, "variables"):
-                _make_folders(project, parent)
-            add_folder(project, parent, leaf, "variables")
-        variable["folder"] = folder
+        from .screen_tree import ensure_folder
+        variable["folder"] = ensure_folder(project, folder, "variables")
     index = next((i for i, v in enumerate(project.variables) if v["name"] == variable["name"]), None)
     if index is None:
         project.variables.append(variable)
@@ -603,12 +598,3 @@ def apply(project, result, folder=""):
 def structures_folder(folder):
     from .screen_tree import clean_folder
     return clean_folder(folder or "")
-
-
-def _make_folders(project, path):
-    from .screen_tree import folders, add_folder
-    built = ""
-    for part in path.split("/"):
-        parent, built = built, f"{built}/{part}" if built else part
-        if built not in folders(project, "variables"):
-            add_folder(project, parent, part, "variables")

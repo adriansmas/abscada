@@ -50,8 +50,9 @@ def validate(project):
     _check_organisation(project)
 
 
-def validate_screen(project, screen):
-    """The checks of ``screen`` and of what depends on screens, for edits that touch nothing else."""
+def validate_screen(project, screen, tags=None):
+    """The checks of ``screen`` and of what depends on screens, for edits that touch nothing else.
+    ``tags``: those of the project, if the caller has them."""
     from .project_languages import default_language, resolved_project
     from .project_languages import validate as validate_texts
     check_shapes(project, only=screen)
@@ -59,7 +60,7 @@ def validate_screen(project, screen):
         validate_texts(project, only=("screens", screen))
     project = resolved_project(project, default_language(project), only=screen)
     _check_names(project)
-    tags = project.tags()
+    tags = project.tags() if tags is None else tags
     _check_startup(project)
     roots = {variable["name"]: variable["type"] for variable in project.variables}
     _check_document(project, tags, roots, "screens", screen)

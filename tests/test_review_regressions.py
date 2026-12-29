@@ -61,7 +61,7 @@ def test_new_boolean_has_valid_default(operational_studio):
 
 
 def test_nested_structure_and_access_without_json(operational_studio):
-    w=operational_studio;w.project.types={'Motor':{'run':'bool','speed':'float'},'Station':{'motor':'Motor','count':'int'}}
+    w=operational_studio;w.project.types={'Motor':{'run':'bool','speed':'float'},'Station':{'motor':'Motor','count':'int'}};w.history.reset(w.project)
     def fill():
         d=QApplication.activeModalWidget();d.findChild(QLineEdit,'variableName').setText('S1')
         d.findChildren(QComboBox)[0].setCurrentText('Station');tree=d.findChild(StructureEditor)
@@ -118,19 +118,19 @@ def test_readonly_control_rejected_with_object_location(operational_project):
 
 def test_inspector_filters_types_and_hides_unused_properties(operational_studio):
     w=operational_studio;w.add_element('lamp')
-    choices=[w.tag_field.itemText(i) for i in range(w.tag_field.count())]
+    choices=w.inspector.element["tag"].options()
     assert 'Fault' in choices and 'Level' not in choices
-    assert not w.text_field.isVisible() and not w.unit_field.isVisible() and not w.decimals_field.isVisible()
-    w.add_element('button');assert w.text_field.isVisible() and not w.unit_field.isVisible()
+    assert not w.inspector.element["text"].isVisible() and not w.inspector.element["unit"].isVisible() and not w.inspector.element["decimals"].isVisible()
+    w.add_element('button');assert w.inspector.element["text"].isVisible() and not w.inspector.element["unit"].isVisible()
     w.resize(1366,768);QApplication.processEvents()
-    assert w.inspector_panel.horizontalScrollBar().maximum()==0
+    assert w.inspector.horizontalScrollBar().maximum()==0
 
 
 def test_multi_edit_is_one_undo_and_preserves_bindings(operational_studio):
-    w=operational_studio;w.project.screens['main']['elements']=[command('one'),command('two')];w.render_scene(['one','two'])
-    assert w.common_properties.isVisible();before=len(w.undo_stack)
-    w.common_properties.fields['h'].setValue(75);w.common_properties.apply('h')
-    assert len(w.undo_stack)==before+1
+    w=operational_studio;w.project.screens['main']['elements']=[command('one'),command('two')];w.history.reset(w.project);w.render_scene(['one','two'])
+    assert w.inspector.common.isVisible();before=len(w.history.past)
+    w.inspector.common['h'].setValue(75);w.inspector.common.apply_now()
+    assert len(w.history.past)==before+1
     assert all(e['h']==75 and e['tag']=='Fault' for e in w.document()['elements'])
     w.undo();assert all(e['h']==50 for e in w.document()['elements'])
 
@@ -138,13 +138,13 @@ def test_multi_edit_is_one_undo_and_preserves_bindings(operational_studio):
 def test_copy_style_does_not_copy_command_or_tag(operational_studio):
     from abscada.selection_editor import copy_style,paste_style
     w=operational_studio;a=command('a',color='#112233');b=command('b');b.update(tag='Level',value=20)
-    w.project.screens['main']['elements']=[a,b];w.render_scene(['a']);copy_style(w);w.render_scene(['b']);paste_style(w)
+    w.project.screens['main']['elements']=[a,b];w.history.reset(w.project);w.render_scene(['a']);copy_style(w);w.render_scene(['b']);paste_style(w)
     target=next(e for e in w.document()['elements'] if e['id']=='b')
     assert target['color']=='#112233' and target['tag']=='Level' and target['value']==20
 
 
 def test_layer_flags_do_not_hide_runtime_and_group_duplicate_is_independent(operational_studio):
-    w=operational_studio;w.project.screens['main']['elements']=[command('one'),command('two')];w.render_scene(['one','two'])
+    w=operational_studio;w.project.screens['main']['elements']=[command('one'),command('two')];w.history.reset(w.project);w.render_scene(['one','two'])
     w.group_elements();group=w.document()['elements'][0]['group'];w.duplicate_element()
     assert all(e['group']!=group for e in w.document()['elements'][2:])
     w.toggle_layer_flag('editor_hidden');w.toggle_layer_flag('editor_locked')
@@ -213,7 +213,7 @@ def test_structure_duplication_clears_plc_bindings(studio):
 def test_local_color_change_undo_preserves_other_objects(operational_studio):
     w=operational_studio
     w.project.screens['main']['elements']=[command('a',color='#112233'),command('b',color='#112233'),command('local',color='#abcdef')]
-    w.render_scene();w.mutate(lambda:w.document()['elements'][0].__setitem__('color','#445566'))
+    w.history.reset(w.project);w.render_scene();w.mutate(lambda:w.document()['elements'][0].__setitem__('color','#445566'))
     colors=lambda:[dynamics.effective(e,{},True)['color'] for e in w.document()['elements']]
     assert colors()==['#445566','#112233','#abcdef']
     w.undo();assert colors()==['#112233','#112233','#abcdef']
@@ -239,7 +239,7 @@ def test_visual_preview_has_no_runtime_or_writes(operational_studio,monkeypatch)
     monkeypatch.setattr(Runtime,'__init__',fail)
     w=operational_studio;w.project.screens['main']['elements']=[command('c',dynamics={'visible':condition(True)})]
     preview=VisualPreview(w);preview.show();assert not find(preview,'c').isVisible()
-    preview.tag.setCurrentText('Fault');preview.value.boolean.setCurrentIndex(1);preview.apply_state()
+    preview.tag.setText('Fault');preview.value.boolean.setCurrentIndex(1);preview.apply_state()
     assert find(preview,'c').isVisible() and not hasattr(preview,'runtime')
     preview.close()
 
@@ -249,14 +249,14 @@ def test_preview_layout_uses_real_containers_and_updates_conditions(operational_
     w.project.screens['layout']=dict(width=1200,height=800,layout=True,elements=[dict(id='content',kind='screen_container',screen='main',x=10,y=50,w=1000,h=650)])
     w.document_name='layout';preview=VisualPreview(w);preview.show()
     child=find(preview.containers['content'],'child');assert not child.isVisible()
-    preview.tag.setCurrentText('Fault');preview.value.boolean.setCurrentIndex(1);preview.apply_state()
+    preview.tag.setText('Fault');preview.value.boolean.setCurrentIndex(1);preview.apply_state()
     assert child.isVisible() and preview.containers['content'].runtime is None
     preview.close()
 
 
 def test_group_drag_preserves_relative_positions_with_grid(operational_studio):
     w=operational_studio;a=command('a');b=command('b');b.update(x=303,y=43)
-    w.project.screens['main']['elements']=[a,b];w.render_scene(['a','b']);w.group_elements();w.scene.clearSelection()
+    w.project.screens['main']['elements']=[a,b];w.history.reset(w.project);w.render_scene(['a','b']);w.group_elements();w.scene.clearSelection()
     point=w.view.mapFromScene(QPointF(90,65))
     QTest.mouseClick(w.view.viewport(),Qt.MouseButton.LeftButton,pos=point)
     assert len(w.scene.selectedItems())==2
