@@ -39,6 +39,7 @@ Monolito modular. El dominio y las comunicaciones no importan Qt; los adaptadore
 | `project_validation`, `screen_validation`, `operational_config`, `validation` | Reglas del proyecto por dominios y nombres de archivo |
 | `connectors`, `protocol_definition`, `block_reads`, `modbus`, `modbus_rtu`, `serial_link`, `serial_ascii`, `ads`, `opcua` | Transporte y esquemas de conexión y enlace (S7 está en `connectors`; `serial_link` es el puerto serie o TCP en bruto común; `block_reads` planifica y divide los bloques de S7 y Modbus) |
 | `runtime` | Punto de entrada: variables, órdenes, arranque y parada de los servicios |
+| `values` | Límites de los valores y su única conversión |
 | `tag_store` | Muestras y secuencia única de cambios; suscripciones |
 | `acquisition` | Un trabajador por conexión: sesiones, órdenes, ciclos y métricas |
 | `operations`, `alarms` | Motor de alarmas en memoria y escritor de alarmas y auditoría |
@@ -46,15 +47,20 @@ Monolito modular. El dominio y las comunicaciones no importan Qt; los adaptadore
 | `security`, `pki`, `opcua_server`, `opcua_service` | Usuarios y roles, certificados y servidor OPC UA (`opcua_service` separa lo que se publica de las órdenes de los clientes) |
 | `scripting`, `script_runner` | Cola de eventos y proceso Python por ejecución |
 | `ui`, `studio_shell`, `graphics`, `graphic_properties`, `*_editor` | Studio |
-| `runtime_window`, `screen_container`, `operation_windows`, `viewers` | Runtime |
+| `runtime_window`, `screen_container`, `operation_windows`, `communications_window` | Ventanas de Runtime |
+| `viewers`, `alarm_viewer`, `trend_viewer`, `trend_plot`, `viewer_tools` | Controles de alarmas y tendencias, en operación y dibujados en Studio (`viewers.picture`) |
+| `paint_objects` | Colores, plumas, fuentes y rectángulos compartidos para pintar |
 | `project_languages`, `i18n`, `locales/` | Textos del proyecto y de la interfaz |
 | `faceplate_libraries`, `system_library`, `standard_library/` | Librerías publicadas y estándar |
 
 - Cada muestra tiene valor, calidad (good, uncertain, bad), hora de recepción y error.
-- **Una secuencia.** Todo cambio pasa por `TagStore.set_many`, que en una sola sección crítica lo numera, le pone hora, lo guarda y se lo entrega a sus observadores. Lo que corre ahí dentro no puede bloquear ni usar el almacén.
+- **Una secuencia.** Todo cambio pasa por `TagStore.set_many`, que en una sola sección crítica lo numera, le pone hora, lo guarda y se lo entrega a sus observadores. Lo que corre ahí dentro no puede bloquear ni usar el almacén; si falla, queda en el log y los demás reciben el cambio.
+- **Una entrada de valores.** Todo valor pasa por `values.coerce`: conectores, órdenes, scripts, clientes OPC UA y valores iniciales. Acota los enteros a 64 bits (de −2^63 a 2^64−1, para que quepan LINT y ULINT) y los textos a 65.536 caracteres Unicode válidos. Los textos de auditoría y mensajes pasan por `values.clean_text`. No escribas en el almacén nada que no venga de ahí.
 - **Alarmas.** `AlarmEngine` evalúa cada transición dentro de esa sección, en memoria. Antes de aplicarla resuelve los retardos vencidos hasta su reloj monotónico, con la hora en que vencieron. Solo sus eventos esperan al disco.
 - **Tres caminos.** Eventos de alarma, auditoría y registro no comparten cola ni capacidad. `Recorder` no recibe cambios: al vencer cada fichero lee las muestras actuales y las escribe en una transacción.
 - **Inserciones agrupadas.** `sqlite3` suelta el bloqueo del intérprete en cada fila, también con `executemany`; con hilos de adquisición ocupados recuperarlo cuesta milisegundos. Usa `storage.insert_rows` para más de unas pocas filas.
+- **Pintar.** PySide6 suelta el bloqueo del intérprete al *crear* cada valor de Qt (`QColor`, `QPen`, `QFont`, `QPointF`, `QRectF`), y con hilos de adquisición ocupados recuperarlo cuesta milisegundos. En lo que se pinta en operación usa `paint_objects` y las variantes con números (`moveTo(x, y)`), y graba lo que no cambia en un `QPicture`, como `gauges`.
+- **Valores de las pantallas.** La ventana principal pide los cambios una vez por refresco (`Runtime.updates`) y todas las ventanas comparten `samples`. Un control que necesite todas las transiciones usa `Runtime.subscribe` y la cierra en `Viewer.release`.
 - **Órdenes.** `Runtime.write` lanza `OrderRejected` si no se admite; `Runtime.refusal(nombre)` da el motivo sin ordenar nada. La orden lleva el número de sesión de su conexión y se comprueba otra vez antes de enviarla. Se admite si el equipo ha respondido con un dato de esa variable en la sesión y su última lectura no falló, **aunque el valor no sirva**: escribir es lo que lo arregla. Si la orden se calcula a partir del valor actual, comprueba además que `Runtime.value_problem(nombre)` esté vacío. `Runtime.release` solo exige conexión y es para soltar pulsadores.
 - **Bloqueo del proyecto.** `Runtime.stop` lo suelta cuando no queda ningún hilo de comunicaciones o archivo; si alguno no termina a tiempo, lo suelta un supervisor cuando acaba.
 - Las acciones de la interfaz pasan por `Runtime.write`; nunca llaman a una conexión desde un evento Qt.
@@ -71,7 +77,7 @@ Monolito modular. El dominio y las comunicaciones no importan Qt; los adaptadore
 | Lo mismo con sus muestras, del mismo instante | `updates(revisión)` → `(revisión, {nombre: Sample}, completo)` |
 | **Todas** las transiciones de unas variables, sin fundir ninguna | `subscribe(nombres, capacity=50000)` → `Subscription` |
 | Antigüedad de una lectura y último cambio | `reading(nombre)` |
-| Variables enlazadas sin dato válido, con su motivo | `invalid_variables(limit=500)` → `(total, filas)` |
+| Variables enlazadas sin dato válido, por conexión; su causa la da `reading(nombre)` | `invalid_names()` → `{conexión: [nombres]}`, y las internas marcadas como no válidas bajo `""` |
 
 `Subscription.read()` devuelve y retira lo acumulado: `items` (cada uno con `sequence`, `name` y `sample`, por orden), `lost` y `gap`. La primera lectura empieza con la muestra actual de cada variable. Si se llena, conserva lo ya guardado, cuenta en `lost` lo que no cupo y termina con la muestra actual de las variables afectadas, desde el índice `gap`: entre `items[gap-1]` e `items[gap]` falta algo. Llama a `close()` al dejar de usarla.
 

@@ -15,7 +15,7 @@ def validate(package):
             if unknown:
                 raise ValueError(f'{name}/{element["id"]}: propiedades desconocidas: {", ".join(sorted(unknown))}')
             if element['kind'] == 'button':
-                from abscada.project import coerce
+                from abscada.values import coerce
                 tag = element.get('tag', '')
                 if tag.startswith('$'):
                     from abscada.structures import parameter_references
