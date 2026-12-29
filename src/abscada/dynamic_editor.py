@@ -1,5 +1,6 @@
 """Visual conditions and state appearance, configured without expressions."""
 import copy
+from collections import ChainMap
 from PySide6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QFormLayout,QCheckBox,QComboBox,QLineEdit,
     QPushButton,QTableWidget,QTableWidgetItem,QHeaderView,QTabWidget,QLabel,QGroupBox,QScrollArea,QDoubleSpinBox)
 from .dialogs import EditorDialog
@@ -8,6 +9,7 @@ from .graphic_properties import ColorField
 from . import dynamics
 from .i18n import tr
 from .structures import PRIMITIVES
+from .tag_picker import TagLine
 
 
 def parameter_values(studio):
@@ -16,14 +18,17 @@ def parameter_values(studio):
 
 
 def available_tags(studio):
-    result=studio.project.tags()
-    result|={'$'+n:dict(type=k,writable=True) for n,k in parameter_values(studio).items()}
-    return result
+    """Every variable and $reference that can be chosen; shared, read only."""
+    return ChainMap({'$'+n:dict(type=k,writable=True) for n,k in parameter_values(studio).items()},studio.index.tags())
+
+
+def tags_of(studio,kinds):
+    return [name for name,tag in available_tags(studio).items() if tag['type'] in kinds]
 
 
 def check(studio,element):
     """dynamics.validate on the element, with variable indices checked and set to a sample index."""
-    project=studio.project; tags=project.tags()
+    project=studio.project; tags=studio.index.tags()
     roots={v['name']:v['type'] for v in project.variables}
     parameters=studio.document().get('parameters',{}) if studio.document_kind=='faceplates' else {}
     element=project._concrete(studio.document_name,element,tags,roots,parameters,parameter_values(studio))
@@ -45,13 +50,13 @@ class ConditionForm(QWidget):
         form=QFormLayout(self); form.setContentsMargins(0,0,0,0)
         self.active=QCheckBox(tr('Cuando se cumpla')); self.active.setChecked(bool(value) or not optional)
         if optional: form.addRow(self.active)
-        self.tag=QComboBox(); self.tag.setEditable(True); self.tag.addItems(list(self.tags))
+        self.tag=TagLine(studio,options=lambda: list(self.tags))
         self.op=QComboBox()
         self.value=ValueEditor('bool',False)
         self.bad=QCheckBox(tr('Cumplir condición sin calidad válida'))
         for title,control in [(tr('Variable'),self.tag),(tr('Operador'),self.op),(tr('Valor'),self.value),('',self.bad)]: form.addRow(title,control)
         def update():
-            kind=reference_kind(studio,self.tags,self.tag.currentText()) or 'bool'
+            kind=reference_kind(studio,self.tags,self.tag.text().strip()) or 'bool'
             previous=self.op.currentData(); self.op.clear()
             for key,label in [('eq',tr('Igual a')),('ne',tr('Distinto de'))]+([('gt',tr('Mayor que')),('ge',tr('Mayor o igual')),('lt',tr('Menor que')),('le',tr('Menor o igual'))] if kind in {'int','float'} else []): self.op.addItem(label,key)
             self.op.setCurrentIndex(max(0,self.op.findData(previous))); self.value.set_kind(kind)
@@ -59,9 +64,9 @@ class ConditionForm(QWidget):
             form.setRowVisible(self.op,kind!='bool')
             label=form.labelForField(self.value)
             if label: label.setText(tr('Cuando sea') if kind=='bool' else tr('Valor'))
-        self.tag.currentTextChanged.connect(update); update()
+        self.tag.textChanged.connect(update); update()
         if value:
-            self.tag.setCurrentText(value['tag']); update(); self.op.setCurrentIndex(self.op.findData(value['op']))
+            self.tag.setText(value['tag']); update(); self.op.setCurrentIndex(self.op.findData(value['op']))
             shown=value['value']
             if isinstance(shown,bool) and value['op']=='ne': shown=not shown  # «≠ verdadero» is «falso»
             self.value.set_kind(reference_kind(studio,self.tags,value['tag']) or 'bool',shown); self.bad.setChecked(value.get('bad',False))
@@ -70,7 +75,7 @@ class ConditionForm(QWidget):
         self.active.toggled.connect(enable); enable()
 
     def data(self):
-        return dict(tag=self.tag.currentText(),op='eq' if self.value.kind=='bool' else self.op.currentData(),value=self.value.value(),bad=self.bad.isChecked()) if self.active.isChecked() else None
+        return dict(tag=self.tag.text().strip(),op='eq' if self.value.kind=='bool' else self.op.currentData(),value=self.value.value(),bad=self.bad.isChecked()) if self.active.isChecked() else None
 
 
 OPERATORS={'eq':'=','ne':'≠','gt':'>','ge':'≥','lt':'<','le':'≤'}
@@ -156,9 +161,8 @@ class MotionForm(QWidget):
     """Rotation by value, continuous rotation and fill level, each one optional."""
     def __init__(self,studio,element):
         super().__init__(); d=element.get('dynamics',{}); page=QVBoxLayout(self)
-        numeric=[name for name,tag in available_tags(studio).items() if tag['type'] in {'int','float'}]
         def variable(current):
-            combo=QComboBox(); combo.setEditable(True); combo.addItems(numeric); combo.setCurrentText(current); return combo
+            return TagLine(studio,current,lambda: tags_of(studio,{'int','float'}))
         self.rotation=self.fill=self.spin=self.move=self.scale=None
         if element['kind'] in dynamics.ROTATABLE:
             spec=d.get('rotation',{})
@@ -218,15 +222,15 @@ class MotionForm(QWidget):
     def data(self):
         result={}
         if self.rotation and self.rotation[0].isChecked():
-            f=self.rotation[1]; result['rotation']={'tag':f['tag'].currentText(),'min':f['min'].value(),'max':f['max'].value(),'from':f['from'].value(),'to':f['to'].value()}
+            f=self.rotation[1]; result['rotation']={'tag':f['tag'].text().strip(),'min':f['min'].value(),'max':f['max'].value(),'from':f['from'].value(),'to':f['to'].value()}
         if self.spin and self.spin[0].isChecked():
             result['spin']={'when':self.spin[1].data(),'seconds':self.spin[2].value()}
         if self.fill and self.fill[0].isChecked():
-            f=self.fill[1]; result['fill']={'tag':f['tag'].currentText(),'min':f['min'].value(),'max':f['max'].value(),'color':f['color'].text(),'direction':f['direction'].currentData()}
+            f=self.fill[1]; result['fill']={'tag':f['tag'].text().strip(),'min':f['min'].value(),'max':f['max'].value(),'color':f['color'].text(),'direction':f['direction'].currentData()}
         if self.move and self.move[0].isChecked():
-            f=self.move[1]; result['move']={'tag':f['tag'].currentText(),'min':f['min'].value(),'max':f['max'].value(),'x':f['x'].value(),'y':f['y'].value()}
+            f=self.move[1]; result['move']={'tag':f['tag'].text().strip(),'min':f['min'].value(),'max':f['max'].value(),'x':f['x'].value(),'y':f['y'].value()}
         if self.scale and self.scale[0].isChecked():
-            f=self.scale[1]; result['scale']={'tag':f['tag'].currentText(),'min':f['min'].value(),'max':f['max'].value(),'from':f['from'].value(),'to':f['to'].value(),
+            f=self.scale[1]; result['scale']={'tag':f['tag'].text().strip(),'min':f['min'].value(),'max':f['max'].value(),'from':f['from'].value(),'to':f['to'].value(),
                                                'axis':f['axis'].currentData(),'anchor':f['anchor'].currentData()}
         return result
 
@@ -305,9 +309,7 @@ class DynamicDialog(EditorDialog):
             note=QLabel(tr('Opcional. Si la variable no tiene un valor válido se usan la unidad y los decimales del elemento.'))
             note.setWordWrap(True); note.setObjectName('muted'); form.addRow(note)
             for key,kind,title in [('unit','string',tr('Unidad (variable de texto)')),('decimals','int',tr('Decimales (variable entera)'))]:
-                combo=QComboBox(); combo.setEditable(True); combo.addItem('')
-                combo.addItems([name for name,tag in available_tags(studio).items() if tag['type']==kind])
-                combo.setCurrentText(d.get(key,{}).get('tag','')); self.format[key]=combo; form.addRow(title,combo)
+                line=TagLine(studio,d.get(key,{}).get('tag',''),lambda kind=kind: tags_of(studio,{kind})); self.format[key]=line; form.addRow(title,line)
             page.addWidget(group)
         page.addStretch()
         scroll=QScrollArea(); scroll.setWidgetResizable(True); scroll.setWidget(appearance)
@@ -333,7 +335,7 @@ class DynamicDialog(EditorDialog):
         if self.reason.text() or isinstance(self.reason.original, dict): d['disabled_reason']=self.reason.translated_value()
         if self.states:d['states']=copy.deepcopy(self.states)
         d.update(self.motion.data())
-        d.update({key:{'tag':combo.currentText().strip()} for key,combo in self.format.items() if combo.currentText().strip()})
+        d.update({key:{'tag':line.text().strip()} for key,line in self.format.items() if line.text().strip()})
         result=copy.deepcopy(self.element); result['dynamics']=d
         if self.lamp:result['lamp_colors']={key:field.text() for key,field in self.lamp.items()}
         return result

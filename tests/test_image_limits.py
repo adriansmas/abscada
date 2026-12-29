@@ -137,15 +137,15 @@ def test_a_library_with_such_an_image_is_not_linked(tmp_path, operational_projec
 
 
 def test_choosing_such_an_image_explains_it_and_copies_nothing(operational_studio, tmp_path, monkeypatch):
-    from abscada import ui
+    from abscada import element_commands
     studio, errors = operational_studio, []
     (tmp_path / "bomba.svg").write_bytes(BOMBS["use"])
     monkeypatch.setattr(studio, "error", lambda exc: errors.append(str(exc)))
-    monkeypatch.setattr(ui.QFileDialog, "getOpenFileName", lambda *args: (str(tmp_path / "bomba.svg"), ""))
+    monkeypatch.setattr(element_commands.QFileDialog, "getOpenFileName", lambda *args: (str(tmp_path / "bomba.svg"), ""))
 
     class Item:
         element = dict(id="i", kind="image")
     monkeypatch.setattr(studio.scene, "selectedItems", lambda: [Item])
-    studio.choose_image()
+    element_commands.choose_image(studio.inspector.element)
     assert len(errors) == 1 and "demasiado compleja" in errors[0] and "source" not in Item.element
     assert not (studio.project.root / "assets" / "bomba.svg").exists() and os.path.exists(tmp_path / "bomba.svg")

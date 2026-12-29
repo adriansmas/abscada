@@ -2,7 +2,8 @@
 import struct
 import time
 from .block_reads import BlockReader, Span, describe_blocks, plan_blocks
-from .protocol_definition import AddressError, DeviceError, DoubtfulError, Field, ProtocolDefinition, pack
+from .protocol_definition import (AddressError, AddressNotation, DeviceError, DoubtfulError, Extent, Field,
+                                  ProtocolDefinition, pack)
 from .i18n import tr
 
 
@@ -45,6 +46,24 @@ def describe(address, kind):
     return f"{a['area']}[{a['offset']}] · {a['encoding']}"
 
 
+def extent(address, kind):
+    start, end = address["offset"], address["offset"] + ENCODINGS[address["encoding"]][1]
+    return Extent((address["area"],), start, end, f"{address['area']} · {start}" + (f"…{end - 1}" if end - start > 1 else ""))
+
+
+def place(address, kind, position):
+    return {**address, "offset": position}
+
+
+# Usual names of the formats and of the order of the four bytes of a 32-bit value.
+SYNONYMS = {
+    "encoding": {name: {"encoding": encoding} for encoding, names in (
+        ("int16", ("INT",)), ("uint16", ("WORD", "UINT")), ("int32", ("DINT",)), ("uint32", ("DWORD", "UDINT")),
+        ("float32", ("REAL",)), ("float64", ("LREAL",))) for name in names},
+    "byte_order": {"ABCD": {"byte_order": "big", "word_order": "big"}, "CDAB": {"byte_order": "big", "word_order": "little"},
+                   "BADC": {"byte_order": "little", "word_order": "big"}, "DCBA": {"byte_order": "little", "word_order": "little"}},
+}
+OFFSET = Field("offset", tr("Offset (base 0)"), 0, 0, 65535)
 DEFINITION = ProtocolDefinition(
     tr("Modbus TCP"),
     (Field("host", tr("IP / host"), "127.0.0.1"), Field("port", tr("Puerto TCP"), 502, 1, 65535),
@@ -52,11 +71,11 @@ DEFINITION = ProtocolDefinition(
      Field("gap_registers", tr("Leer huecos de hasta (registros)"), 0, 0, 100)),
     (Field("area", tr("Área"), "holding_registers", choices=tuple(
         (a, a.replace('_', ' ').title(), ("bool",) if a in AREAS[:2] else ("int", "float")) for a in AREAS)),
-     Field("offset", tr("Offset (base 0)"), 0, 0, 65535),
+     OFFSET,
      Field("encoding", tr("Codificación"), "float32", choices=tuple((k, k, (v[2],)) for k, v in ENCODINGS.items())),
      Field("byte_order", tr("Orden de bytes"), "big", choices=(("big", "AB", ()), ("little", "BA", ())), kinds=("int", "float")),
      Field("word_order", tr("Orden de registros"), "big", choices=(("big", "ABCD", ()), ("little", "CDAB", ())), kinds=("int", "float"))),
-    normalize, check_binding, describe)
+    normalize, check_binding, describe, notation=AddressNotation.of(OFFSET), extent=extent, place=place, synonyms=SYNONYMS)
 
 
 def reorder(data, address):

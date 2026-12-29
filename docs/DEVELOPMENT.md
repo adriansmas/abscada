@@ -47,6 +47,10 @@ Monolito modular. El dominio y las comunicaciones no importan Qt; los adaptadore
 | `security`, `pki`, `opcua_server`, `opcua_service` | Usuarios y roles, certificados y servidor OPC UA (`opcua_service` separa lo que se publica de las órdenes de los clientes) |
 | `scripting`, `script_runner` | Cola de eventos y proceso Python por ejecución |
 | `ui`, `studio_shell`, `graphics`, `graphic_properties`, `*_editor` | Studio |
+| `table_text`, `variable_table`, `variable_import_dialog` | Tabla de variables: texto de hojas de cálculo, comprobación celda a celda y exportación (ambos sin Qt), y diálogo |
+| `tag_picker`, `engineering` | Selector único de variables; listas y formularios de alarmas, registros y visores |
+| `element_properties`, `inspector`, `element_commands` | Propiedades de cada control: su definición única, el panel que se construye con ella y los editores que abre |
+| `history`, `drafts`, `project_index`, `variable_tree`, `geometry` | Base de Studio: deshacer, texto sin confirmar, datos derivados de las variables, lista de variables y límites de tamaño |
 | `runtime_window`, `screen_container`, `operation_windows`, `communications_window` | Ventanas de Runtime |
 | `viewers`, `alarm_viewer`, `trend_viewer`, `trend_plot`, `viewer_tools` | Controles de alarmas y tendencias, en operación y dibujados en Studio (`viewers.picture`) |
 | `paint_objects` | Colores, plumas, fuentes y rectángulos compartidos para pintar |
@@ -59,6 +63,8 @@ Monolito modular. El dominio y las comunicaciones no importan Qt; los adaptadore
 - **Alarmas.** `AlarmEngine` evalúa cada transición dentro de esa sección, en memoria. Antes de aplicarla resuelve los retardos vencidos hasta su reloj monotónico, con la hora en que vencieron. Solo sus eventos esperan al disco.
 - **Tres caminos.** Eventos de alarma, auditoría y registro no comparten cola ni capacidad. `Recorder` no recibe cambios: al vencer cada fichero lee las muestras actuales y las escribe en una transacción.
 - **Inserciones agrupadas.** `sqlite3` suelta el bloqueo del intérprete en cada fila, también con `executemany`; con hilos de adquisición ocupados recuperarlo cuesta milisegundos. Usa `storage.insert_rows` para más de unas pocas filas.
+- **Huecos del registro.** `Repository.cover` alarga en `recording_spans` el tramo en curso en cada ciclo; un ciclo que no sigue al anterior empieza otro. `follows` une los tramos de dos días. `ProjectSampleReader` marca con `lost` la primera muestra tras cada hueco, **después** de reducir. Quien escriba en un `DailyArchive` pasa la hora del ciclo anterior solo si no falta nada entre medias. Para archivos sin tramos, `ArchiveReader._guess` los deduce.
+- **Datos antiguos.** El almacén guarda lo que dijo el equipo. `Runtime.current()` da las muestras con lo que lleva demasiado sin leerse como incierto: úsalo para mostrar, registrar o calcular una orden.
 - **Pintar.** PySide6 suelta el bloqueo del intérprete al *crear* cada valor de Qt (`QColor`, `QPen`, `QFont`, `QPointF`, `QRectF`), y con hilos de adquisición ocupados recuperarlo cuesta milisegundos. En lo que se pinta en operación usa `paint_objects` y las variantes con números (`moveTo(x, y)`), y graba lo que no cambia en un `QPicture`, como `gauges`.
 - **Valores de las pantallas.** La ventana principal pide los cambios una vez por refresco (`Runtime.updates`) y todas las ventanas comparten `samples`. Un control que necesite todas las transiciones usa `Runtime.subscribe` y la cierra en `Viewer.release`.
 - **Órdenes.** `Runtime.write` lanza `OrderRejected` si no se admite; `Runtime.refusal(nombre)` da el motivo sin ordenar nada. La orden lleva el número de sesión de su conexión y se comprueba otra vez antes de enviarla. Se admite si el equipo ha respondido con un dato de esa variable en la sesión y su última lectura no falló, **aunque el valor no sirva**: escribir es lo que lo arregla. Si la orden se calcula a partir del valor actual, comprueba además que `Runtime.value_problem(nombre)` esté vacío. `Runtime.release` solo exige conexión y es para soltar pulsadores.
@@ -67,6 +73,15 @@ Monolito modular. El dominio y las comunicaciones no importan Qt; los adaptadore
 - `Operations` es el único escritor de alarmas y auditoría, y `Recorder` el de los registros. Un bloqueo de archivo impide dos Runtime sobre el mismo proyecto.
 - Studio y Prueba visual usan el mismo renderizador que Runtime, sin adquisición.
 - Los simuladores de `tools/plc_simulators/` corren siempre en otro proceso; Runtime no los importa. Viajan dentro del `.exe` (`abscada --simulador <id>`).
+
+### Cambiar el proyecto desde Studio
+
+- **Todo cambio pasa por `Window.change`** (o `mutate`, que muestra el error). Ejecuta la función sobre el modelo vivo, compara con el último estado registrado, valida y anota un paso; si algo falla, el proyecto vuelve a como estaba. Un cambio hecho fuera acabaría dentro del paso siguiente: en las pruebas `Window.unrecorded_edit` lo detecta y la prueba falla. La que edite el modelo a mano llama después a `window.history.reset(window.project)`. Arrastrar y escribir código editan en vivo y se registran al terminar (`end_interaction`, `record_live_edit`).
+- `history.History` guarda diferencias en bytes, sin objetos compartidos con el modelo. Al deshacer se sustituyen las colecciones afectadas: no guardes referencias a documentos entre cambios. `Changes.fields` dice qué vistas refrescar.
+- `project_index.ProjectIndex` (`studio.index`) calcula una vez por estado `tags()` y los demás datos derivados. En Studio úsalo en lugar de `project.tags()`, sin modificar lo que devuelve.
+- **Un campo de texto nuevo se adscribe a un `drafts.Draft`** con `watch`, y su función `apply` lanza una excepción si no puede aplicarlo. No conectes `editingFinished` ni aplaces el alta con un temporizador. Las órdenes de menú se envuelven en `Window.guarded`. Los diálogos modales confirman al aceptar (`EditorDialog.accept`).
+- **Un error que impide usar el proyecto se muestra con `Window.show_problem`**, que después abre el sitio donde se corrige. Lo decide `problem_places` con `exc.document` y `exc.item`, que pone `validation.located`; un documento nuevo del proyecto se añade ahí.
+- **Las propiedades de un control se declaran solo en `element_properties.definition()`**: controles o acciones que la tienen, límites, valor por defecto y tipo de campo. De ahí salen el inspector, las propiedades comunes de una selección, **Copiar formato** y lo que se retira al cambiar la acción de un botón. Al aplicar se escribe únicamente lo que el usuario ha cambiado. El valor por defecto debe ser el que usa el renderizador: compártelo con él, como `drawing.stroke_width` o `graphics.border_color`.
 
 ### Consumir cambios
 
@@ -101,6 +116,7 @@ Las reglas nuevas van en el módulo de su dominio, dentro de `with located("docu
    - `plan_reads(config, requests)`, método de clase: las mismas peticiones calculadas sin conectar, para `connectors.read_plan`.
    - `transport_requests`: entero creciente con las peticiones enviadas al equipo desde que se creó el adaptador. Un adaptador nuevo (cada reconexión) empieza en 0.
 3. Publica `Factory.definition` como `ProtocolDefinition`: campos de conexión y de enlace con tipos, límites y etiquetas, normalización, validación, resumen y versión del enlace. Studio genera los formularios a partir de ella.
+   - Para la tabla de variables (`variable_table.py`), la definición admite, todo opcional: `notation` (`AddressNotation`: cómo se escribe una dirección en una sola celda y cómo se lee), `extent(address, kind)` (`Extent`: qué ocupa, para avisar de solapes), `place(address, kind, position)` (la dirección que sigue a una posición ocupada, para numerar) y `synonyms` (otras formas de escribir el valor de un campo, como `CDAB`). Sin ellos cada campo va en su columna, sin solapes ni numeración.
 4. Regístralo con `register("protocol_id", Factory)` y añade la dependencia como extra opcional.
 5. Prueba contra un servidor TCP real, incluidos fallos de conexión.
 
@@ -108,7 +124,7 @@ No añadas condiciones por protocolo en la validación del proyecto ni en el edi
 
 ## Añadir un elemento gráfico
 
-Añade el tipo a `KINDS`, a la validación del proyecto, a las herramientas de dibujo (`graphics.TOOL_NAMES`), al renderizador y a las pruebas. La representación es siempre datos JSON.
+Añade el tipo a `KINDS`, a la validación del proyecto, a las herramientas de dibujo (`graphics.TOOL_NAMES`), al renderizador, a las propiedades que le correspondan en `element_properties` y a las pruebas (`tests/test_inspector.py` falla si falta un tipo). La representación es siempre datos JSON.
 
 ## Textos e idiomas
 

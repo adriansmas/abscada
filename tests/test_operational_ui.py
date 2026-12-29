@@ -31,6 +31,7 @@ def operational_studio(operational_project, monkeypatch):
     monkeypatch.setattr(window,"error",fail)
     window.show(); app.processEvents()
     yield window
+    window.drafts.discard()
     window.dirty=False; window.stop_runtime(); window.close(); app.processEvents()
 
 
@@ -42,7 +43,7 @@ def test_engineering_alarm_and_historian_forms_undo_and_save(operational_studio)
         dialog = QApplication.activeModalWidget()
         dialog.findChild(QLineEdit,"field_id").setText("fault")
         dialog.findChild(QLineEdit,"field_message").setText("Fallo general")
-        tag = dialog.findChild(QComboBox,"field_tag"); tag.setCurrentIndex(tag.findData("Fault"))
+        dialog.findChild(QLineEdit,"field_tag").setText("Fault")
         op = dialog.findChild(QComboBox,"field_condition"); op.setCurrentIndex(op.findData("true"))
         dialog.findChild(QSpinBox,"field_priority").setValue(1000)
         dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Save).click()
@@ -78,6 +79,7 @@ def test_trend_is_configured_from_its_control(operational_studio):
         def fill_curve():
             curve_dialog = QApplication.activeModalWidget()
             curve_dialog.findChild(QLineEdit,"field_id").setText("level")
+            curve_dialog.findChild(QLineEdit,"field_tag").setText("Level")
             curve_dialog.findChild(QLineEdit,"field_color").setText("#123456")
             curve_dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Save).click()
         QTimer.singleShot(0,fill_curve)
@@ -88,7 +90,7 @@ def test_trend_is_configured_from_its_control(operational_studio):
     window.configure_viewer()
     trend = window.project.trends[view]
     assert trend["title"] == "Nivel del depósito" and trend["curves"][0]["color"] == "#123456"
-    assert "Nivel del depósito" in window.viewer_summary.text()
+    assert "Nivel del depósito" in window.inspector.element["view"].text()
     # Each control owns its configuration: a copy gets its own one, deleting removes it.
     window.duplicate_element()
     copy_view = window.scene.selectedItems()[0].element["view"]

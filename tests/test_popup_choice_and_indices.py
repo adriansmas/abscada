@@ -135,25 +135,23 @@ def test_runtime_opens_the_alternative_and_follows_the_index(operational_studio)
 
 
 def test_studio_edits_alternatives_and_accepts_typed_indexed_bindings(operational_studio, monkeypatch):
-    from abscada.popup_variants_editor import VariantsDialog, VariantDialog, binding_combo, combo_value, edit_variants
+    from abscada.popup_variants_editor import VariantsDialog, VariantDialog, binding_line, edit_variants
     from abscada.dialogs import EditorDialog
     window = operational_studio
     configure(window.project)
+    window.history.reset(window.project)
     window.render_scene()
     button = window.project.screens["main"]["elements"][0]
     dialog = VariantDialog(window, button, {})
-    dialog.condition.rows[0][1].tag.setCurrentText("Fault")
+    dialog.condition.rows[0][1].tag.setText("Fault")
     dialog.template.setCurrentText("Manual")
-    assert combo_value(dialog.fields["p"]) == "Level"       # same parameter as the button's object
+    assert dialog.fields["p"].text() == "Level"       # same parameter as the button's object
     dialog.validate()
     variant = dialog.variant()
     assert variant["template"] == "Manual" and variant["when"]["tag"] == "Fault"
     dialog.close()
-    combo = binding_combo(window, "SetPopup", "juegos", "Juego[1..3]", "")
-    combo.setCurrentText("Sets")
-    assert combo_value(combo) == "Sets"
-    combo.setCurrentText("Sets[Sel]")      # typed by hand: not in the list
-    assert combo_value(combo) == "Sets[Sel]"
+    line = binding_line(window, "SetPopup", "juegos", "Juego[1..3]", "")
+    assert "Sets" in line.options() and "Sets[Sel]" not in line.options()     # this one can be written
     monkeypatch.setattr(VariantsDialog, "exec", lambda self: (self.variants.append(variant), EditorDialog.DialogCode.Accepted)[1])
     edit_variants(window, button)
     assert window.project.screens["main"]["elements"][0]["variants"][-1]["template"] == "Manual"

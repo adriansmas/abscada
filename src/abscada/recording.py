@@ -4,6 +4,7 @@ import sqlite3
 from datetime import datetime, timezone, timedelta
 from .i18n import tr
 from .storage import Repository, is_damaged
+from .structures import PRIMITIVES, path_kind
 from .validation import is_reserved
 
 
@@ -27,19 +28,39 @@ def migrate(project):
     project.historian["files"] = list(groups.values())
 
 
+def assignments(project):
+    """Recording file of each recorded tag. A tag is in one file at most."""
+    return {tag: file["id"] for file in files(project) for tag in file["variables"]}
+
+
 def assignment(project, tag):
-    return next((f["id"] for f in files(project) if tag in f["variables"]), "")
+    """The file of one tag; to ask for many of them, ``assignments`` once."""
+    return assignments(project).get(tag, "")
+
+
+def describe(project, file_id):
+    """Where a tag is recorded and how often, for the user."""
+    file = next((file for file in files(project) if file["id"] == file_id), None)
+    if file is None:
+        return tr("Solo tiempo real")
+    return tr("{name} · cada {seconds} s", name=file["name"], seconds=f"{file['interval_ms'] / 1000:g}")
 
 
 def assign(project, tag, file_id):
     if file_id and file_id not in {f["id"] for f in files(project)}:
         raise ValueError(tr("Fichero de registro inexistente"))
-    if tag not in project.tags():
+    if path_kind(project.types, {v["name"]: v["type"] for v in project.variables}, tag) not in PRIMITIVES:
         raise ValueError(tr("Variable inexistente"))
+    assign_all(project, {tag: file_id})
+
+
+def assign_all(project, chosen):
+    """``{tag: file identifier, or ""}`` in one go: each tag leaves the file it was in."""
     for file in files(project):
-        file["variables"] = [v for v in file["variables"] if v != tag]
-        if file["id"] == file_id:
-            file["variables"].append(tag)
+        if any(chosen.get(tag, file["id"]) != file["id"] for tag in file["variables"]):
+            file["variables"] = [tag for tag in file["variables"] if chosen.get(tag, file["id"]) == file["id"]]
+        present = set(file["variables"])
+        file["variables"].extend(tag for tag, target in chosen.items() if target == file["id"] and tag not in present)
 
 
 def path(project, identifier, timestamp=None):
@@ -61,26 +82,29 @@ class DailyArchive:
         self.repository, self.day = None, None
         self.damages = []   # (new path, error) of the damaged files set aside, for whoever reports them
 
-    def write(self, items, timestamp):
+    def write(self, items, timestamp, previous=None):
         """Record the ``(tag, sample)`` pairs of one cycle under one timestamp, in one transaction.
         Returns those that the archive cannot hold, ``{tag: reason}``. If the file of the day
-        turns out to be damaged it is set aside and the cycle goes to a new one."""
+        turns out to be damaged it is set aside and the cycle goes to a new one.
+        ``previous``: the time of the cycle just before it, or None if there is a hole between."""
         day = int(timestamp // 86400)
         if self.repository is None or day != self.day:
             self.open(timestamp)
             self.day = day
         try:
-            return self._record(items, timestamp)
+            return self._record(items, timestamp, previous)
         except sqlite3.DatabaseError as exc:
             if not is_damaged(exc, self.repository.connection):
                 raise
             self.repository.replace(exc)
             self.damages.append(self.repository.damage)
-            return self._record(items, timestamp)
+            return self._record(items, timestamp, previous)
 
-    def _record(self, items, timestamp):
+    def _record(self, items, timestamp, previous):
         with self.repository.connection:
-            return self.repository.samples(items, timestamp)
+            refused = self.repository.samples(items, timestamp)
+            self.repository.cover(timestamp, previous)
+            return refused
 
     def open(self, timestamp):
         target = path(self.project, self.identifier, timestamp)

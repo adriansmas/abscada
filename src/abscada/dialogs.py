@@ -1,4 +1,5 @@
 """Release modal editor dialogs after callers have read their result fields."""
+from PySide6.QtCore import QSize
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QLabel, QLineEdit
 from .i18n import tr
 
@@ -16,6 +17,9 @@ class EditorDialog(QDialog):
     validator = None
 
     def accept(self):
+        focus = self.focusWidget()
+        if focus is not None:
+            focus.clearFocus()      # a cell or field still open puts its text where validator reads it
         try:
             if self.validator:
                 self.validator()
@@ -26,11 +30,31 @@ class EditorDialog(QDialog):
                 self.validation_error.setStyleSheet('color: #ad3030;')
                 self.layout().addWidget(self.validation_error)
             self.validation_error.setText(str(exc))
-            field = getattr(exc, 'field', None) or self.focusWidget() or self.findChild(QLineEdit)
+            self.validation_error.show()        # now: the layout would show it later, once it has been measured
+            field = getattr(exc, 'field', None) or focus or self.findChild(QLineEdit)
             if field:
                 field.setFocus()
+            self.fit()
             return
         super().accept()
+
+    def fit(self):
+        """Grow to what the content needs now, such as a long reason: a text of several lines does
+        not count in the minimum size of a window, and would squeeze the fields."""
+        layout = self.layout()
+        layout.activate()
+        needed = layout.totalMinimumHeightForWidth(self.width()) if layout.hasHeightForWidth() else 0
+        if needed > self.height():
+            self.resize(self.width(), min(needed, self.room().height()))
+
+    def room(self):
+        """What a window may take of its screen, without its frame."""
+        return self.screen().availableSize() - QSize(16, 48)
+
+    def showEvent(self, event):
+        if not event.spontaneous():
+            self.resize(self.size().boundedTo(self.room()))
+        super().showEvent(event)
 
     def exec(self):
         for box in self.findChildren(QDialogButtonBox):

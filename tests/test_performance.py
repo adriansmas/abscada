@@ -64,3 +64,28 @@ def test_variable_list_creates_widgets_only_for_the_current_row(studio):
     widgets = studio.table.viewport().findChildren(QComboBox) + studio.table.viewport().findChildren(QPushButton)
     # The widgets of one row at most, not three for each of the 173 variables.
     assert len(widgets) <= 3 < len(studio.project.tags())
+
+
+def test_the_variables_are_expanded_once_per_change_not_per_question(studio, monkeypatch):
+    """A form that asks for the kind of each address used to expand every variable each time."""
+    from abscada.dialogs import EditorDialog
+    whole, original = [], Project.tags
+    def tags(project):
+        if len(project.variables) > 1:
+            whole.append(project)
+        return original(project)
+    monkeypatch.setattr(Project, "tags", tags)
+    monkeypatch.setattr(EditorDialog, "exec", lambda self: EditorDialog.DialogCode.Rejected)
+    linked = max(studio.project.variables, key=lambda v: len(v.get("bindings", {})))
+    assert len(linked["bindings"]) > 10
+    studio.index.invalidate(); studio.variable_form(None, duplicate=linked)
+    assert len(whole) <= 1
+    studio.document_kind, studio.document_name = "screens", "30_grupo1"; studio.render_scene()
+    element = studio.document()["elements"][0]
+    studio.index.tags(); whole.clear()
+    studio.mutate(lambda: element.update(x=element["x"] + 1))
+    assert not whole                 # drawing does not change them
+    rebuilt = []
+    monkeypatch.setattr(studio, "refresh_variables", lambda *a, **k: rebuilt.append(1))
+    studio.undo(); studio.redo()
+    assert not whole and not rebuilt

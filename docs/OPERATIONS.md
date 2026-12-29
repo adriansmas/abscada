@@ -32,6 +32,8 @@ Lo que exige atención mientras dura (el archivo no puede escribir o pierde dato
 
 **Conexiones** dice de cada una si va bien o qué conviene revisar, y debajo los datos: desde cuándo está sin datos, la lectura más antigua, cada cuánto lee de verdad frente a lo configurado, lo que tarda, las peticiones que hace, lo que tardan en salir las órdenes y las reconexiones. Los valores habituales y máximos son de los últimos 240 ciclos u órdenes. Un resumen aparece también en Studio, pestaña Conexiones, mientras Runtime está abierto, y cada cinco minutos en el registro del programa.
 
+**Un dato antiguo no se trata como bueno.** Pasados 5 s sin lecturas nuevas (o tres periodos, si es más), los controles lo muestran como incierto, con su marca «!» y «calidad Incierta» en la ayuda; las órdenes que parten del valor presente y los pulsadores se rechazan diciendo el motivo, y un pulsador que estaba apretado se suelta; la tendencia corta la curva y el registro lo guarda como `uncertain`. Vuelve solo a la normalidad con la siguiente lectura. Las alarmas, los scripts y los clientes OPC UA siguen viendo el último valor con la calidad que dio el equipo.
+
 ### Refresco y sesión
 
 Las pantallas se redibujan solo donde cambia algo: un valor que no cambia no consume procesador. El periodo de refresco (100 ms por defecto) se ajusta en **Ajustes del proyecto → Operación → Refresco de pantalla**; en puestos lentos, 250 ms.
@@ -85,7 +87,7 @@ El ciclo de la conexión decide cada cuánto se lee el PLC. El intervalo del reg
 
 Cada fichero de registro tiene su propio ciclo y guarda en cada uno todas sus variables con valor, calidad, hora de registro y hora de recepción (la del Runtime, no la del PLC). No interpola ni depende de que haya una tendencia abierta, y no garantiza capturar cambios más breves que su intervalo.
 
-Los periodos siguen una rejilla fija desde el arranque, sin deriva. Si un periodo no se puede guardar (el anterior aún no ha terminado o el fichero no se puede escribir) se pierde ese periodo, no se rellena: se cuenta, se avisa mientras ocurre y al terminar queda en la auditoría como `recording_gap`, con el número de periodos, el intervalo y el error. El registro toma las muestras cuando le toca, así que no le afecta cuántas variables cambien ni a qué ritmo.
+Los periodos siguen una rejilla fija desde el arranque, sin deriva. Si un periodo no se puede guardar (el anterior aún no ha terminado o el fichero no se puede escribir) se pierde ese periodo, no se rellena: se cuenta, se avisa mientras ocurre y al terminar queda en la auditoría como `recording_gap`, con el número de periodos, el intervalo y el error. Además cada fichero anota los tramos que ha registrado sin faltar ninguno, en la misma transacción que las muestras: también tras un corte de luz se sabe hasta cuándo registró, y las tendencias enseñan el hueco. El registro toma las muestras cuando le toca, así que no le afecta cuántas variables cambien ni a qué ritmo.
 
 Como orientación, en un i7-4700MQ con SSD y 10.000 variables cambiando a 250 ms se guardaron sin perder periodos las 10.000 cada 500 ms (20.000 filas por segundo), y cada 250 ms ya se perdían. El límite de cada instalación se ve en los periodos perdidos.
 
@@ -96,9 +98,13 @@ Como orientación, en un i7-4700MQ con SSD y 10.000 variables cambiando a 250 ms
 
 **Seguir** desplaza la ventana de tiempo; desactivado, aparecen el inicio y el fin para elegirlos. Arrastra sobre la gráfica para ampliar una zona, y **Quitar zoom** o el botón derecho para volver. Al pasar el puntero se leen el valor y la calidad de cada curva. **Curvas** muestra u oculta la lista de curvas, que se pliega sola en un visor pequeño, y **Ejes** elige los ejes.
 
-**Qué se dibuja.** Solo los datos válidos forman la curva y ajustan la escala. Donde no los hay, la curva se corta y una banda tramada del color de la curva lo marca al pie. Si el ordenador no pudo atender todos los cambios, el hueco se ve como una franja tramada de arriba abajo («Faltan cambios») y el pie dice cuántos se perdieron.
+**Qué se dibuja.** Solo los datos válidos forman la curva y ajustan la escala. Donde no los hay, la curva se corta y una banda tramada del color de la curva lo marca al pie. Si el ordenador no pudo atender todos los cambios, el hueco se ve como una franja tramada de arriba abajo («Faltan cambios») y el pie dice cuántos se perdieron. Si un equipo se queda mudo sin cerrar la conexión, la curva termina en su última lectura y sigue la banda («Dato antiguo») hasta que vuelva a contestar.
 
-Las consultas grandes se reducen a unos 5000 puntos por curva conservando de cada intervalo los extremos de los datos válidos, el primer y el último dato y los huecos de calidad. El CSV contiene las curvas visibles en el periodo mostrado, hasta 100000 registros: en histórico, los datos originales; en tiempo real, los cambios recibidos, y la columna `changes_lost_before` marca los que van después de un hueco.
+**Sin registro.** En histórico, la misma franja de arriba abajo marca el tiempo que no se registró: Runtime parado o cortado, periodos sin guardar, la variable fuera del registro o un cambio de hora del ordenador. Nunca se unen los dos lados. Ahí, y antes de la primera o después de la última muestra, el puntero dice «sin registro».
+
+Los archivos de versiones anteriores no llevan esa anotación. En ellos se toma como hueco toda separación de más de 2,5 veces la habitual de las muestras de alrededor, así que un solo periodo perdido no se distingue de uno que se guardó tarde, y una muestra aislada se dibuja como un punto. Los datos no se modifican.
+
+Las consultas grandes se reducen a unos 5000 puntos por curva conservando de cada intervalo los extremos de los datos válidos, el primer y el último dato y los huecos de calidad. El CSV contiene las curvas visibles en el periodo mostrado, hasta 100000 registros: en histórico, los datos originales, y la columna `not_recorded_before` marca los que van después de un tiempo sin registro; en tiempo real, los cambios recibidos, con `changes_lost_before` en los que van después de una pérdida y calidad `stale` donde el dato pasó a ser antiguo.
 
 ![Tendencias](img/trends.png)
 
