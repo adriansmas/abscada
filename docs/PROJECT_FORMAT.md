@@ -369,6 +369,7 @@ Publica `opc.tcp://<equipo>:<port>/abscada`, namespace `urn:abscada:<proyecto>`,
 | --- | --- | --- |
 | Buena | `Good` | El leído |
 | Incierta | `Uncertain`; en una variable interna sin motivo indicado, `UncertainInitialValue` | El último |
+| Antigua: el equipo ha dejado de contestar | `UncertainLastUsableValue` | El último |
 | Sin leer todavía del equipo | `BadWaitingForInitialData` | Nulo |
 | Mala | `BadCommunicationError` | Nulo: OPC UA no admite valor con un código malo (parte 4, 7.7.1) |
 | Entero que no cabe en Int64 | `BadOutOfRange` | Nulo |
