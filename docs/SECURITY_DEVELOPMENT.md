@@ -28,7 +28,7 @@ Estado: fase 1 (prácticas sin coste). Revisión: octubre de 2026.
 | Actualizaciones de seguridad | Versiones con SBOM y procedencia; falta aviso automático |
 | Protección frente a acceso no autorizado (autenticación, gestión de identidades) | Usuarios, roles, bloqueo por intentos, caducidad de sesión, cambio de contraseña en el primer acceso; OPC UA con usuario y certificado |
 | Confidencialidad (cifrado) | OPC UA con firma y cifrado. Las contraseñas de conexión van en el proyecto codificadas, no cifradas: la confidencialidad depende del acceso al proyecto. **S7 clásico, Modbus TCP y RTU y la conexión serie en bruto no admiten cifrado**: mitigación por arquitectura de red ([HARDENING.md](HARDENING.md)) |
-| Integridad de datos, órdenes y configuración | Escrituras como órdenes explícitas validadas por tipo y permiso; guardado con detección de cambios externos y recuperación ante errores de E/S (sin transacción frente a cortes de alimentación); versiones Git del proyecto |
+| Integridad de datos, órdenes y configuración | Escrituras como órdenes explícitas validadas por tipo y permiso; guardado como una transacción con diario, que tras un error de E/S, un cierre forzado o un corte de alimentación deja la revisión anterior o la nueva completas; detección de cambios externos; versiones Git del proyecto |
 | Minimizar datos | El runtime no recoge datos personales salvo el nombre de usuario en la auditoría |
 | Disponibilidad y resiliencia | Un trabajador por conexión; colas acotadas; reconexión. Falta prueba de carga sostenida |
 | Minimizar la superficie de ataque | El servidor OPC UA está desactivado por defecto; no hay servicios de red adicionales |
@@ -93,8 +93,9 @@ Método STRIDE sobre los límites de confianza de una instalación típica. Se r
   Ingeniero con Studio ─────────────────────────┼─────┘  │
   (edita el proyecto: JSON, scripts)            │        └─ Operador en el HMI (usuario y rol)
                                                 │
-                    Archivos del puesto: proyecto (versionado: roles, cuentas, contraseñas de
-                    conexión, certificados) · runtime/ (histórico SQLite) — no versionado
+                    Archivos del puesto: proyecto versionado en Git (diseño, roles, huellas de las
+                    cuentas, certificados de confianza) · sin versionar: contraseñas de conexión,
+                    clave privada OPC UA y runtime/ (histórico SQLite)
 ```
 
 | Límite | Qué lo cruza | Protección |
@@ -103,7 +104,9 @@ Método STRIDE sobre los límites de confianza de una instalación típica. Se r
 | Red IT → servidor OPC UA | Lecturas y escrituras de clientes | Firma y cifrado; certificado del cliente aceptado expresamente; usuario con permiso «Acceso por OPC UA»; escritura solo con «Mandos y consignas»; anónimo desactivado por defecto |
 | Runtime → PLC | Lecturas y órdenes | OPC UA cifrado cuando el PLC lo permite; S7 clásico, Modbus y serie sin protección (aislar en la red) |
 | Ingeniero → proyecto | JSON, scripts Python | Permisos del sistema de archivos y control de versiones Git; los scripts son código de confianza |
-| Disco del puesto y repositorio | Cuentas (huellas scrypt), contraseñas de conexión, clave privada OPC UA, histórico | Hash scrypt y longitud mínima; acceso restringido a la carpeta y al repositorio; `runtime/` nunca va al repositorio |
+| Disco del puesto | Cuentas (huellas scrypt), contraseñas de conexión, clave privada OPC UA, histórico | Hash scrypt y longitud mínima; acceso restringido a la carpeta |
+| Repositorio Git del proyecto | Diseño, cuentas (huellas scrypt), certificados de confianza | Acceso restringido; `secrets.json`, `pki/own`, `pki/rejected` y `runtime/` no se versionan |
+| Proyecto recibido de un tercero → Studio | JSON, imágenes, bibliotecas y carpeta `.git` | Validación completa; límites de las imágenes; la configuración, los hooks y los filtros de `.git` no se leen; los scripts solo se ejecutan en Runtime |
 
 ### Amenazas (STRIDE)
 
@@ -116,12 +119,14 @@ Método STRIDE sobre los límites de confianza de una instalación típica. Se r
 | T5 | Manipulación | Modificar el proyecto o un script para que ejecute órdenes | Permisos de archivos, Git y revisión de cambios; Studio detecta ediciones externas | Un ingeniero malintencionado con acceso al proyecto |
 | T6 | Manipulación | Sustituir el ejecutable o una actualización | Descarga por HTTPS, SHA-256 y atestación de procedencia | Sin firma Authenticode todavía |
 | T7 | Repudio | Un usuario niega haber dado una orden | Auditoría con usuario, origen (HMI, OPC UA, script) y valor | El usuario de Windows con acceso al disco puede borrar el SQLite |
-| T8 | Divulgación | Robo de contraseñas desde el disco | Solo hash scrypt para las cuentas | Las contraseñas de conexión y la clave OPC UA van en el proyecto: quien lo copie las tiene. Proteger el repositorio y no publicar proyectos reales |
+| T8 | Divulgación | Robo de contraseñas desde el disco | Solo hash scrypt para las cuentas | Las contraseñas de conexión y la clave OPC UA van en la carpeta del proyecto, no en Git: quien copie la carpeta las tiene. El repositorio contiene las huellas de las cuentas: protegerlo y no publicar proyectos reales |
 | T9 | Divulgación | Escucha del tráfico de proceso | OPC UA con cifrado | S7 clásico y Modbus viajan en claro |
 | T10 | Denegación de servicio | Saturar el servidor OPC UA o un PLC lento | Un trabajador por conexión; colas acotadas; timeouts | Sin limitación de sesiones OPC UA concurrentes (pendiente) |
 | T11 | Denegación de servicio | Bloquear cuentas a base de contraseñas falsas | Bloqueo temporal, no permanente | Un atacante en la red puede bloquear a un operador unos minutos |
 | T12 | Elevación de privilegios | Un operador obtiene permisos de gestión | Roles definidos en el proyecto; las cuentas solo se gestionan desde Studio | Quien edita `users.json` en el disco o en el repositorio puede alterar roles: proteger el puesto y revisar los cambios de ese archivo en Git |
 | T13 | Elevación de privilegios | Un script de proyecto hace más de lo previsto | Proceso aparte sin acceso al runtime ni a Qt; sus escrituras pasan por las mismas validaciones | No es una sandbox: código de confianza |
+| T14 | Elevación de privilegios | Un proyecto recibido ejecuta código al abrirlo o guardarlo mediante su `.git` (hooks, `core.fsmonitor`, firmas, filtros) o un `git.exe` en su carpeta | Las versiones se crean desde un repositorio propio y vacío que solo comparte los objetos; hooks desactivados al mover la rama; `git` se busca por ruta absoluta en el PATH | Usar Git a mano en esa carpeta sí obedece a su configuración |
+| T15 | Denegación de servicio | Una imagen SVG pequeña que se multiplica al dibujarse detiene la interfaz | Límites de tamaño, elementos, trazado y anidamiento antes de dibujarla | Un trazado hecho a propósito dentro de los límites aún puede tardar segundos en dibujarse |
 
 ### Supuestos
 
