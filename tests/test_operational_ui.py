@@ -107,7 +107,7 @@ def test_runtime_alarm_ack_and_embedded_widgets(operational_studio):
     live.runtime.write("Level",90)
     assert not hasattr(live, "tabs")
     viewer=next(item.proxy.widget() for item in live.scene.items() if hasattr(item, "element") and item.element["kind"]=="alarm_view")
-    pump_until(lambda: viewer.table.rowCount()==1)
+    pump_until(lambda: viewer.model.rowCount()==1)
     viewer.table.selectRow(0); viewer.actor.setText("Ana")
     QTest.mouseClick(viewer.ack,Qt.MouseButton.LeftButton)
     reader=ArchiveReader(database_path(window.project))
@@ -115,7 +115,7 @@ def test_runtime_alarm_ack_and_embedded_widgets(operational_studio):
     assert reader.alarms()[0]["returned_at"] is None
     live.runtime.write("Level",0)
     viewer.reload()
-    pump_until(lambda: viewer.table.rowCount()==0)
+    pump_until(lambda: viewer.model.rowCount()==0)
     items=[item for item in live.scene.items() if hasattr(item,"element")]
     assert len(items)==2 and all(hasattr(item,"proxy") for item in items)
     assert window.samples=={}
@@ -130,20 +130,22 @@ def test_multi_axis_curve_style_visibility_and_bad_quality_gap(operational_proje
         repo.sample("Fault",Sample(bool(i%2),"good",now-5+i),now-5+i)
     repo.connection.commit(); repo.close()
     viewer=TrendViewer(operational_project,operational_project.trends["process"])
-    assert viewer.x_axis.min().isValid() and viewer.x_axis.min()<viewer.x_axis.max()
     viewer.resize(1000,500); viewer.show()
     try:
-        pump_until(lambda: len(viewer.chart.series())==3)
-        level_series=[s for s in viewer.chart.series() if s.name()=="Level"]
-        assert len(level_series)==2
-        assert all(s.pen().widthF()==3 and s.pen().color().name()=="#147d75" for s in level_series)
-        assert all(viewer.axes["level"] in s.attachedAxes() for s in level_series)
-        assert not viewer.axes["digital"].isVisible()
-        viewer.axes["digital"].setVisible(True)
+        pump_until(lambda: len(viewer.plot.curves)==2 and viewer.plot.curves[0].segments)
+        assert viewer.plot.start<viewer.plot.end
+        level,_=viewer.plot.curves
+        # The bad sample cuts the curve in two and is marked; its value (20) is not drawn.
+        assert [[value for _,value in part] for part in level.segments]==[[0,10],[30,40]]
+        assert len(level.invalid)==1
+        assert level.width==3 and level.color=="#147d75" and level.axis=="level"
+        assert not viewer.axes["digital"].visible
+        viewer.axis_actions["digital"].setChecked(True)
+        assert viewer.axes["digital"].visible
         viewer.curve_visible["fault"].setChecked(False)
-        assert len(viewer.chart.series())==2
+        assert len(viewer.plot.curves)==1
         viewer.cursor(now-3)
-        assert "bad" in viewer.readout.text()
+        assert "sin dato válido: Mala" in viewer.readout.text()
     finally:
         viewer.close(); app.processEvents()
 
@@ -156,12 +158,12 @@ def test_alarm_history_filter_and_csv(operational_project, monkeypatch, tmp_path
     viewer=AlarmViewer(operational_project)
     viewer.resize(1100,500); viewer.show()
     target=tmp_path/"alarms.csv"
-    monkeypatch.setattr("abscada.viewers.QFileDialog.getSaveFileName",lambda *a: (str(target),"CSV"))
+    monkeypatch.setattr("abscada.viewer_tools.QFileDialog.getSaveFileName",lambda *a: (str(target),"CSV"))
     try:
         viewer.mode.setCurrentIndex(viewer.mode.findData("events")); viewer.end.setDateTime(viewer.end.dateTime().addSecs(5))
-        pump_until(lambda: viewer.table.rowCount()==2)
-        viewer.search.setText("Missing"); assert viewer.table.rowCount()==0
-        viewer.search.setText("alto"); assert viewer.table.rowCount()==2
+        pump_until(lambda: viewer.model.rowCount()==2)
+        viewer.search.setText("Missing"); assert viewer.model.rowCount()==0
+        viewer.search.setText("alto"); assert viewer.model.rowCount()==2
         viewer.export_csv()
         rows=list(csv.DictReader(target.open(encoding="utf-8-sig")))
         assert len(rows)==2 and rows[0]["actor"]=="Ana" and rows[0]["comment"]=="Revisado"
@@ -178,7 +180,7 @@ def test_trend_export_uses_raw_samples_not_decimated_data(operational_project, m
     viewer=TrendViewer(operational_project,operational_project.trends["process"])
     viewer.resize(1000,500); viewer.show()
     target=tmp_path/"trend.csv"
-    monkeypatch.setattr("abscada.viewers.QFileDialog.getSaveFileName",lambda *a: (str(target),"CSV"))
+    monkeypatch.setattr("abscada.viewer_tools.QFileDialog.getSaveFileName",lambda *a: (str(target),"CSV"))
     try:
         viewer.live.setChecked(False)
         from PySide6.QtCore import QDateTime
@@ -206,11 +208,11 @@ def test_trend_redraw_of_thousands_of_points_is_fast(operational_project):
         started = time.perf_counter()
         viewer.draw()
         assert time.perf_counter()-started < 0.5
-        level = [s for s in viewer.chart.series() if s.name() == "Level"]
-        assert len(level) == 1 and level[0].count() >= 1000
-        # The same series objects are refilled on the next redraw.
-        viewer.draw()
-        assert [s for s in viewer.chart.series() if s.name() == "Level"] == level
+        level = viewer.plot.curves[0]
+        assert len(level.segments) == 1 and len(level.segments[0]) == 3000
+        started = time.perf_counter()
+        viewer.plot.grab()
+        assert time.perf_counter()-started < 0.5
     finally:
         viewer.close()
 
@@ -224,7 +226,7 @@ def test_alarm_table_keeps_a_multiple_selection(operational_project):
     viewer = AlarmViewer(operational_project)
     viewer.resize(1100, 500); viewer.show()
     try:
-        pump_until(lambda: viewer.table.rowCount() == 3)
+        pump_until(lambda: viewer.model.rowCount() == 3)
         viewer.table.selectAll()
         assert len({i.row() for i in viewer.table.selectedIndexes()}) == 3
         viewer.rows = [dict(row) for row in viewer.rows]
@@ -243,8 +245,10 @@ def test_alarm_priorities_sort_as_numbers(operational_project):
     viewer = AlarmViewer(operational_project)
     viewer.resize(1100, 500); viewer.show()
     try:
-        pump_until(lambda: viewer.table.rowCount() == 3)
-        viewer.table.sortItems(0, Qt.SortOrder.DescendingOrder)
-        assert [viewer.table.item(row, 0).text() for row in range(3)] == ["1000", "700", "250"]
+        pump_until(lambda: viewer.model.rowCount() == 3)
+        column = viewer.model.KEYS.index("priority")
+        for order, expected in ((Qt.SortOrder.AscendingOrder, ["250", "700", "1000"]), (Qt.SortOrder.DescendingOrder, ["1000", "700", "250"])):
+            viewer.table.sortByColumn(column, order)
+            assert [viewer.model.index(row, column).data() for row in range(3)] == expected
     finally:
         viewer.close()

@@ -113,6 +113,9 @@ class AlarmEngine:
 
 
 def state(row):
-    if row["returned_at"] is None:
-        return tr("Activa · pendiente ACK") if row["ack_required"] and row["ack_at"] is None else tr("Activa")
-    return tr("Retornada · pendiente ACK") if row["ack_required"] and row["ack_at"] is None else tr("Cerrada")
+    pending = row["ack_required"] and row["ack_at"] is None
+    if row["returned_at"] is not None:
+        return tr("Retornada · pendiente ACK") if pending else tr("Cerrada")
+    if pending:
+        return tr("Activa · pendiente ACK")
+    return tr("Activa") if row["ack_at"] is None else tr("Activa · reconocida")

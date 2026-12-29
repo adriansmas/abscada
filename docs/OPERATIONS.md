@@ -6,9 +6,33 @@ Cómo se comporta Runtime: mandos, alarmas, registro, tendencias y almacenamient
 
 La ventana principal, sus contenedores y las emergentes comparten comunicaciones, idioma, sesión, alarmas y registros. Runtime solo añade controles comunes de sesión, idioma y diagnóstico; la navegación de proceso la hacen los botones de las pantallas.
 
-La barra inferior de la ventana principal muestra siempre las alarmas activas y sin reconocer (en rojo si hay alguna sin reconocer) y cuántas conexiones están comunicando; su ayuda emergente da el estado de cada conexión con su ciclo real frente al configurado, las peticiones por ciclo, las variables con error y las reconexiones. Lo mismo aparece en Studio, pestaña Conexiones, mientras Runtime está abierto, y cada cinco minutos en el registro del programa.
+La barra inferior de la ventana principal muestra siempre tres cosas, en rojo si piden atención:
 
-Lo que exige atención mientras dura (el archivo no puede escribir o pierde datos, un registro se salta periodos, el servidor OPC UA falla) aparece en rojo en la barra de todas las ventanas y sigue ahí hasta que se resuelve; los mensajes puntuales no lo tapan. A pantalla completa flota sobre la pantalla.
+- **Alarmas**: activas y sin reconocer.
+- **Comunicaciones: N de M**: conexiones que están dando datos. Una conexión establecida que lleva más de 5 s sin un solo dato válido no cuenta, y además se avisa: «Conectada, pero sin ningún dato válido».
+- **N señales sin dato válido**: variables cuyo valor no se puede usar ahora mismo.
+
+Las dos últimas son botones: se pulsan con el ratón o con el tabulador y la barra espaciadora. **F9** abre lo mismo desde cualquier ventana, también a pantalla completa, y Escape lo cierra.
+
+Lo que exige atención mientras dura (el archivo no puede escribir o pierde datos, un registro se salta periodos, el servidor OPC UA falla, una conexión no da ningún dato) aparece en rojo en la barra de todas las ventanas y sigue ahí hasta que se resuelve; los mensajes puntuales no lo tapan. A pantalla completa flota sobre la pantalla.
+
+### Diagnóstico de comunicaciones
+
+**Señales sin dato válido** lista cada variable con su equipo, dirección, causa, detalle, último dato bueno y antigüedad. Se busca por texto, se filtra por causa, se ordena por cualquier columna y se exporta a CSV lo que se ve. Se actualiza cada 2 s; con miles de señales, más despacio.
+
+| Causa | Qué significa | Qué mirar |
+| --- | --- | --- |
+| Sin conexión con el equipo | La conexión entera está caída | Alimentación, red, IP y puerto |
+| El equipo rechaza la dirección | Contesta, pero no tiene ese dato | La dirección y los permisos de acceso del equipo |
+| Falló su última lectura | No contestó o estaba ocupado | El esclavo, el bus, la carga del equipo |
+| Todavía sin leer | Acaba de conectar | Esperar a la primera lectura |
+| Valor no válido | Contestó algo que no es un valor de su tipo (NaN, un BOOL que vale 2) | El programa del equipo o el tipo de la variable |
+| El equipo lo da por incierto | Calidad incierta del propio equipo, o de un script | El sensor o el módulo |
+| Dato antiguo | El último valor era bueno, pero no se ha vuelto a leer | Un equipo colgado que mantiene la conexión |
+
+**Conexiones** dice de cada una si va bien o qué conviene revisar, y debajo los datos: desde cuándo está sin datos, la lectura más antigua, cada cuánto lee de verdad frente a lo configurado, lo que tarda, las peticiones que hace, lo que tardan en salir las órdenes y las reconexiones. Los valores habituales y máximos son de los últimos 240 ciclos u órdenes. Un resumen aparece también en Studio, pestaña Conexiones, mientras Runtime está abierto, y cada cinco minutos en el registro del programa.
+
+### Refresco y sesión
 
 Las pantallas se redibujan solo donde cambia algo: un valor que no cambia no consume procesador. El periodo de refresco (100 ms por defecto) se ajusta en **Ajustes del proyecto → Operación → Refresco de pantalla**; en puestos lentos, 250 ms.
 
@@ -31,7 +55,8 @@ Cada activación crea una **ocurrencia** y cada transición un **evento**. Si un
 | Estado | Condición | Reconocimiento |
 | --- | --- | --- |
 | Activa · pendiente ACK | Activa | Pendiente |
-| Activa | Activa | Reconocida o sin ACK |
+| Activa · reconocida | Activa | Reconocida |
+| Activa | Activa | Sin ACK |
 | Retornada · pendiente ACK | Inactiva | Pendiente |
 | Cerrada | Inactiva | Reconocida o sin ACK |
 
@@ -43,7 +68,14 @@ Cada activación crea una **ocurrencia** y cada transición un **evento**. Si un
 
 **Reinicio.** Los estados activos y los ACK se recuperan de SQLite; los retardos pendientes no. Eliminar o deshabilitar una alarma no borra sus ocurrencias: las activas se pueden seguir reconociendo y no se inventa su retorno: se anota el evento `disabled` con la hora del arranque.
 
-**Visor.** Pestañas Pendientes, Activas, Histórico y Eventos. El histórico filtra por fecha de entrada y los eventos por fecha del evento. Las horas se muestran en hora local y se exportan en ISO 8601 UTC. Cada consulta devuelve como máximo 2000 filas. La columna Calidad es la calidad actual de la variable, no la de la ocurrencia.
+**Visor.** Cuatro vistas: Pendientes, Activas, Histórico y Eventos.
+
+- **Periodo.** El histórico filtra por la fecha de entrada y los eventos por la del evento. «Última hora», «Últimas 24 horas» y similares terminan siempre ahora y avanzan solas. Al elegir **Entre fechas…**, o tocar una fecha, el periodo se queda fijo hasta que se elija otro.
+- **Eventos** muestra la hora del evento, qué pasó (entrada, salida, reconocimiento), quién y con qué comentario, y la hora de entrada de su alarma. Va de lo más reciente a lo más antiguo; pulsa una cabecera para ordenar por otra columna.
+- **Reconocer.** Los botones dicen a cuántas alarmas afectan y se desactivan si no hay ninguna. «Reconocer todas» son las pendientes que se ven, con los filtros puestos. Tras un ACK correcto el comentario se vacía; si falla, se conserva.
+- **Marcas.** Lo que falta por reconocer va en negrita y con «●»; lo reconocido, con «✓» y en letra normal.
+- **Límite.** Cada consulta devuelve como máximo 2000 filas, y si hay más lo avisa: acota las fechas o los filtros.
+- **CSV.** Exporta las filas que se ven, en su orden. Las horas se muestran en hora local y se exportan en ISO 8601 UTC. La columna Calidad es la calidad actual de la variable, no la de la ocurrencia.
 
 ![Visor de alarmas](img/alarms.png)
 
@@ -59,12 +91,14 @@ Como orientación, en un i7-4700MQ con SSD y 10.000 variables cambiando a 250 ms
 
 ## Tendencias
 
-- **Tiempo real** guarda en memoria un punto por cada cambio de valor o calidad (hasta 50000 por variable) y se redibuja como mucho dos veces por segundo. Ese búfer se pierde al cambiar de pantalla.
-- **Histórico** consulta los SQLite de los días elegidos.
+- **Tiempo real** recibe todos los cambios de valor y calidad, también los que ocurren entre dos refrescos de pantalla (hasta 50000 por variable), y se redibuja como mucho dos veces por segundo. Cada valor se mantiene hasta el siguiente, así que la curva es escalonada. Empieza al abrir la pantalla y se pierde al cambiar de pantalla.
+- **Histórico** consulta los SQLite de los días elegidos y une las muestras con rectas; las variables bool son escalonadas.
 
-**Seguir** desplaza la ventana de tiempo; desactivado, permite elegir inicio y fin. El cursor muestra la muestra más cercana de cada curva con su calidad. La calidad mala corta la curva y las variables bool se dibujan escalonadas.
+**Seguir** desplaza la ventana de tiempo; desactivado, aparecen el inicio y el fin para elegirlos. Arrastra sobre la gráfica para ampliar una zona, y **Quitar zoom** o el botón derecho para volver. Al pasar el puntero se leen el valor y la calidad de cada curva. **Curvas** muestra u oculta la lista de curvas, que se pliega sola en un visor pequeño, y **Ejes** elige los ejes.
 
-Las consultas grandes se reducen a unos 5000 puntos por curva conservando de cada intervalo los extremos de los datos válidos, el primer y el último dato y los huecos de calidad. El CSV del histórico exporta los datos originales, hasta 100000 registros; en tiempo real exporta el búfer.
+**Qué se dibuja.** Solo los datos válidos forman la curva y ajustan la escala. Donde no los hay, la curva se corta y una banda tramada del color de la curva lo marca al pie. Si el ordenador no pudo atender todos los cambios, el hueco se ve como una franja tramada de arriba abajo («Faltan cambios») y el pie dice cuántos se perdieron.
+
+Las consultas grandes se reducen a unos 5000 puntos por curva conservando de cada intervalo los extremos de los datos válidos, el primer y el último dato y los huecos de calidad. El CSV contiene las curvas visibles en el periodo mostrado, hasta 100000 registros: en histórico, los datos originales; en tiempo real, los cambios recibidos, y la columna `changes_lost_before` marca los que van después de un hueco.
 
 ![Tendencias](img/trends.png)
 
