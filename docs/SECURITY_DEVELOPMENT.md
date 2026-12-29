@@ -30,7 +30,7 @@ Estado: fase 1 (prácticas sin coste). Revisión: octubre de 2026.
 | Confidencialidad (cifrado) | OPC UA con firma y cifrado. Las contraseñas de conexión van en el proyecto codificadas, no cifradas: la confidencialidad depende del acceso al proyecto. **S7 clásico, Modbus TCP y RTU y la conexión serie en bruto no admiten cifrado**: mitigación por arquitectura de red ([HARDENING.md](HARDENING.md)) |
 | Integridad de datos, órdenes y configuración | Escrituras como órdenes explícitas validadas por tipo y permiso; guardado como una transacción con diario, que tras un error de E/S, un cierre forzado o un corte de alimentación deja la revisión anterior o la nueva completas; detección de cambios externos; versiones Git del proyecto |
 | Minimizar datos | El runtime no recoge datos personales salvo el nombre de usuario en la auditoría |
-| Disponibilidad y resiliencia | Un trabajador por conexión; colas acotadas; reconexión. Falta prueba de carga sostenida |
+| Disponibilidad y resiliencia | Un trabajador por conexión; colas acotadas; reconexión. Medidas de carga en [OPERATIONS.md](OPERATIONS.md#cuánto-aguanta); falta la marcha de 24-72 h |
 | Minimizar la superficie de ataque | El servidor OPC UA está desactivado por defecto; no hay servicios de red adicionales |
 | Registro de eventos relevantes | Auditoría en SQLite: inicios de sesión, fallos, órdenes (con usuario y origen HMI, OPC UA o script), órdenes denegadas, ACK y certificados rechazados |
 | Borrado seguro de datos | Guía de desmantelamiento en [HARDENING.md](HARDENING.md): secretos y certificados están en la carpeta del proyecto; `runtime/` contiene históricos y auditoría. Falta validar el procedimiento de borrado con el integrador |
@@ -65,7 +65,7 @@ Las obligaciones de notificación del CRA (vulnerabilidades explotadas e inciden
 | CR 3.1 Integridad de las comunicaciones | ✅ OPC UA; ❌ S7 clásico, Modbus y serie en bruto (limitación del protocolo) |
 | CR 3.4 Integridad del software | ⏳ Falta firma Authenticode del ejecutable |
 | CR 4.1 / 4.3 Confidencialidad y criptografía | ✅ OPC UA; ⚠️ secretos de conexión recuperables en el proyecto; ❌ S7 clásico, Modbus y serie en bruto |
-| CR 7.x Disponibilidad | ⏳ Pendiente de ensayos de carga |
+| CR 7.x Disponibilidad | ⚠️ Medido con simuladores durante minutos; falta la marcha de 24-72 h |
 
 ## Cómo se publica una versión
 

@@ -36,6 +36,7 @@ Lista vigente, revisada el 29 de diciembre de 2026. Las funciones implementadas 
 - Zonas de aviso/alarma en el extremo bajo del indicador analógico.
 - Límites de recursos y auditoría persistente de ejecuciones Python.
 - Consulta de tendencias largas: un día registrado cada 200 ms (432.000 muestras) tarda unos 6 s.
+- Avisar en la vista previa de importar variables de lo que solo se comprueba al aplicar (por ejemplo, dejar de solo lectura una variable que usa un botón). Hoy se rechaza al aplicar, con el motivo y sin tocar el proyecto.
 - Fusión de cambios externos.
 
 ## Seguridad

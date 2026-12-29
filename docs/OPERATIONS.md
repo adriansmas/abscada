@@ -95,6 +95,24 @@ Los periodos siguen una rejilla fija desde el arranque, sin deriva. Si un period
 
 Como orientación, en un i7-4700MQ con SSD y 10.000 variables cambiando a 250 ms se guardaron sin perder periodos las 10.000 cada 500 ms (20.000 filas por segundo), y cada 250 ms ya se perdían. El límite de cada instalación se ve en los periodos perdidos.
 
+## Cuánto aguanta
+
+Medido el 29 de diciembre de 2026 en un i7-4700MQ (portátil de 2013) con SSD y Linux: una conexión S7 y otra Modbus TCP con la mitad de las variables cada una, todas cambiando diez veces por segundo, una pantalla con 100 textos y 30 s por medida.
+
+| Variables | Lectura cada | Registradas cada segundo | CPU (100 % = un núcleo) | Periodo real, percentil 95 | Lecturas fuera de plazo | Periodos de registro perdidos |
+|---|---|---|---|---|---|---|
+| 1.000 | 1 s | 1.000 | 10 % | 1003 ms | 0 | 0 |
+| 1.000 | 100 ms | 1.000 | 49 % | 108 ms | 0 | 0 |
+| **10.000** | **1 s** | **1.000** | **20 %** | **1004 ms** | **0** | **0** |
+| 10.000 | 250 ms | 1.000 | 73 % | 255 ms | 0 | 0 |
+| 10.000 | 250 ms | 10.000 | 76 % | 260 ms | 0 | 0 |
+| 10.000 | 100 ms | 1.000 | 105 % | 260 ms | 238 | 0 |
+
+- El objetivo de diseño es la fila en negrita. **10.000 variables cada 100 ms no caben**: se leen cada 100-260 ms, y lo avisa la ventana de comunicaciones (F9).
+- En ninguna medida apareció un valor de otra variable.
+- Con 10.000 variables a 250 ms la ventana puede tardar unos 100 ms en atender un clic; a 1 s, unos 20 ms.
+- Son simuladores en el mismo equipo: no cuentan la red de planta ni lo que tarda un PLC real, que suele ser lo que limita. Repítelo en tu equipo con `python tools/load_test.py`.
+
 ## Tendencias
 
 - **Tiempo real** recibe todos los cambios de valor y calidad, también los que ocurren entre dos refrescos de pantalla (hasta 50000 por variable), y se redibuja como mucho dos veces por segundo. Cada valor se mantiene hasta el siguiente, así que la curva es escalonada. Empieza al abrir la pantalla y se pierde al cambiar de pantalla.

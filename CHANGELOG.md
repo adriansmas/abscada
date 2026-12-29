@@ -8,6 +8,7 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). C
 - **Importar y exportar variables en tabla:** en Variables se pega una tabla de Excel o LibreOffice, o se abre un CSV, y antes de importar se ven los errores en su celda, se corrige por lotes y se numeran direcciones consecutivas. Entra todo o nada, y se deshace en un paso. La exportación (CSV o portapapeles) se vuelve a importar igual. Véase [STUDIO.md](docs/STUDIO.md).
 - **Un solo selector de variables** en toda la aplicación, con búsqueda, filtros y autocompletado. En tendencias y registros se añaden varias a la vez y cada curva dice en qué registro se guarda.
 - **Señales sin dato válido y diagnóstico de comunicaciones** desde la barra de estado o con F9: cada variable con su causa, y cada conexión con sus tiempos y una recomendación. Una conexión establecida que no da ningún dato válido ya no aparece como normal.
+- **Medidas de carga publicadas** en [OPERATIONS.md](docs/OPERATIONS.md#cuánto-aguanta), con `tools/load_test.py` para repetirlas en otro equipo.
 - **Peticiones previstas por ciclo** en Conexiones, con el motivo por el que se parten.
 - **Límites de un indicador ligados a una alarma:** la banda sigue al umbral. Al borrar o cambiar la alarma, Studio lleva al indicador afectado.
 - **Certificados OPC UA propios:** caducidad, aviso y renovación desde Studio.
