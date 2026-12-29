@@ -245,6 +245,9 @@ class TrendPlot(QWidget):
     def x(self, at, area):
         return area.left() + (at - self.start) / (self.end - self.start) * area.width()
 
+    def seconds(self, pixels):
+        return pixels * (self.end - self.start) / self.place()["area"].width()
+
     def _place_curve(self, curve, axis, area):
         """Its path and marks in pixels. The points go straight into a path: see paint_objects."""
         columns = max(1, int(area.width()))
@@ -418,11 +421,15 @@ class TrendPlot(QWidget):
         self.update()
 
 
-def row_at(rows, at, stepped):
+def row_at(rows, at, stepped, near=0.0, holds=False):
     """The row that tells the value at a time: the last one before it in a list of changes, the
-    nearest one among periodic samples. None if there is none."""
+    nearest one among periodic samples. None where there is none: in a hole, and before the first
+    or after the last sample, unless it ``holds`` until now. ``near``: seconds that the
+    pointer may be off, so that a reading alone can be pointed at."""
     index = bisect.bisect_right(rows, at, key=lambda row: row["recorded_at"])
-    if stepped:
-        return rows[index - 1] if index else None
-    near = rows[max(0, index - 1):index + 1]
-    return min(near, key=lambda row: abs(row["recorded_at"] - at)) if near else None
+    before, after = rows[index - 1] if index else None, rows[index] if index < len(rows) else None
+    if before is not None and after is not None and not after.get("lost"):
+        return before if stepped or at - before["recorded_at"] <= after["recorded_at"] - at else after
+    if before is not None and (at - before["recorded_at"] <= near or holds and after is None):
+        return before
+    return after if after is not None and after["recorded_at"] - at <= near else None

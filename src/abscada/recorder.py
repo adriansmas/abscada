@@ -7,6 +7,8 @@ could push out alarms or the audit trail.
 The periods lie on a fixed grid from the start, so they do not drift. A period that could not be
 recorded (the previous one had not finished, or the file could not be written) is counted, shown
 to the operator while it goes on and noted in the audit trail when it ends; it is never made up.
+Each file also notes the spans it recorded without missing any (``Repository.cover``), so that a
+trend shows the holes instead of joining what lies on both sides.
 """
 from __future__ import annotations
 
@@ -35,6 +37,7 @@ class _File:
         self.due = now
         self.cycles = self.missed_total = 0
         self.last_at, self.last_start = None, None
+        self.previous = None   # wall clock of the cycle just before the next one; None after a hole
         self.durations, self.periods = deque(maxlen=HISTORY), deque(maxlen=HISTORY)
         # The hole that is open now: periods missed, wall clock limits, and why.
         self.missed, self.since, self.until, self.last_miss, self.error = 0, 0.0, 0.0, 0.0, ""
@@ -44,14 +47,17 @@ class _File:
         if not self.missed:
             self.since = now
         self.missed += count
+        self.previous = None
         self.missed_total += count
         self.until, self.last_miss, self.error = now, mono, error
 
 
 class Recorder:
-    def __init__(self, project, store, audit):
-        """``audit(action, target, detail=...)`` leaves a line in the audit trail."""
+    def __init__(self, project, store, audit, read=None):
+        """``audit(action, target, detail=...)`` leaves a line in the audit trail. ``read(names)``
+        gives the present samples; by default, those of the store as they are."""
         self.project, self.store, self.audit = project, store, audit
+        self.read = read or store.select
         self.configs = [f for f in recording.files(project) if f["variables"]]
         self.files, self.thread, self.stopping = [], None, Event()
 
@@ -93,8 +99,10 @@ class Recorder:
         if late:
             file.miss(late, started, file.error)
         file.due += (late + 1) * file.period
+        if file.previous is not None and abs((wall - file.last_at) - (started - file.last_start)) > file.period:
+            file.previous = None   # the clock of the computer was changed: its times do not follow on
         try:
-            file.archive.write(list(zip(file.names, self.store.select(file.names))), wall)
+            file.archive.write(list(zip(file.names, self.read(file.names))), wall, file.previous)
         except Exception as exc:   # whatever it is, the other files and the next periods go on
             file.miss(1, started, str(exc))
             try:
@@ -108,7 +116,7 @@ class Recorder:
         if file.last_start is not None:
             file.periods.append(started - file.last_start)
         file.durations.append(time.monotonic() - started)
-        file.last_start, file.last_at = started, wall
+        file.last_start, file.last_at, file.previous = started, wall, wall
         file.cycles += 1
         if file.missed and started - file.last_miss >= SETTLED_SECONDS:
             self._report(file)

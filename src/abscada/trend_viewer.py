@@ -73,6 +73,7 @@ class TrendViewer(Viewer):
         if runtime:
             self.feed = runtime.subscribe(self.tags)
             self.destroyed.connect(self.feed.close)
+        self.old = set()             # variables whose good value has not been read again for too long
         self.lost = 0                # changes that did not fit since the trend was opened
         self.data, self.range = {}, None
         self.future, self.export_future, self.generation = None, None, 0
@@ -284,6 +285,24 @@ class TrendViewer(Viewer):
         for index, (_, name, sample) in enumerate(read.items):
             self.live_rows[name].add(name, sample, read.gap is not None and index >= read.gap)
             self.changed = True
+        for tag in self.tags:
+            self.take_age(tag)
+
+    def take_age(self, tag):
+        """A device that goes silent changes nothing, so nobody tells: its last value is good only
+        until it was last read. When it answers again with the same value, nobody tells either."""
+        reading = self.runtime.reading(tag)
+        rows = self.live_rows[tag]
+        if reading["cause"] == "stale":
+            if tag not in self.old:
+                self.old.add(tag)
+                rows.add(tag, self.runtime.sample(tag)._replace(quality="stale", timestamp=reading["last_good"]), False)
+                self.changed = True
+        elif tag in self.old:
+            self.old.discard(tag)
+            if rows.rows[-1]["quality"] == "stale" and reading["quality"] == "good":
+                rows.add(tag, self.runtime.sample(tag)._replace(timestamp=reading["last_good"] or time.time()), False)
+                self.changed = True
 
     def finish_query(self):
         if self.future is None or not self.future.done():
@@ -340,7 +359,7 @@ class TrendViewer(Viewer):
             curves.append(Curve(curve["axis"], curve.get("color", "#147d75"), curve.get("width", 2), good, invalid, lost))
         self.set_scales(curves)
         self.plot.more_axes = tr("+{count} ejes")
-        self.plot.lost_text = tr("Faltan cambios")
+        self.plot.lost_text = tr("Faltan cambios") if live else tr("Sin registro")
         self.plot.show_curves(start, end, curves)
         if self.live.isChecked():
             self.set_dates(start, end)
@@ -378,8 +397,12 @@ class TrendViewer(Viewer):
         texts = [stamp(at)]
         for curve in self.shown_curves():
             tag = curve["tag"]
-            row = row_at(self.data.get(tag, []), at, self.is_live() or self.is_bool[tag])
-            if row is not None:
+            rows = self.data.get(tag, [])
+            row = row_at(rows, at, self.is_live() or self.is_bool[tag], self.plot.seconds(4), self.is_live())
+            if row is None:
+                if rows:
+                    texts.append(f"{curve.get('title', tag)}: " + (tr("faltan cambios") if self.is_live() else tr("sin registro")))
+            else:
                 good = row["quality"] == "good"
                 texts.append(f"{curve.get('title', tag)}: {row['value']}" + ("" if good else f" ({tr('sin dato válido')}: {quality_text(row['quality'])})"))
         self.readout.setText("  ·  ".join(texts))
@@ -425,11 +448,11 @@ class TrendViewer(Viewer):
                 raise ValueError(tr("La exportación supera 100000 registros; acota el intervalo"))
             rows.sort(key=lambda row: (row["recorded_at"], row["tag"]))
             columns = ["tag", "recorded_at", "source_at", "value", "quality"]
+            hole = "changes_lost_before" if live else "not_recorded_before"
             for row in rows:
                 row["recorded_at"], row["source_at"] = utc(row["recorded_at"]), utc(row["source_at"])
-                if live:
-                    row["changes_lost_before"] = "yes" if row["lost"] else ""
-            write_csv(path, rows, columns + ["changes_lost_before"] if live else columns)
+                row[hole] = "yes" if row.get("lost") else ""
+            write_csv(path, rows, columns + [hole])
             return len(rows)
         self.export_future = READERS.submit(export)
 

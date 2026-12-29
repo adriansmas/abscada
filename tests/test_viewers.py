@@ -523,6 +523,32 @@ def test_painting_does_not_wait_for_busy_threads(app, operational_project):
         window.close()
 
 
+@pytest.mark.parametrize("kind", ["text", "gauge", "lamp", "bar", "rectangle"])
+def test_painting_again_creates_no_qt_values(app, operational_project, monkeypatch, kind):
+    """The cause of the wait, counted: each value created is a chance of losing the interpreter."""
+    from abscada import gauges, graphics, paint_objects, vector_graphics
+    operational_project.screens["main"]["elements"] = [
+        dict(id=f"e{i}", kind=kind, tag="Fault" if kind == "lamp" else "Level", x=i % 10 * 100, y=i // 10 * 60, w=98, h=58, text="N") for i in range(20)]
+    window = RuntimeWindow(operational_project)
+    window.resize(1000, 700); window.show(); app.processEvents()
+    created = []
+    def counting(cls):
+        return lambda *args: created.append(cls.__name__) or cls(*args)
+    try:
+        for value in (1.0, 2.0):            # the second time everything has been seen before
+            window.runtime.write("Level", value); window.runtime.write("Fault", value == 1); window.refresh(); window.view.viewport().repaint()
+        window.runtime.write("Level", 1.0); window.refresh()
+        for module in (gauges, graphics, paint_objects, vector_graphics):
+            for name in ("QColor", "QPen", "QBrush", "QFont", "QPointF", "QRectF"):
+                if hasattr(module, name):
+                    monkeypatch.setattr(module, name, counting(getattr(module, name)))
+        window.view.viewport().repaint()
+        assert len(created) <= 20, created[:20]      # at most one for each element
+    finally:
+        monkeypatch.undo()
+        window.close()
+
+
 def test_the_windows_share_the_values_and_a_minimized_one_catches_up(app, operational_project):
     operational_project.screens["main"]["elements"] = [dict(id="v", kind="text", text="N", tag="Level", x=0, y=0, w=100, h=40)]
     window = RuntimeWindow(operational_project); window.show(); window.start(); window.timer.stop()

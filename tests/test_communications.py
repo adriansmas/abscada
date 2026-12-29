@@ -13,6 +13,8 @@ from abscada.protocol_definition import AddressError, Uncertain
 from abscada.runtime import Runtime
 from abscada.runtime_window import RuntimeWindow
 from test_operational_ui import pump_until
+from abscada.storage import ArchiveReader, database_path
+from test_operations import operational_project  # noqa: F401
 from test_runtime_core import REGISTRY, Plc, plant, register
 
 
@@ -237,3 +239,121 @@ def test_internal_variables_marked_as_not_valid_count_too(tmp_path):
     runtime.set_quality("Level", "bad", "marcada por un script")
     assert runtime.invalid_names() == {"": ["Level"]}
     assert runtime.reading("Level")["cause"] == "value" and runtime.reading("Level")["reason"] == "marcada por un script"
+
+
+# --- a device that goes silent without closing the connection ------------------------------
+
+@pytest.fixture
+def silent(station, monkeypatch):
+    """The station with values of 10 on screen, and a function that makes the device go silent."""
+    device, window, tick = station
+    window.project.screens["main"]["elements"] = [
+        dict(id="v", kind="text", text="N", tag="Level", x=0, y=0, w=200, h=40),
+        dict(id="g", kind="gauge", text="N", tag="Level", x=0, y=50, w=200, h=150)]
+    window.render_scene()
+    worker = window.runtime._workers["PLC"]
+    window.start(); window.timer.stop()
+    def refresh():
+        window.next_old = 0.0
+        window.refresh()
+    pump_until(lambda: (refresh(), window.samples["Level"].quality == "good")[1])
+    def go_silent():
+        device.hold("read")
+        assert device.inside["read"].wait(10)
+        worker.stale_after = 0.05
+        pump_until(lambda: window.runtime.reading("Level")["cause"] == "stale")
+        refresh()
+    def answer():
+        worker.stale_after = 60
+        device.go("read")
+        pump_until(lambda: (refresh(), window.samples["Level"].quality == "good")[1])
+    return device, window, go_silent, answer
+
+
+def test_an_old_value_does_not_look_normal_on_the_screen(silent):
+    device, window, go_silent, answer = silent
+    text, gauge = window.items_shown
+    def painted(item):
+        return window.view.grab(window.view.mapFromScene(item.sceneBoundingRect()).boundingRect()).toImage()
+    before = painted(text), painted(gauge)
+    go_silent()
+    assert window.runtime.sample("Level").quality == "good"         # nobody has changed it
+    assert window.samples["Level"].quality == "uncertain" and "Sin lecturas" in window.samples["Level"].error
+    assert "Incierta" in text.toolTip()
+    after = painted(text), painted(gauge)
+    assert before[0] != after[0] and before[1] != after[1]
+    # Nothing is worked out from it, and the pop-ups show the same.
+    assert "Sin lecturas" in window.runtime.value_problem("Level")
+    assert window.runtime.current(["Level", "Normal"])[0].quality == "uncertain"
+    answer()                                                         # with the same value
+    assert "Incierta" not in text.toolTip() and window.runtime.value_problem("Level") == ""
+    assert (painted(text), painted(gauge)) == before
+
+
+def test_a_live_trend_stops_at_the_last_reading_and_goes_on_alone(silent):
+    from abscada.viewers import TrendViewer
+    device, window, go_silent, answer = silent
+    config = dict(title="N", window_seconds=60, axes=[dict(id="a", title="N", side="left", auto=True, min=0, max=1, visible=True)],
+                  curves=[dict(id="c", tag="Level", axis="a", color="#147d75", width=2, visible=True)])
+    viewer = TrendViewer(window.project, config, window.runtime)
+    viewer.show(); viewer.timer.stop()
+    def draw():
+        viewer.next_draw = 0.0
+        viewer.poll()
+        return viewer.plot.curves[0]
+    try:
+        assert not draw().invalid
+        go_silent()
+        last = window.runtime.reading("Level")["last_good"]
+        curve = draw()
+        assert curve.segments[-1][-1][0] == pytest.approx(last, abs=0.01)
+        (since, until), = curve.invalid
+        assert since == pytest.approx(last, abs=0.01) and until == pytest.approx(viewer.range[1], abs=0.01)
+        viewer.cursor(until)
+        assert "Dato antiguo" in viewer.readout.text()
+        assert len(draw().invalid) == 1                             # noted once, not at every look
+        answer()
+        curve = draw()
+        assert len(curve.segments) == 2 and curve.segments[1][-1][1] == 10 and len(curve.invalid) == 1
+        assert curve.segments[1][0][0] > last and "stale" in [row["quality"] for row in viewer.data["Level"]]
+    finally:
+        viewer.close()
+
+
+def test_what_is_recorded_of_a_silent_device_is_not_good(silent):
+    device, window, go_silent, answer = silent
+    read = window.runtime.operations.recorder.read
+    assert read(["Level"])[0].quality == "good"
+    go_silent()
+    assert read(["Level"])[0].quality == "uncertain"
+
+
+def test_an_expired_session_releases_what_a_popup_holds(operational_project, monkeypatch):
+    from abscada.security import UserStore, default_security, users_path
+    app = QApplication.instance() or QApplication([])
+    project = operational_project
+    project.security = dict(default_security(), enabled=True)
+    UserStore(users_path(project.root)).create("ana", "operar-la-planta", ["operator"], project.security, must_change=False)
+    element = dict(id="hold", kind="button", x=20, y=20, w=160, h=40, text="Marcha", action="momentary", tag="Fault")
+    project.screens["hold"] = dict(width=300, height=200, elements=[element])
+    window = RuntimeWindow(project); window.show(); window.start(); window.timer.stop()
+    try:
+        runtime = window.runtime
+        runtime.login("ana", "operar-la-planta")
+        popup = window.open_popup("hold")
+        item, = popup.items_shown
+        item.pressed = True
+        popup.actuate(item.element, phase="press")
+        assert runtime.sample("Fault").value is True and popup.momentary and not window.momentary
+        window.refresh()
+        assert runtime.sample("Fault").value is True and runtime.session
+        monkeypatch.setattr(runtime.security, "expired", lambda *a, **k: True)
+        window.refresh()
+        assert runtime.session is None
+        assert runtime.sample("Fault").value is False and not popup.momentary and not item.pressed
+        def released():
+            return [row for row in ArchiveReader(database_path(project)).query("SELECT * FROM audit WHERE target='Fault' ORDER BY id")]
+        pump_until(lambda: len(released()) >= 2)
+        assert {row["actor"] for row in released() if row["actor"]} == {"ana"}      # it is still hers
+    finally:
+        window.close(); app.processEvents()

@@ -58,14 +58,16 @@ class DailyArchive:
         self.project, self.identifier = project, identifier
         self.repository, self.day = None, None
 
-    def write(self, items, timestamp):
-        """Record the ``(tag, sample)`` pairs of one cycle, all or none, under one timestamp."""
+    def write(self, items, timestamp, previous=None):
+        """Record the ``(tag, sample)`` pairs of one cycle, all or none, under one timestamp.
+        ``previous``: the one of the cycle just before it, or None if there is a hole between."""
         day = int(timestamp // 86400)
         if self.repository is None or day != self.day:
             self.open(timestamp)
             self.day = day
         with self.repository.connection:
             self.repository.samples(items, timestamp)
+            self.repository.cover(timestamp, previous)
 
     def open(self, timestamp):
         from .storage import Repository

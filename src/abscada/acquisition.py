@@ -412,13 +412,22 @@ class ConnectionWorker:
         at = self.last_good_at(name)
         return at is not None and now - at > self.stale_after
 
+    def stale_names(self, now):
+        """Those shown as good that have not been read again for too long. Holds store.lock."""
+        # Only what is in a group that has been waiting that long, or that its group left out.
+        found = set(self.left_out)
+        for number, at in enumerate(self.read_at):
+            if at is not None and now - at > self.stale_after:
+                found.update(self.names[index] for index in self.members[number])
+        return [name for name in found if self.is_stale(name, now)]
+
+    def stale_text(self, name, now):
+        return tr("Sin lecturas nuevas desde hace {seconds} s", seconds=round(now - self.last_good_at(name)))
+
     def invalid_names(self, now):
         """The variables without a valid reading now, old ones included. Holds store.lock."""
-        samples = self.store.samples
-        if not self.left_out and all(at is not None and now - at <= self.stale_after for at in self.read_at):
-            # Nothing can be old: with 10,000 variables this takes a tenth of the time.
-            return [name for name in self.names if samples[name].quality != "good"]
-        return [name for name in self.names if samples[name].quality != "good" or self.is_stale(name, now)]
+        samples, stale = self.store.samples, set(self.stale_names(now))
+        return [name for name in self.names if samples[name].quality != "good" or name in stale]
 
     def cause(self, name, now):
         """Why ``name`` has no valid reading, or "" if it has one. The caller holds store.lock."""

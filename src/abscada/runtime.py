@@ -54,7 +54,7 @@ class Runtime:
         from .operations import Operations, needed
         # With security or the OPC UA server on, the audit trail is required even without alarms.
         audited = self.security.enabled or project.opcua_server.get("enabled", False)
-        self.operations = Operations(project, self.store) if needed(project, audited) else None
+        self.operations = Operations(project, self.store, self.current) if needed(project, audited) else None
         self.opcua = None
 
     def set_language(self, code, *, persist=True):
@@ -73,6 +73,27 @@ class Runtime:
     # -- reading variables -------------------------------------------------
     def snapshot(self):
         return self.store.snapshot()
+
+    def stale(self):
+        """``{name: Sample}`` of what still holds a good value that has not been read again for too
+        long, as the device left it when it went silent without closing the connection. They come
+        as uncertain, with the reason: the value was good, and nobody knows whether it still is."""
+        result = {}
+        for worker in self._workers.values():
+            with self.store.lock:
+                now = time.monotonic()
+                for name in worker.stale_names(now):
+                    result[name] = self.store.samples[name]._replace(quality="uncertain", error=worker.stale_text(name, now))
+        return result
+
+    def current(self, names=None):
+        """The samples of ``names`` as they can be trusted now: see ``stale``. A list in their
+        order or, without ``names``, a dictionary of all of them."""
+        stale = self.stale()
+        if names is None:
+            return {**self.store.snapshot(), **stale}
+        samples = self.store.select(names)
+        return [stale.get(name, sample) for name, sample in zip(names, samples)] if stale else samples
 
     def sample(self, name):
         """The current sample of one variable, without copying the whole store."""
@@ -124,7 +145,7 @@ class Runtime:
                 cause = {"good": "", "uncertain": "uncertain"}.get(sample.quality, "value")
             reason = sample.error
             if cause == "stale":
-                reason = tr("Sin lecturas nuevas desde hace {seconds} s", seconds=round(monotonic - good))
+                reason = worker.stale_text(name, monotonic)
             return dict(name=name, connection=binding["connection"] if binding else "", address=address,
                         quality=sample.quality, cause=cause, reason=reason, last_change=sample.timestamp,
                         last_good=None if good is None else now - (monotonic - good))
@@ -243,10 +264,15 @@ class Runtime:
             return worker.refusal(name)
 
     def value_problem(self, name):
-        """Why the present value of ``name`` is not to be trusted, or "" if its quality is good."""
-        sample = self.sample(name)
+        """Why the present value of ``name`` is not to be trusted, or "" if it is good and recent."""
+        sample, binding = self.sample(name), self.tags[name].get("binding")
         if sample.quality == "good":
-            return ""
+            if not binding:
+                return ""
+            worker = self._workers[binding["connection"]]
+            with self.store.lock:
+                now = time.monotonic()
+                return worker.stale_text(name, now) if worker.is_stale(name, now) else ""
         text = tr("Sin valor válido") if sample.quality == "bad" else tr("Valor incierto")
         return f"{text}: {sample.error}" if sample.error else text
 

@@ -59,6 +59,7 @@ class RuntimeWindow(QMainWindow):
             # The values that every window of this Runtime draws, and up to which revision they
             # are (see Runtime.updates). The clock of the main window brings them up to date.
             self.seen_revision, self.values, _ = self.runtime.updates(None)
+            self.old, self.next_old = {}, 0.0   # good values not read again for too long (Runtime.stale)
         self.behind = False       # it was minimized while things changed: it owes a full refresh
         self.index_state = {}
         self.shown_document = None
@@ -387,9 +388,19 @@ class RuntimeWindow(QMainWindow):
         self.seen_revision, samples, complete = self.runtime.updates(self.seen_revision)
         if complete:
             self.values = samples
-            return None
-        self.values.update(samples)
-        return samples.keys()
+            self.old, self.next_old = {}, 0.0
+        else:
+            self.values.update(samples)
+        changed = samples.keys()
+        if time.monotonic() >= self.next_old:
+            # A device that goes silent changes nothing: it has to be looked for.
+            self.next_old = time.monotonic() + 1
+            old, self.old = self.old, self.runtime.stale()
+            changed = changed | (old.keys() ^ self.old.keys())
+            for name in old.keys() - self.old.keys():
+                self.values[name] = self.runtime.sample(name)
+            self.values.update(self.old)
+        return None if complete else changed
 
     def refresh_view(self, changed):
         """Draw again the items that show a variable of ``changed`` (None: all of them) and the
@@ -601,7 +612,7 @@ class RuntimeWindow(QMainWindow):
                         self.diagnostic.emit(message); self.statusBar().showMessage(message,15000)
                 return
             from .dynamics import permitted
-            samples=self.runtime.snapshot()
+            samples=self.runtime.current()
             if not permitted(element,samples,'visible') or not permitted(element,samples,'enabled'):
                 from .project_languages import resolve, default_language
                 raise ValueError(resolve(element.get('dynamics',{}).get('disabled_reason',tr('No se cumple el permiso de operación')), self.runtime.language, default_language(self.project)))
@@ -670,7 +681,7 @@ class RuntimeWindow(QMainWindow):
             raise ValueError(tr("Este mando no tiene variable asignada"))
         if action == 'faceplate_popup':
             # The first alternative whose condition holds now, else the button's own object.
-            template, bindings, title = button_actions.choose_popup(element, self.runtime.snapshot())
+            template, bindings, title = button_actions.choose_popup(element, self.runtime.current())
             if '' in bindings.values():
                 raise ValueError(tr("El objeto emergente tiene parámetros sin variable asignada"))
         if action == 'set_language':

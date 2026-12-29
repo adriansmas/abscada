@@ -56,10 +56,11 @@ def needed(project, audited):
 
 
 class Operations:
-    def __init__(self, project, store):
+    def __init__(self, project, store, read=None):
+        """``read(names)``: the present samples for recording (see Recorder)."""
         self.project, self.store = project, store
         self.path = database_path(project)
-        self.recorder = Recorder(project, store, self.audit)
+        self.recorder = Recorder(project, store, self.audit, read)
         self.thread = None
         self.ready, self.stopping = Event(), Event()
         self.error = ""    # the archive has stopped
