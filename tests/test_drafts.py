@@ -271,20 +271,20 @@ def text(studio):
 def test_inspector_text_is_saved_undone_and_refused(studio, errors, text):
     identifier = text["id"]
     element = lambda: next(e for e in studio.document()["elements"] if e["id"] == identifier)
-    typing(studio.text_field, "Escrito sin salir")
+    typing(studio.inspector.element["text"], "Escrito sin salir")
     assert studio.save_project() and "Escrito sin salir" in json.dumps(element())
-    typing(studio.text_field, "Otro")
+    typing(studio.inspector.element["text"], "Otro")
     studio.undo()
     assert "Escrito sin salir" in json.dumps(element())
-    typing(studio.color_field.input, "no es un color")
+    typing(studio.inspector.element["color"].input, "no es un color")
     assert not studio.save_project() and "Color" in errors[-1]
-    assert studio.color_field.input.text() == "no es un color"
-    typing(studio.color_field.input, "#123456")
+    assert studio.inspector.element["color"].input.text() == "no es un color"
+    typing(studio.inspector.element["color"].input, "#123456")
     assert studio.save_project() and element()["color"] == "#123456"
 
 
 def test_a_refused_field_keeps_its_element_when_another_screen_is_asked(studio, errors, text):
-    typing(studio.color_field.input, "zzz")
+    typing(studio.inspector.element["color"].input, "zzz")
     kind, name = studio.document_kind, studio.document_name
     other = next(screen for screen in studio.project.screens if screen != name)
     studio.navigation.setCurrentItem(next(i for i in studio._tree_items() if i.data(0, Qt.ItemDataRole.UserRole) == ("screens", other)))
@@ -294,7 +294,7 @@ def test_a_refused_field_keeps_its_element_when_another_screen_is_asked(studio, 
 
 def test_screen_fields_typed_and_saved(studio, errors):
     studio.navigate("screens"); studio.scene.clearSelection()
-    typing(studio.screen_properties.width, "1111")
+    typing(studio.inspector.screen.width, "1111")
     assert studio.save_project()
     assert Project.load(studio.project.manifest_path).screens[studio.document_name]["width"] == 1111
 
@@ -304,7 +304,7 @@ def test_common_properties_typed_and_saved(studio):
     studio.add_element("text"); first = studio.scene.selectedItems()[0].element["id"]
     studio.add_element("text"); second = studio.scene.selectedItems()[0].element["id"]
     studio.render_scene([first, second])
-    typing(studio.common_properties.fields["font_size"], "33")
+    typing(studio.inspector.common["font_size"], "33")
     assert studio.save_project()
     sizes = {e["id"]: e.get("font_size") for e in studio.document()["elements"]}
     assert sizes[first] == sizes[second] == 33
@@ -313,7 +313,7 @@ def test_common_properties_typed_and_saved(studio):
 def test_point_of_a_path_typed_and_saved_or_kept(studio, errors):
     studio.navigate("screens")
     studio.insert_path("polyline", [[100, 400], [250, 400], [300, 550]])
-    properties = studio.drawing_properties
+    properties = studio.inspector.element.points
     index = properties.points.model().index(0, 0)
     properties.points.setCurrentIndex(index); properties.points.edit(index)
     editor = properties.cell_editor.editor
@@ -327,7 +327,7 @@ def test_point_of_a_path_typed_and_saved_or_kept(studio, errors):
 
 
 def test_a_menu_command_sees_the_typed_text(studio, text):
-    typing(studio.text_field, "Copia con esto")
+    typing(studio.inspector.element["text"], "Copia con esto")
     next(a for a in studio.canvas_actions if a.text() == "Duplicar").trigger()
     copies = [e for e in studio.document()["elements"] if "Copia con esto" in json.dumps(e, ensure_ascii=False)]
     assert len(copies) == 2

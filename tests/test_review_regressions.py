@@ -118,18 +118,18 @@ def test_readonly_control_rejected_with_object_location(operational_project):
 
 def test_inspector_filters_types_and_hides_unused_properties(operational_studio):
     w=operational_studio;w.add_element('lamp')
-    choices=[w.tag_field.itemText(i) for i in range(w.tag_field.count())]
+    choices=[w.inspector.element["tag"].itemText(i) for i in range(w.inspector.element["tag"].count())]
     assert 'Fault' in choices and 'Level' not in choices
-    assert not w.text_field.isVisible() and not w.unit_field.isVisible() and not w.decimals_field.isVisible()
-    w.add_element('button');assert w.text_field.isVisible() and not w.unit_field.isVisible()
+    assert not w.inspector.element["text"].isVisible() and not w.inspector.element["unit"].isVisible() and not w.inspector.element["decimals"].isVisible()
+    w.add_element('button');assert w.inspector.element["text"].isVisible() and not w.inspector.element["unit"].isVisible()
     w.resize(1366,768);QApplication.processEvents()
-    assert w.inspector_panel.horizontalScrollBar().maximum()==0
+    assert w.inspector.horizontalScrollBar().maximum()==0
 
 
 def test_multi_edit_is_one_undo_and_preserves_bindings(operational_studio):
     w=operational_studio;w.project.screens['main']['elements']=[command('one'),command('two')];w.history.reset(w.project);w.render_scene(['one','two'])
-    assert w.common_properties.isVisible();before=len(w.history.past)
-    w.common_properties.fields['h'].setValue(75);w.common_properties.apply()
+    assert w.inspector.common.isVisible();before=len(w.history.past)
+    w.inspector.common['h'].setValue(75);w.inspector.common.apply_now()
     assert len(w.history.past)==before+1
     assert all(e['h']==75 and e['tag']=='Fault' for e in w.document()['elements'])
     w.undo();assert all(e['h']==50 for e in w.document()['elements'])

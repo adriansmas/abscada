@@ -23,7 +23,7 @@ def test_selection_changes_do_not_show_orphan_windows(studio):
         studio.scene.clearSelection()
         QApplication.processEvents()
         assert visible_windows() == [studio]
-        assert studio.screen_properties.isVisible()
+        assert studio.inspector.screen.isVisible()
 
 
 @pytest.fixture
@@ -61,16 +61,16 @@ def test_toolbox_click_adds_and_selects_element(studio):
     assert len(window.scene.items()) == 7
     assert len(window.scene.selectedItems()) == 1
     assert window.scene.selectedItems()[0].element["kind"] == "text"
-    assert window.inspector_fields.isVisible()
+    assert window.inspector.element.isVisible()
 
 
 def test_properties_persist_and_history_restores(studio):
     window = studio
     item = next(i for i in window.scene.items() if i.element["id"] == "header")
     item.setSelected(True)
-    window.property_fields["w"].setValue(900)
-    window.text_field.setText("Edited header")
-    window.apply_fields()
+    window.inspector.element["w"].setValue(900)
+    window.inspector.element["text"].setText("Edited header")
+    window.inspector.element.apply_now()
     assert window.project.screens["overview"]["elements"][0]["w"] == 900
     window.undo()
     assert window.project.screens["overview"]["elements"][0]["w"] == 940
@@ -211,14 +211,14 @@ def test_editor_canvas_is_unchanged_by_acquisition(studio):
 
 def test_button_set_action_has_an_editable_typed_value(studio):
     studio.add_element("button")
-    studio.tag_field.setCurrentText("Pump1.setpoint")
-    studio.apply_fields()
-    studio.action_field.setCurrentIndex(1)
-    studio.apply_fields()
-    assert studio.value_field.isEnabled()
+    studio.inspector.element["tag"].setCurrentText("Pump1.setpoint")
+    studio.inspector.element.apply_now()
+    studio.inspector.element["action"].setCurrentIndex(1)
+    studio.inspector.element.apply_now()
+    assert studio.inspector.element["value"].isEnabled()
     assert studio.scene.selectedItems()[0].element["value"] == 0.0
-    studio.value_field.setText("34.5")
-    studio.apply_fields()
+    studio.inspector.element["value"].setText("34.5")
+    studio.inspector.element.apply_now()
     assert studio.scene.selectedItems()[0].element["value"] == 34.5
 
 
@@ -312,8 +312,8 @@ def test_structure_field_can_select_plc_and_db_without_json(studio):
 
 
 def test_all_tools_fit_and_inspector_always_shows_context(studio):
-    assert studio.inspector_panel.isVisible()
-    assert studio.screen_properties.isVisible()
+    assert studio.inspector.isVisible()
+    assert studio.inspector.screen.isVisible()
     viewport = studio.toolbox.viewport().rect()
     for index in range(studio.toolbox.count()):
         item=studio.toolbox.item(index)
@@ -325,10 +325,10 @@ def test_all_tools_fit_and_inspector_always_shows_context(studio):
         assert studio.toolbox.viewport().rect().contains(studio.toolbox.visualItemRect(item))
     studio.tool_search.clear()
     studio.add_element("text")
-    assert studio.inspector_panel.isVisible()
+    assert studio.inspector.isVisible()
     studio.scene.clearSelection()
-    assert studio.inspector_panel.isVisible()
-    assert studio.screen_properties.isVisible()
+    assert studio.inspector.isVisible()
+    assert studio.inspector.screen.isVisible()
 
 
 def test_nested_structures_keep_their_hierarchy(studio):

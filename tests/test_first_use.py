@@ -96,27 +96,27 @@ def test_project_name_and_new_screen_are_in_sight(studio, monkeypatch):
 def test_side_panels_fold_to_widen_the_canvas_and_are_remembered(studio, new_project):
     width = studio.view.width()
     studio.wide_action.trigger(); QApplication.processEvents()
-    assert not studio.resources_panel.isVisible() and not studio.inspector_panel.isVisible()
+    assert not studio.resources_panel.isVisible() and not studio.inspector.isVisible()
     assert studio.view.width() > width + 400
     studio.add_element("text")                       # selecting does not bring the panel back
-    assert not studio.inspector_panel.isVisible()
+    assert not studio.inspector.isVisible()
     studio.navigate("variables"); studio.navigate("screens")
     assert not studio.resources_panel.isVisible()
     studio.inspector_action.trigger()
-    assert studio.inspector_panel.isVisible() and not studio.resources_panel.isVisible() and not studio.wide_action.isChecked()
+    assert studio.inspector.isVisible() and not studio.resources_panel.isVisible() and not studio.wide_action.isChecked()
     studio.dirty = False; studio.close()
     again = Window(new_project); again.show(); QApplication.processEvents()
-    assert again.inspector_panel.isVisible() and not again.resources_panel.isVisible()
+    assert again.inspector.isVisible() and not again.resources_panel.isVisible()
     again.dirty = False; again.close()
 
 
 def test_a_panel_with_text_that_cannot_be_used_does_not_fold(studio, monkeypatch):
     monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: None)
     studio.add_element("text")
-    field = studio.color_field.input
+    field = studio.inspector.element["color"].input
     field.setFocus(); field.selectAll(); QTest.keyClicks(field, "nada")
     studio.wide_action.trigger()
-    assert studio.inspector_panel.isVisible() and not studio.wide_action.isChecked()
+    assert studio.inspector.isVisible() and not studio.wide_action.isChecked()
 
 
 # --- one source for the size limits ---------------------------------------------------------------------
@@ -126,7 +126,7 @@ def test_inspector_insertion_handles_and_validation_agree_on_the_size(studio):
     element = studio.scene.selectedItems()[0].element
     least = minimum_size("trend")
     assert least == (400, 280) and element["w"] >= least[0] and element["h"] >= least[1]
-    fields = studio.property_fields
+    fields = studio.inspector.element
     assert (fields["w"].minimum(), fields["h"].minimum()) == least and fields["w"].maximum() == MAX_COORDINATE
     identifier = element["id"]
     fields["w"].setFocus(); fields["w"].lineEdit().selectAll()

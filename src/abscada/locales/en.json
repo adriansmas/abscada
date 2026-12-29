@@ -1200,7 +1200,6 @@
  "Selecciona una variable compatible": "Select a compatible variable",
  "Ancho": "Width",
  "Alto": "Height",
- "Tamaño de texto": "Text size",
  "Color de texto": "Text color",
  "Escribible": "Writable",
  "Tipo o acceso incompatible con este objeto": "Type or access incompatible with this object",
@@ -1493,8 +1492,6 @@
  "Objeto de solo lectura: arrástralo al lienzo para usarlo, o clic derecho → «Copiar al proyecto para modificarlo»": "Read-only object: drag it onto the canvas to use it, or right click → «Copy to project to modify it»",
  "Sin acciones": "No actions",
  "Gráfica": "Trend",
- "{get}\n{len} curvas · {len2} ejes · ventana {get2} s": "{get}\n{len} curves · {len2} axes · window {get2} s",
- "Configurar gráfica…": "Configure trend…",
  "Alternativas según condiciones ({count})…": "Alternatives by condition ({count})…",
  "Crea primero un objeto de librería para abrirlo en una ventana": "Create a library object first to open it in a window",
  "Color inválido; usa un valor como #147d75": "Invalid color; use a value such as #147d75",
@@ -1537,9 +1534,6 @@
  "PROPIEDADES DEL OBJETO DE LIBRERÍA": "LIBRARY OBJECT PROPERTIES",
  "{count} ELEMENTOS": "{count} ELEMENTS",
  "Mínimo {value}": "Minimum {value}",
- "Visor de alarmas": "Alarm viewer",
- "Configurar visor…": "Configure viewer…",
- "Color inválido": "Invalid color",
  "Propiedades avanzadas": "Advanced properties",
  "PARÁMETROS DE LA PLANTILLA": "TEMPLATE PARAMETERS",
  "Un tipo básico, un tipo de datos del proyecto o un array como float[8]": "A basic type, a project data type or an array such as float[8]",
@@ -1766,5 +1760,6 @@
  "Aplicar estado": "Apply state",
  "Solo previsualización gráfica. Sin comunicaciones ni ejecución de acciones.": "Graphic preview only. No communication and no actions are run.",
  "Buena": "Good",
- "Estado aplicado a la previsualización": "State applied to the preview"
+ "Estado aplicado a la previsualización": "State applied to the preview",
+ "{title}\n{curves} curvas · {axes} ejes · ventana {seconds} s": "{title}\n{curves} curves · {axes} axes · {seconds} s window"
 }

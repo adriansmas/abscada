@@ -1,22 +1,17 @@
 """Compatible tag selection and common properties without overwriting bindings."""
 import copy
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QWidget, QFormLayout, QDoubleSpinBox, QVBoxLayout, QLineEdit, QTreeWidget, QTreeWidgetItem, QLabel
+from PySide6.QtWidgets import QWidget, QFormLayout, QVBoxLayout, QLineEdit, QTreeWidget, QTreeWidgetItem, QLabel
 from .dialogs import EditorDialog
 from .dynamic_editor import available_tags
 from .dynamics import compatible,COLOR_KEYS
 from .drafts import Draft
-from .geometry import MAX_COORDINATE
-from .graphic_properties import ColorField
+from .element_properties import definition, properties, style_keys
 from .i18n import tr
 
 
-
-
-def select_tag(studio):
-    items=studio.scene.selectedItems()
-    if len(items)!=1:return
-    element=items[0].element
+def select_tag(panel):
+    studio,element=panel.studio,panel.element()
     dialog=EditorDialog(studio);dialog.setWindowTitle(tr('Seleccionar variable'));dialog.resize(700,460)
     box=QVBoxLayout(dialog);search=QLineEdit();search.setPlaceholderText(tr('Buscar variable, tipo o conexión'));box.addWidget(search)
     tree=QTreeWidget();tree.setHeaderLabels([tr('Variable'),tr('Tipo'),tr('Acceso'),tr('Conexión / ubicación')]);box.addWidget(tree)
@@ -44,66 +39,60 @@ def select_tag(studio):
     dialog.validator=validate;studio.dialog_buttons(dialog,box)
     tree.itemDoubleClicked.connect(lambda *_:dialog.accept())
     if dialog.exec()==EditorDialog.DialogCode.Accepted:
-        studio.tag_field.setCurrentText(tree.currentItem().data(0,Qt.ItemDataRole.UserRole));studio.apply_fields()
+        panel['tag'].setCurrentText(tree.currentItem().data(0,Qt.ItemDataRole.UserRole));panel.apply_now()
 
 
 class CommonProperties(QWidget):
+    """The properties that several elements share, from the same definition as those of one. A field
+    is empty while they have different values, and an empty one keeps the value of each element."""
+    several=True
+
     def __init__(self,studio):
-        super().__init__();self.studio=studio;self.fields={}
-        self.draft=Draft(studio.drafts,tr('Propiedades comunes'),self.apply_typed)
-        form=QFormLayout(self);form.setContentsMargins(0,0,0,0)
-        self.info=QLabel(tr('Valores distintos: campo vacío'));form.addRow(self.info)
-        for key,title in [('w',tr('Ancho')),('h',tr('Alto')),('font_size',tr('Tamaño de texto')),('color',tr('Fondo')),('text_color',tr('Color de texto')),('border_color',tr('Borde')),('stroke_color',tr('Trazo'))]:
-            if key in COLOR_KEYS:
-                field=ColorField(self.apply,self.draft,key)
-            else:
-                field=QDoubleSpinBox();field.setRange(0,MAX_COORDINATE if key!='font_size' else 72);field.setSpecialValueText('—');field.setDecimals(0 if key=='font_size' else 1)
-                self.draft.watch(key,field)
-            form.addRow(title,field);self.fields[key]=field
-        self.form=form
+        super().__init__();self.studio=studio
+        self.draft=Draft(studio.drafts,tr('Propiedades comunes'),self.apply)
+        self.properties=[part for part in properties(definition()) if part.common]
+        self.form=QFormLayout(self);self.form.setContentsMargins(0,0,0,0)
+        self.form.addRow(QLabel(tr('Valores distintos: campo vacío')))
+        for part in self.properties:
+            part.build(self);self.form.addRow(part.title,part.widget)
+
+    def __getitem__(self,name):
+        return next(part.widget for part in self.properties if part.name==name)
+
+    def elements(self):
+        return [item.element for item in self.studio.scene.selectedItems()]
 
     def refresh(self):
-        elements=[i.element for i in self.studio.scene.selectedItems()]
+        elements=self.elements()
         self.draft.reload((self.studio.document_kind,self.studio.document_name,*sorted(e['id'] for e in elements)),lambda:self.load(elements))
 
     def load(self,elements):
-        for key,field in self.fields.items():
-            valid=key in {'w','h'} or all(key in allowed_style(e) for e in elements)
-            self.form.setRowVisible(field,valid)
-            values=[e.get(key,15 if key=='font_size' else '' if key in COLOR_KEYS else 0) for e in elements]
-            value=values[0] if values and all(v==values[0] for v in values) else '' if key in COLOR_KEYS else 0
-            field.setText(value) if key in COLOR_KEYS else field.setValue(value)
+        for part in self.properties:
+            shared=all(part.applies(e) for e in elements)
+            self.form.setRowVisible(part.widget,shared)
+            values=[part.get(e) for e in elements] if shared else ['']
+            part.show(values[0] if all(value==values[0] for value in values) else '')
+            part.shown=part.raw()
 
-    def apply(self):
+    def apply_now(self):
         self.studio.drafts.finish(self.draft,explain=True)
 
-    def apply_typed(self):
-        """Only the fields the user has changed: an empty one keeps each element's own value."""
-        values={}
-        elements=[i.element for i in self.studio.scene.selectedItems()]
-        for key in self.draft.typed():
-            field=self.fields[key];value=field.text() if key in COLOR_KEYS else field.value()
-            if value in ('',0):continue
-            if key in {'w','h'} and any(e.get('editor_locked') for e in elements):
+    def apply(self):
+        """Only what the user has written."""
+        elements=self.elements();changes=[]
+        for part in self.properties:
+            if not part.changed() or part.raw() in ('',0):continue
+            if part.key in {'w','h'} and any(e.get('editor_locked') for e in elements):
                 raise ValueError(tr('Hay elementos bloqueados en la selección: desbloquéalos para cambiar su tamaño'))
-            values[key]=int(value) if key=='font_size' else value
-        if values:self.studio.change(lambda:[e.update(values) for e in elements])
+            changes.append((part,part.value(None,self)))
+        if changes:self.studio.change(lambda:[part.put(e,value) for part,value in changes for e in elements])
         else:self.refresh()
-
-
-def allowed_style(e):
-    kind=e['kind']
-    if kind in {'text','button','input','text_list'}:return {'font_size','bold','text_align','color','text_color','border_color'}
-    if kind=='lamp':return {'lamp_colors'}
-    if kind in {'rectangle','ellipse'}:return {'stroke_color','stroke_width','stroke_style','color','filled'}
-    if kind in {'pipe','line','polyline'}:return {'stroke_color','stroke_width','stroke_style'}
-    return set()
 
 
 def copy_style(studio,colors_only=False):
     items=studio.scene.selectedItems()
     if len(items)==1:
-        e=items[0].element;keys=allowed_style(e)
+        e=items[0].element;keys=style_keys(e)
         if colors_only:keys&=COLOR_KEYS|{'lamp_colors'}
         studio.copied_style={key:copy.deepcopy(e[key]) for key in keys if key in e}
 
@@ -112,6 +101,7 @@ def paste_style(studio):
     style=getattr(studio,'copied_style',{})
     def apply():
         for item in studio.scene.selectedItems():
+            allowed=style_keys(item.element)
             for key,value in style.items():
-                if key in allowed_style(item.element):item.element[key]=copy.deepcopy(value)
+                if key in allowed:item.element[key]=copy.deepcopy(value)
     if style:studio.mutate(apply)

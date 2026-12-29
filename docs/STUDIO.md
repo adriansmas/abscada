@@ -19,7 +19,9 @@ Un proyecto vacío muestra **Primeros pasos** sobre el lienzo: conectar, crear u
 
 Lo que escribes en un campo de Studio pasa al proyecto al pulsar **Intro** o al salir del campo; **Esc** lo descarta. Si no es válido (un nombre repetido, un color mal escrito) se queda en su campo y no se pierde.
 
-Mientras quede texto sin confirmar, un aviso en la barra superior dice dónde está y, si se ha rechazado, por qué. Púlsalo para ir al campo. Guardar, abrir Runtime, deshacer, cambiar de sección o de pantalla y las órdenes de los menús confirman antes ese texto. Si no es válido, la acción no se hace y Studio explica el motivo. Al cerrar, abrir otro proyecto o recargar, puedes guardar, descartar o cancelar.
+Mientras quede texto sin confirmar, un aviso en la barra superior dice dónde está y, si se ha rechazado, por qué. Púlsalo para ir al campo. Guardar, abrir Runtime, deshacer, cambiar de sección o de pantalla y las órdenes de los menús confirman antes ese texto. Si no es válido, la acción no se hace y Studio explica el motivo. Al cerrar, abrir otro proyecto o recargar, puedes guardar, descartar o cancelar. Descartar no borra nada hasta que el otro proyecto se abre o la ventana se cierra: si cancelas la elección de archivo, todo sigue como estaba.
+
+Cuando un error impide guardar o abrir Runtime, o lo encuentra **Proyecto → Revisar el proyecto**, Studio explica el motivo y abre después el sitio donde se corrige: el elemento seleccionado en su pantalla, la variable, la conexión, la línea del script o los ajustes.
 
 La pestaña **Forzado** es distinta porque escribe en el proceso en marcha: solo envía el valor al pulsar **Intro** en su celda. Lo que no se ha enviado se conserva marcado «Sin enviar».
 
@@ -42,6 +44,8 @@ Inserta con clic o arrastra una herramienta al lienzo. El inspector muestra las 
 Líneas: clic en origen y destino. Polilíneas y tuberías: clic por vértice; Enter, doble clic o botón derecho termina, Retroceso quita el último punto y Shift restringe a horizontal/vertical. Las tuberías conservan tramos ortogonales y no crean enlaces de proceso.
 
 **Orden**, **Alinear**, **Duplicar**, copiar/pegar y deshacer/rehacer actúan sobre la selección. Con selección múltiple, el inspector muestra las propiedades comunes; un campo vacío no sobrescribe nada hasta que lo editas. Se pueden deshacer los últimos 100 cambios (menos si son muy grandes); deshacer hasta el estado guardado quita el aviso de cambios. **Orden → Copiar formato / Pegar formato** repite un estilo sin tocar variables ni acciones.
+
+Cambiar una propiedad no toca las demás: las que no has escrito siguen con su valor por defecto. Vaciar un color, la ayuda o un umbral lo quita. Al cambiar la acción de un botón desaparecen los datos de la anterior, y si eliges una variable de otro tipo, el valor que se escribe se convierte o pasa al valor inicial de ese tipo.
 
 Los colores son explícitos en cada objeto y estado: `#RRGGBB` o `#AARRGGBB`. No hay paleta compartida; los proyectos antiguos con paleta se convierten a HEX al abrirlos.
 

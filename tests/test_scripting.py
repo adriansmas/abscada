@@ -103,7 +103,7 @@ def test_task_and_screen_event_forms(operational_studio):
     def event():
         from PySide6.QtCore import Qt
         d=QApplication.activeModalWidget();d.fields['on_open'].item(0).setCheckState(Qt.CheckState.Checked);d.accept()
-    QTimer.singleShot(0,event);w.screen_properties.edit_events()
+    QTimer.singleShot(0,event);w.inspector.screen.edit_events()
     assert w.document()['on_open']==['check']
 
 

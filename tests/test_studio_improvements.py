@@ -44,7 +44,7 @@ def test_a_container_can_exist_without_a_screen(studio):
     element = studio.document()["elements"][0]
     assert element["kind"] == "screen_container" and element["screen"] == ""
     studio.project.validate()
-    assert studio.container_screen_field.currentData() == ""
+    assert studio.inspector.element["container_screen"].currentData() == ""
 
 
 def test_file_name_comes_from_the_title(studio):
@@ -126,7 +126,7 @@ def test_screen_open_scripts_without_scripts_points_to_the_scripts_section(studi
     opened = []
     monkeypatch.setattr(QMessageBox, "exec", lambda self: opened.append(self.text()) or 0)
     monkeypatch.setattr(QMessageBox, "clickedButton", lambda self: None)
-    studio.screen_properties.edit_events()
+    studio.inspector.screen.edit_events()
     assert opened and "Scripts" in opened[0]
 
 
@@ -177,13 +177,13 @@ def test_library_objects_can_be_placed_before_their_variables_exist(tmp_path):
         assert any("sin variable asignada" in message for message in issues(project))
         assert len(list(project.elements("main"))) == 1          # expands with nothing assigned
         studio.render_scene([element["id"]])
-        combo = studio.binding_fields["marcha"]
+        combo = studio.inspector.element.properties["bindings"].combos["marcha"]
         assert combo.currentData() == "" and combo.currentText() == "(sin asignar)"
         # the variable is created later and assigned from the properties panel
         studio.mutate(lambda: project.variables.append(dict(name="Marcha", type="bool", initial=False, writable=True)))
         studio.render_scene([element["id"]])
-        studio.binding_fields["marcha"].setCurrentIndex(studio.binding_fields["marcha"].findData("Marcha"))
-        studio.apply_fields()
+        studio.inspector.element.properties["bindings"].combos["marcha"].setCurrentIndex(studio.inspector.element.properties["bindings"].combos["marcha"].findData("Marcha"))
+        studio.inspector.element.apply_now()
         assert studio.document()["elements"][-1]["bindings"] == {"marcha": "Marcha"}
     finally:
         studio.dirty = False

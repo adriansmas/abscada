@@ -3,17 +3,15 @@ from __future__ import annotations
 import copy
 import re
 import uuid
-import shutil
-from pathlib import Path
 from PySide6.QtCore import Qt, QModelIndex, QPersistentModelIndex, QSize, QMimeData, QPointF, QSettings, QTimer
-from PySide6.QtGui import QAction, QDrag, QColor
+from PySide6.QtGui import QAction, QDrag
 from PySide6.QtWidgets import (
-    QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QSplitter,
+    QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QSplitter,
     QListWidget, QListWidgetItem, QStackedWidget,
     QLineEdit, QTableWidget, QTableWidgetItem, QPushButton, QLabel, QComboBox,
-    QPlainTextEdit, QFileDialog, QFormLayout, QDoubleSpinBox, QSpinBox,
-    QScrollArea, QGroupBox, QDialogButtonBox, QCheckBox,
-    QHeaderView, QMessageBox, QTabWidget, QMenu, QToolButton,QSizePolicy,
+    QPlainTextEdit, QFormLayout, QSpinBox,
+    QDialogButtonBox, QCheckBox,
+    QHeaderView, QMessageBox, QTabWidget, QMenu, QToolButton,
 )
 from .project import PRIMITIVES
 from .drafts import Draft, Drafts, NameEntry
@@ -30,12 +28,11 @@ from .theme import STYLE, STUDIO_STYLE, configure_fonts
 from .runtime_window import RuntimeWindow
 from .engineering import OperationalEngineering
 from .drawing import PATH_KINDS, SHAPE_KINDS
-from .graphic_properties import ScreenProperties, DrawingProperties, ColorField
+from .inspector import Inspector
 from .drawing_actions import DrawingActions
-from .text_list_editor import edit_text_list
 from .dialogs import EditorDialog
 from .i18n import tr
-from .project_languages import resolve, default_language
+from .project_languages import default_language
 
 
 def label(text, name="muted"):
@@ -118,7 +115,6 @@ class Toolbox(QListWidget):
 
 
 from . import recording
-from .geometry import MAX_COORDINATE, minimum_size
 from .variable_forms import VariableForms, NEW_ROW, FOLDER_ROW
 from .project_tree import ProjectTree, ProjectTreeActions
 from .clipboard_actions import ClipboardActions
@@ -384,7 +380,7 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         if not hasattr(self, "inspector_action"):
             return
         self.resources_panel.setVisible(self.resources_action.isChecked() and self.active_section in {"screens", "faceplates"})
-        self.inspector_panel.setVisible(self.inspector_action.isChecked())
+        self.inspector.setVisible(self.inspector_action.isChecked())
         self.wide_action.setChecked(not self.resources_action.isChecked() and not self.inspector_action.isChecked())
 
     def widen_canvas(self, wide):
@@ -525,8 +521,8 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         center_layout.addWidget(self.first_steps)
         center_layout.addWidget(self.view, 1)
         splitter.addWidget(center)
-        self.inspector_panel = self.build_inspector()
-        splitter.addWidget(self.inspector_panel)
+        self.inspector = Inspector(self)
+        splitter.addWidget(self.inspector)
         splitter.setChildrenCollapsible(False)
         splitter.setSizes([850, 310])
         # Only while a line / pipe / polyline is being drawn: going back to selection.
@@ -551,234 +547,6 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
             menu.addAction(title, self.guarded(lambda mode=mode: self.align_elements(mode)))
         align.setMenu(menu); tools.insertWidget(3,align)
         self.graphics_page = page
-
-    def build_inspector(self):
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setMinimumWidth(268)
-        scroll.setMaximumWidth(360)
-        inspector = QWidget()
-        inspector.setObjectName("inspector")
-        layout = QVBoxLayout(inspector)
-        layout.setContentsMargins(8, 8, 8, 8)
-        layout.setSpacing(5)
-        self.selection_label = label(tr("PROPIEDADES"), "sectionTitle")
-        layout.addWidget(self.selection_label)
-        self.screen_properties = ScreenProperties(self)
-        layout.addWidget(self.screen_properties)
-        self.drawing_properties = DrawingProperties(self)
-        self.element_draft = draft = Draft(self.drafts, tr("Propiedades del elemento"), self.apply_element)
-        self.inspector_fields = QWidget()
-        body = QVBoxLayout(self.inspector_fields)
-        body.setContentsMargins(0, 0, 0, 0)
-        body.setAlignment(Qt.AlignmentFlag.AlignTop)
-        self.id_field = QLineEdit()
-        identity = QFormLayout()
-        identity.addRow(tr("Nombre"), self.id_field)
-        body.addLayout(identity)
-        draft.watch("id", self.id_field)
-        geometry = QGroupBox(tr("Posición y tamaño"))
-        grid = QGridLayout(geometry)
-        self.property_fields = {}
-        for index, (key, title) in enumerate((("x", "X"), ("y", "Y"), ("w", tr("Ancho")), ("h", tr("Alto")))):
-            field = QDoubleSpinBox()
-            field.setRange(-MAX_COORDINATE, MAX_COORDINATE)   # the size limits depend on the element
-            field.setCorrectionMode(QDoubleSpinBox.CorrectionMode.CorrectToNearestValue)
-            field.setDecimals(1)
-            field.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Fixed)
-            self.property_fields[key] = field
-            grid.addWidget(QLabel(title), index//2, index%2*2)
-            grid.addWidget(field, index//2, index%2*2+1)
-            draft.watch(key, field)
-        body.addWidget(geometry)
-        grid.setColumnStretch(1,1);grid.setColumnStretch(3,1)
-        body.addWidget(self.drawing_properties)
-        self.content_group = QGroupBox(tr("Contenido y variable"))
-        form = QFormLayout(self.content_group)
-        from .project_text_editor import ProjectTextField
-        self.text_field, self.unit_field = ProjectTextField(self), QLineEdit()
-        self.tooltip_field = ProjectTextField(self)
-        draft.watch("tooltip", self.tooltip_field)
-        self.tag_field = QComboBox()
-        self.tag_field.setEditable(True)
-        self.decimals_field = QSpinBox()
-        self.decimals_field.setRange(0, 10)
-        for title, field in ((tr("Texto"), self.text_field), (tr("Variable"), self.tag_field), (tr("Unidad"), self.unit_field), (tr("Decimales"), self.decimals_field)):
-            form.addRow(title, field)
-        form.addRow(tr('Ayuda'), self.tooltip_field)
-        for key, field in (("text", self.text_field), ("unit", self.unit_field), ("decimals", self.decimals_field), ("tag", self.tag_field)):
-            draft.watch(key, field)
-        from .selection_editor import select_tag
-        self.tag_picker_button=button(tr('Seleccionar variable…'),lambda:select_tag(self))
-        form.addRow(self.tag_picker_button)
-        body.addWidget(self.content_group)
-        self.text_list_button = button(tr("Configurar textos…"), lambda: edit_text_list(self))
-        body.addWidget(self.text_list_button)
-        appearance = QGroupBox(tr("Apariencia"))
-        self.appearance_group = appearance
-        form = QFormLayout(appearance)
-        self.font_field = QSpinBox()
-        self.font_field.setRange(8, 72)
-        draft.watch("font_size", self.font_field)
-        form.addRow(tr("Tamaño texto"), self.font_field)
-        self.bold_field = QCheckBox(tr("Negrita")); self.bold_field.clicked.connect(self.auto_apply)
-        self.align_field = QComboBox(); self.align_field.addItems([tr("Izquierda"), tr("Centro"), tr("Derecha")])
-        self.align_field.activated.connect(self.auto_apply)
-        self.text_color_field = ColorField(self.auto_apply, draft, "text_color")
-        self.border_color_field = ColorField(self.auto_apply, draft, "border_color")
-        form.addRow(self.bold_field); form.addRow(tr("Alineación"),self.align_field)
-        form.addRow(tr("Texto"),self.text_color_field); form.addRow(tr("Borde"),self.border_color_field)
-        self.color_field = ColorField(self.auto_apply, draft, "color")
-        form.addRow(tr('Fondo'),self.color_field)
-        body.addWidget(appearance)
-        self.range_group = QGroupBox(tr("Escala"))
-        form = QFormLayout(self.range_group)
-        self.min_field, self.max_field = QDoubleSpinBox(), QDoubleSpinBox()
-        for key, field in (("min", self.min_field), ("max", self.max_field)):
-            field.setRange(-1e9, 1e9)
-            draft.watch(key, field)
-        form.addRow(tr("Mínimo"), self.min_field)
-        form.addRow(tr("Máximo"), self.max_field)
-        from .gauges import STYLES as GAUGE_STYLES
-        self.gauge_style_field = QComboBox()
-        for key, title in GAUGE_STYLES.items():
-            self.gauge_style_field.addItem(title, key)
-        self.gauge_style_field.activated.connect(self.auto_apply)
-        self.warning_field, self.alarm_field = QLineEdit(), QLineEdit()
-        for key, field in (("warning", self.warning_field), ("alarm", self.alarm_field)):
-            field.setPlaceholderText(tr("Sin umbral"))
-            draft.watch(key, field)
-        form.addRow(tr("Estilo"), self.gauge_style_field)
-        form.addRow(tr("Aviso desde"), self.warning_field)
-        form.addRow(tr("Alarma desde"), self.alarm_field)
-        body.addWidget(self.range_group)
-        self.action_group = QGroupBox(tr("Acción de operación"))
-        form = QFormLayout(self.action_group)
-        self.action_field = QComboBox()
-        self.action_field.addItem(tr("Alternar marcha / paro"), "toggle")
-        self.action_field.addItem(tr("Escribir valor"), "set")
-        self.action_field.addItem(tr("Abrir pantalla"), "screen")
-        self.action_field.addItem(tr("Abrir emergente"), "popup")
-        self.action_field.addItem(tr("Abrir objeto de librería emergente"), "faceplate_popup")
-        self.action_field.addItem(tr("Cerrar emergente"), "close_popup")
-        self.action_field.addItem(tr("Ejecutar script"), "script")
-        self.action_field.addItem(tr('Cambiar idioma'), 'set_language')
-        self.language_target_field = QComboBox()
-        self.language_target_field.addItems(self.project.manifest.get('languages', ['es']))
-        self.language_target_field.activated.connect(self.auto_apply)
-        form.addRow(tr('Idioma'), self.language_target_field)
-        self.action_field.addItem(tr("Pulsador momentáneo (1 / 0)"), "momentary")
-        self.action_field.addItem(tr("Escribir al pulsar y soltar"), "press_release")
-        self.action_field.addItem(tr("Lista de acciones"), "sequence")
-        self.action_field.activated.connect(self.auto_apply)
-        self.value_field = QLineEdit()
-        draft.watch("value", self.value_field)
-        form.addRow(tr("Acción"), self.action_field)
-        self.sequence_summary = QLabel(); self.sequence_summary.setWordWrap(True)
-        form.addRow(self.sequence_summary)
-        self.sequence_button = QPushButton(tr("Editar acciones…"))
-        self.sequence_button.clicked.connect(self.edit_button_actions)
-        form.addRow(self.sequence_button)
-        form.addRow(tr("Valor"), self.value_field)
-        self.press_value_field=QLineEdit();self.release_value_field=QLineEdit()
-        for key,title,field in [('press_value',tr('Al pulsar'),self.press_value_field),('release_value',tr('Al soltar'),self.release_value_field)]:
-            draft.watch(key,field);form.addRow(title,field)
-        self.screen_field = QComboBox()
-        self.screen_field.activated.connect(self.auto_apply)
-        form.addRow(tr("Pantalla"), self.screen_field)
-        self.script_field = QComboBox()
-        self.script_field.activated.connect(self.auto_apply)
-        form.addRow(tr("Script"), self.script_field)
-        self.popup_template_field = QComboBox()
-        self.popup_template_field.activated.connect(self.auto_apply)
-        form.addRow(tr("Objeto"), self.popup_template_field)
-        self.popup_bindings = QWidget()
-        self.popup_binding_form = QFormLayout(self.popup_bindings)
-        self.popup_binding_form.setContentsMargins(0, 0, 0, 0)
-        self.popup_binding_fields = {}
-        form.addRow(self.popup_bindings)
-        self.popup_variants = button(tr("Alternativas según condiciones…"), self.edit_popup_variants)
-        self.popup_variants.setToolTip(tr("Abrir otro objeto cuando se cumpla una condición; si no se cumple ninguna, el de arriba"))
-        form.addRow(self.popup_variants)
-        self.popup_title_field = ProjectTextField(self)
-        self.popup_title_field.setPlaceholderText(tr("Automático: objeto · equipo"))
-        draft.watch("popup_title", self.popup_title_field)
-        form.addRow(tr("Título"), self.popup_title_field)
-        self.popup_modal = QCheckBox(tr("Bloquear la ventana principal"))
-        self.popup_modal.clicked.connect(self.auto_apply)
-        form.addRow(self.popup_modal)
-        self.popup_monitor = QComboBox()
-        self.popup_monitor.addItem(tr("Junto a la ventana que la abre"), 0)
-        from .operation_windows import MAX_MONITORS
-        for number in range(1, MAX_MONITORS + 1):
-            self.popup_monitor.addItem(tr("Monitor {number}", number=number), number)
-        self.popup_monitor.activated.connect(self.auto_apply)
-        form.addRow(tr("Monitor"), self.popup_monitor)
-        self.popup_mode = QComboBox()
-        from .display_editor import MODE_TITLES
-        for key, title in MODE_TITLES:
-            self.popup_mode.addItem(title, key)
-        self.popup_mode.activated.connect(self.auto_apply)
-        form.addRow(tr("Modo"), self.popup_mode)
-        self.popup_on_top = QCheckBox(tr("Siempre encima de otras aplicaciones"))
-        self.popup_on_top.clicked.connect(self.auto_apply)
-        form.addRow(self.popup_on_top)
-        self.target_container_field = QComboBox()
-        self.target_container_field.activated.connect(self.auto_apply)
-        form.addRow(tr("Abrir en"), self.target_container_field)
-        body.insertWidget(body.indexOf(appearance),self.action_group)
-        self.container_group = QGroupBox(tr("Contenedor de pantalla"))
-        container_form = QFormLayout(self.container_group)
-        self.container_screen_field = QComboBox()
-        self.container_screen_field.activated.connect(self.auto_apply)
-        container_form.addRow(tr("Pantalla inicial"), self.container_screen_field)
-        body.addWidget(self.container_group)
-        self.image_group = QGroupBox(tr("Archivo de imagen"))
-        image_layout = QVBoxLayout(self.image_group)
-        self.image_label = label(tr("Sin archivo"))
-        self.image_label.setWordWrap(True)
-        image_layout.addWidget(self.image_label)
-        image_layout.addWidget(button(tr("Elegir imagen…"), self.choose_image))
-        body.addWidget(self.image_group)
-        self.binding_group = QGroupBox(tr("Parámetros del objeto de librería"))
-        self.binding_form = QFormLayout(self.binding_group)
-        self.binding_fields = {}
-        body.addWidget(self.binding_group)
-        self.viewer_group = QGroupBox(tr("Visor"))
-        viewer_form = QVBoxLayout(self.viewer_group)
-        self.viewer_summary = label("")
-        self.viewer_summary.setWordWrap(True)
-        viewer_form.addWidget(self.viewer_summary)
-        self.viewer_button = button(tr("Configurar…"), self.configure_viewer)
-        viewer_form.addWidget(self.viewer_button)
-        body.addWidget(self.viewer_group)
-        # Typed fields apply through their draft, lists and boxes at once (auto_apply): there is no «Aplicar» button.
-        from .dynamic_editor import edit_dynamics
-        dynamic = button(tr('Propiedades dinámicas…'), lambda: edit_dynamics(self))
-        dynamic.setToolTip(tr("Cambiar color, visibilidad, habilitación o texto según el valor de las variables"))
-        body.insertWidget(body.indexOf(appearance), dynamic)
-        advanced = QToolButton(); advanced.setText(tr("Avanzado")); advanced.setObjectName("linkButton")
-        advanced.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        advanced_menu = QMenu(advanced)
-        advanced_menu.addAction(tr("Editar el elemento como JSON…"), self.guarded(self.edit_selected_json))
-        advanced.setMenu(advanced_menu)
-        body.addWidget(advanced, 0, Qt.AlignmentFlag.AlignRight)
-        from .selection_editor import CommonProperties
-        self.common_properties=CommonProperties(self);self.common_properties.hide()
-        layout.addWidget(self.common_properties)
-        layout.addWidget(self.inspector_fields)
-        layout.addStretch()
-
-        self.inspector_fields.hide()
-        # Long combo items and wide numeric ranges must not force a horizontal scrollbar
-        # (fonts are wider on Linux): let those fields shrink to the panel width.
-        for combo in inspector.findChildren(QComboBox):
-            combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-            combo.setMinimumContentsLength(8)
-        for spin in inspector.findChildren(QDoubleSpinBox) + inspector.findChildren(QSpinBox):
-            spin.setMinimumWidth(64)
-        scroll.setWidget(inspector)
-        return scroll
 
     def build_variables(self):
         page = QWidget()
@@ -941,166 +709,9 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         self.show_properties()
 
     def show_properties(self):
-        if not hasattr(self, "inspector_fields"):
-            return
-        items = self.scene.selectedItems()
-        self.screen_properties.setVisible(not items)
-        self.screen_properties.refresh() if not items else self.screen_properties.draft.close()
-        self.sync_layer_selection()
-        self.common_properties.setVisible(len(items)>1)
-        self.common_properties.refresh() if len(items)>1 else self.common_properties.draft.close()
-        self.inspector_fields.setVisible(len(items) == 1)
-        self.inspector_fields.setEnabled(len(items) == 1)
-        self.selection_label.setText((tr("PROPIEDADES DE PANTALLA") if self.document_kind == "screens" else tr("PROPIEDADES DEL OBJETO DE LIBRERÍA")) if not items else tr("{count} ELEMENTOS", count=len(items)) if len(items) > 1 else TOOL_NAMES[items[0].element["kind"]].upper())
-        if len(items)!=1:
-            self.element_draft.close(); self.drawing_properties.close()
-            return
-        e = items[0].element
-        self.element_draft.reload((self.document_kind, self.document_name, e["id"], self.editing_language),
-                                  lambda: self.load_element(e))
-
-    def load_element(self, e):
-        """Fill the inspector with an element."""
-        self.id_field.setText(e["id"])
-        least = dict(zip(("w", "h"), minimum_size(e["kind"])))
-        for key, field in self.property_fields.items():
-            field.setMinimum(min(least[key], e[key]) if key in least else -MAX_COORDINATE)
-            field.setToolTip(tr("Mínimo {value}", value=least[key]) if key in least else "")
-            field.setValue(e[key])
-        self.text_field.set_value(e.get("text", ""))
-        self.tooltip_field.set_value(e.get('tooltip', ''))
-        self.tag_field.clear()
-        from .selection_editor import available_tags
-        from .dynamics import compatible
-        self.tag_field.addItems(['']+[name for name,tag in available_tags(self).items() if compatible(e,tag)])
-
-        self.tag_field.setCurrentText(e.get("tag", ""))
-        self.unit_field.setText(e.get("unit", ""))
-        self.decimals_field.setValue(e.get("decimals", 2))
-        self.font_field.setValue(e.get("font_size", 15))
-        self.bold_field.setChecked(e.get("bold", False))
-        self.align_field.setCurrentIndex({"left":0,"center":1,"right":2}[e.get("text_align","center")])
-        self._display_text_color = e.get("text_color", "#f8fafc" if QColor(e.get("color", "#f1f5f9")).lightness()<110 else "#273b53")
-        self.text_color_field.setText(self._display_text_color)
-        self.border_color_field.setText(e.get("border_color", "#ccd7e3"))
-        self.color_field.setText(e.get("color", ""))
-        self.min_field.setValue(e.get("min", 0))
-        self.max_field.setValue(e.get("max", 100))
-        self.gauge_style_field.setCurrentIndex(max(0, self.gauge_style_field.findData(e.get("gauge_style", "dial"))))
-        self.warning_field.setText(f'{e["warning"]:g}' if "warning" in e else "")
-        self.alarm_field.setText(f'{e["alarm"]:g}' if "alarm" in e else "")
-        for field in (self.gauge_style_field, self.warning_field, self.alarm_field):
-            self.range_group.layout().setRowVisible(field, e["kind"] == "gauge")
-        self.action_field.setCurrentIndex(max(0, self.action_field.findData(e.get("action", "toggle"))))
-        self.screen_field.clear(); self.screen_field.addItems(list(self.project.screens))
-        self.screen_field.setCurrentText(e.get("screen", self.document_name))
-        self.screen_field.setEnabled(e.get("action") in {"screen", "popup"})
-        opens_window = e.get("action") in {"popup", "faceplate_popup"}
-        self.popup_modal.setVisible(opens_window)
-        self.popup_modal.setChecked(e.get("modal", False))
-        window = e.get("window", {})
-        self.popup_monitor.setCurrentIndex(max(0, self.popup_monitor.findData(window.get("monitor", 0))))
-        self.popup_on_top.setChecked(window.get("on_top", False))
-        self.popup_mode.setCurrentIndex(max(0, self.popup_mode.findData(window.get("mode", "normal"))))
-        for widget in (self.popup_monitor, self.popup_mode, self.popup_on_top):
-            self.action_group.layout().setRowVisible(widget, opens_window)
-        self.refresh_popup_faceplate(e)
-        self.target_container_field.clear()
-        self.target_container_field.addItem(tr("Zona actual"), "")
-        self.target_container_field.addItem(tr("Ventana completa"), "__window__")
-        from .screen_layouts import containers
-        for name in sorted({c['id'] for doc in self.project.screens.values() for c in containers(doc)}):
-            self.target_container_field.addItem(name, name)
-        self.target_container_field.setCurrentIndex(max(0, self.target_container_field.findData(e.get('target_container', ''))))
-        self.action_group.layout().setRowVisible(self.target_container_field, e.get('action') == 'screen')
-        self.container_group.setVisible(e['kind'] == 'screen_container')
-        self.container_screen_field.clear()
-        self.container_screen_field.addItem(tr('(sin pantalla)'), '')
-        for name, doc in self.project.screens.items():
-            if name != self.document_name and not containers(doc):
-                self.container_screen_field.addItem(name, name)
-        self.container_screen_field.setCurrentIndex(max(0, self.container_screen_field.findData(e.get('screen', ''))))
-        from .script_tree import choices as script_choices
-        self.script_field.clear()
-        for name, text in script_choices(self.project): self.script_field.addItem(text, name)
-        self.script_field.setCurrentIndex(max(0, self.script_field.findData(e.get('script', ''))))
-        self.action_group.layout().setRowVisible(self.script_field, e.get('action') == 'script')
-        self.action_group.layout().setRowVisible(self.screen_field, e.get('action') in {'screen','popup'})
-        self.action_group.layout().setRowVisible(self.value_field, e.get('action') == 'set')
-        for key,field in [('press_value',self.press_value_field),('release_value',self.release_value_field)]:
-            field.setText(str(e.get(key,'')));self.action_group.layout().setRowVisible(field,e.get('action')=='press_release')
-        self.language_target_field.clear()
-        self.language_target_field.addItems(self.project.manifest.get('languages', ['es']))
-        self.language_target_field.setCurrentText(e.get('language', self.editing_language))
-        self.action_group.layout().setRowVisible(self.language_target_field, e.get('action') == 'set_language')
-        self.value_field.setText(str(e.get("value", "")))
-        self.value_field.setEnabled(e.get("action") == "set")
-        from .button_actions import label as action_label
-        sequence = e.get("action") == "sequence"
-        self.sequence_summary.setText("\n".join(f"{n}. {action_label(step)}" for n, step in enumerate(e.get("actions", []), 1))
-                                      or tr("Sin acciones"))
-        for widget in (self.sequence_summary, self.sequence_button):
-            self.action_group.layout().setRowVisible(widget, sequence)
-        self.content_group.setVisible(e["kind"] not in {"screen_container", "faceplate", "trend", "alarm_view"} | PATH_KINDS | SHAPE_KINDS)
-        self.text_list_button.setVisible(e["kind"] == "text_list")
-        for field,kinds in [(self.text_field,{'text','input','button','gauge'}),(self.unit_field,{'text','input','gauge'}),(self.decimals_field,{'text','input','gauge'})]:
-            self.content_group.layout().setRowVisible(field,e['kind'] in kinds)
-        show_tag=e['kind'] in {'text','input','lamp','bar','gauge','text_list'} or (e['kind']=='button' and e.get('action','toggle') in {'toggle','set','momentary','press_release'})
-        self.content_group.layout().setRowVisible(self.tag_field,show_tag)
-        self.tag_picker_button.setVisible(show_tag)
-        self.appearance_group.setVisible(e["kind"] in {"text","button","input","text_list","gauge"} | SHAPE_KINDS)
-        for widget in (self.font_field,self.bold_field,self.align_field,self.text_color_field,self.border_color_field):
-            visible = e["kind"] in {"text","button","input","text_list"}
-            widget.setVisible(visible)
-            title = self.appearance_group.layout().labelForField(widget)
-            if title: title.setVisible(visible)
-        self.drawing_properties.setVisible(e["kind"] in PATH_KINDS | SHAPE_KINDS)
-        if e["kind"] in PATH_KINDS | SHAPE_KINDS:
-            self.drawing_properties.refresh(e)
-        else:
-            self.drawing_properties.close()
-        self.viewer_group.setVisible(e["kind"] in {"trend", "alarm_view"})
-        if e["kind"] == "trend":
-            trend = self.project.trends.get(e.get("view"), {})
-            self.viewer_group.setTitle(tr("Gráfica"))
-            self.viewer_summary.setText(tr("{get}\n{len} curvas · {len2} ejes · ventana {get2} s", get=resolve(trend.get('title', ''), self.editing_language, default_language(self.project)), len=len(trend.get('curves', [])), len2=len(trend.get('axes', [])), get2=trend.get('window_seconds', 600)))
-            self.viewer_button.setText(tr("Configurar gráfica…"))
-        elif e["kind"] == "alarm_view":
-            view = self.project.alarm_views.get(e.get("view"), {})
-            self.viewer_group.setTitle(tr("Visor de alarmas"))
-            self.viewer_summary.setText(resolve(view.get('title', ''), self.editing_language, default_language(self.project)))
-            self.viewer_button.setText(tr("Configurar visor…"))
-        self.range_group.setVisible(e["kind"] in {"bar", "gauge"})
-        self.action_group.setVisible(e["kind"] == "button")
-        self.image_group.setVisible(e["kind"] == "image")
-        self.image_label.setText(e.get("source", tr("Sin archivo")))
-        self.binding_group.setVisible(e["kind"] == "faceplate")
-        focused = self.focused_parameter(getattr(self, "binding_fields", {}))
-        while self.binding_form.count():
-            entry = self.binding_form.takeAt(0)
-            if entry.widget():
-                entry.widget().deleteLater()
-        self.element_draft.forget(*[("binding", parameter) for parameter in self.binding_fields])
-        self.binding_fields = {}
-        if e["kind"] == "faceplate":
-            from .popup_variants_editor import binding_combo
-            for parameter, kind in self.project.faceplates[e["template"]].get("parameters", {}).items():
-                combo = binding_combo(self, e["template"], parameter, kind, e["bindings"][parameter])
-                self.binding_fields[parameter] = self.element_draft.watch(("binding", parameter), combo)
-                self.binding_form.addRow(parameter, combo)
-            self.restore_parameter_focus(self.binding_fields, focused)
-
-    @staticmethod
-    def focused_parameter(fields):
-        """The parameter whose list has the keyboard focus (Tab may have just moved to it)."""
-        return next((name for name, combo in fields.items()
-                     if combo.hasFocus() or (combo.lineEdit() is not None and combo.lineEdit().hasFocus())), None)
-
-    @staticmethod
-    def restore_parameter_focus(fields, parameter):
-        # The lists are rebuilt after each change; the focus stays on the same parameter.
-        if parameter in fields:
-            fields[parameter].setFocus()
+        if hasattr(self, "inspector"):
+            self.sync_layer_selection()
+            self.inspector.refresh()
 
     def document_references(self):
         """``$`` references of the object being edited, with their kinds; none on a screen."""
@@ -1126,248 +737,6 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         else:
             options = [path for path, own in self.index.composites().items() if compatible(types, own, kind)]
         return ["$" + name for name, own in self.document_references().items() if compatible(types, own, kind)] + options
-
-    def refresh_popup_faceplate(self, e):
-        visible = e.get("action") == "faceplate_popup"
-        layout = self.action_group.layout()
-        for widget in (self.popup_template_field, self.popup_bindings, self.popup_title_field, self.popup_variants):
-            layout.setRowVisible(widget, visible)
-        count = len(e.get("variants", []))
-        self.popup_variants.setText(tr("Alternativas según condiciones ({count})…", count=count) if count else tr("Alternativas según condiciones…"))
-        self.popup_template_field.clear()
-        self.popup_template_field.addItems(list(self.project.faceplates))
-        self.popup_template_field.setCurrentText(e.get("template", ""))
-        self.popup_title_field.set_value(e.get("title", ""))
-        focused = self.focused_parameter(getattr(self, "popup_binding_fields", {}))
-        while self.popup_binding_form.count():
-            entry = self.popup_binding_form.takeAt(0)
-            if entry.widget():
-                entry.widget().deleteLater()
-        self.element_draft.forget(*[("popup", parameter) for parameter in self.popup_binding_fields])
-        self.popup_binding_fields = {}
-        template = e.get("template")
-        if not visible or template not in self.project.faceplates:
-            return
-        from .popup_variants_editor import binding_combo
-        for parameter, kind in self.project.faceplates[template].get("parameters", {}).items():
-            combo = binding_combo(self, template, parameter, kind, e.get("bindings", {}).get(parameter, ""))
-            self.popup_binding_fields[parameter] = self.element_draft.watch(("popup", parameter), combo)
-            self.popup_binding_form.addRow(parameter, combo)
-        self.restore_parameter_focus(self.popup_binding_fields, focused)
-
-    def edit_popup_variants(self):
-        selected = self.scene.selectedItems()
-        if len(selected) == 1 and selected[0].element.get("action") == "faceplate_popup":
-            from .popup_variants_editor import edit_variants
-            edit_variants(self, selected[0].element)
-
-    def edit_button_actions(self):
-        selected = self.scene.selectedItems()
-        if len(selected) != 1 or selected[0].element.get("action") != "sequence":
-            return
-        from .button_actions_editor import ButtonActionsDialog
-        element = selected[0].element
-        dialog = ButtonActionsDialog(self, element)
-        if dialog.exec():
-            steps = dialog.result_steps()
-            if steps != element.get("actions"):
-                index = self.document()["elements"].index(element)
-                updated = dict(copy.deepcopy(element), actions=steps)
-                self.mutate(lambda: self.document()["elements"].__setitem__(index, updated), selected_ids=[element["id"]])
-
-    def popup_faceplate_fields(self, e, previous):
-        template = self.popup_template_field.currentText()
-        if template not in self.project.faceplates:
-            raise ValueError(tr("Crea primero un objeto de librería para abrirlo en una ventana"))
-        same = template == previous.get("template")
-        bindings = {}
-        for parameter, kind in self.project.faceplates[template].get("parameters", {}).items():
-            combo = self.popup_binding_fields.get(parameter) if same else None
-            from .popup_variants_editor import combo_value
-            value = combo_value(combo) if combo else ""
-            if not value:
-                # New template: forward a parameter with the same name, else the first match.
-                options = self.popup_binding_options(template, parameter, kind)
-                value = "$" + parameter if "$" + parameter in options else ""
-            bindings[parameter] = value
-        e.update(template=template, bindings=bindings)
-        title = self.popup_title_field.text().strip()
-        if title or isinstance(self.popup_title_field.original, dict):
-            e["title"] = self.popup_title_field.translated_value()
-        else:
-            e.pop("title", None)
-        e.pop("tag", None); e.pop("screen", None)
-
-    def auto_apply(self, *args):
-        if not self.element_draft.loading:
-            self.apply_fields()
-
-    def apply_fields(self):
-        """Apply the inspector now. If it is refused, lists and boxes go back to the element and
-        the typed text stays to be corrected."""
-        if not self.drafts.finish(self.element_draft, explain=True, force=True):
-            self.show_properties()
-
-    def apply_element(self):
-        """The inspector's fields to the selected element; raises if something is not valid."""
-        selected = self.scene.selectedItems()
-        if len(selected) != 1:
-            return
-        previous = selected[0].element
-        e = copy.deepcopy(previous)
-        tooltip = self.tooltip_field.translated_value()
-        if tooltip:
-            e['tooltip'] = tooltip
-        else:
-            e.pop('tooltip', None)
-        e.update({key: field.value() for key, field in self.property_fields.items()})
-        e.update(id=self.id_field.text().strip())
-        if e["kind"] in {"text","button","input","text_list"}:
-            e.update(text=self.text_field.translated_value(),font_size=self.font_field.value())
-            e.update(bold=self.bold_field.isChecked(),text_align=["left","center","right"][self.align_field.currentIndex()],
-                text_color=self.text_color_field.text(),border_color=self.border_color_field.text())
-            if not QColor(e["text_color"]).isValid() or not QColor(e["border_color"]).isValid():
-                raise ValueError(tr("Color inválido"))
-            if "text_color" not in previous and e["text_color"] == self._display_text_color:
-                e.pop("text_color")
-        color = self.color_field.text().strip()
-        if color and not QColor(color).isValid():
-            raise ValueError(tr("Color inválido; usa un valor como #147d75"))
-        if color:
-            e["color"] = color
-        else:
-            e.pop("color", None)
-        if e["kind"] == "faceplate":
-            from .popup_variants_editor import combo_value
-            e["bindings"] = {p: combo_value(combo) for p, combo in self.binding_fields.items()}
-        else:
-            if self.tag_field.currentText().strip():
-                e["tag"] = self.tag_field.currentText().strip()
-            else:
-                e.pop("tag", None)
-            if e["kind"] in {"text", "input"}:
-                e.update(unit=self.unit_field.text(), decimals=self.decimals_field.value())
-        if e['kind'] == 'screen_container':
-            e['screen'] = self.container_screen_field.currentData() or ''
-            e.pop('tag', None)
-        if e["kind"] == "bar":
-            e.update(min=self.min_field.value(), max=self.max_field.value())
-        if e["kind"] == "gauge":
-            e.update(min=self.min_field.value(), max=self.max_field.value(), text=self.text_field.translated_value(),
-                     unit=self.unit_field.text(), decimals=self.decimals_field.value(),
-                     gauge_style=self.gauge_style_field.currentData())
-            for key, field in (("warning", self.warning_field), ("alarm", self.alarm_field)):
-                raw = field.text().strip().replace(",", ".")
-                if not raw:
-                    e.pop(key, None)
-                    continue
-                try:
-                    e[key] = float(raw)
-                except ValueError:
-                    raise ValueError(tr("Umbral inválido: escribe un número o déjalo vacío")) from None
-        if e["kind"] == "button" and self.action_field.currentData() == "sequence":
-            # Each action names its own variable and target; the first one is the previous single action.
-            if previous.get("action") != "sequence":
-                from .button_actions_editor import seed
-                e["actions"] = seed(previous)
-            for key in ("tag", "value", "script", "language", "screen", "target_container", "modal", "window",
-                        "template", "bindings", "title", "variants", "press_value", "release_value"):
-                e.pop(key, None)
-            e["action"] = "sequence"
-        elif e["kind"] == "button":
-            e.pop("actions", None)
-            e["action"] = self.action_field.currentData()
-            if e['action'] == 'set_language':
-                e['language'] = self.language_target_field.currentText()
-                e.pop('tag', None)
-            else:
-                e.pop('language', None)
-            tag = e.get('tag', '')
-            from .dynamic_editor import reference_kind, available_tags
-            kind = reference_kind(self, available_tags(self), tag)
-            if e['action'] == 'toggle' and kind and kind != 'bool' and tag != previous.get('tag', ''):
-                e['action'] = 'set'
-            if e['action'] == 'screen':
-                e['target_container'] = self.target_container_field.currentData() or ''
-            else:
-                e.pop('target_container', None)
-            if e["action"] in {"screen", "popup"}:
-                e["screen"] = self.screen_field.currentText()
-                e.pop("tag", None)
-            if e["action"] in {"popup", "faceplate_popup"}:
-                e["modal"] = self.popup_modal.isChecked()
-                window = {}
-                if self.popup_monitor.currentData():
-                    window["monitor"] = self.popup_monitor.currentData()
-                if self.popup_mode.currentData() != "normal":
-                    window["mode"] = self.popup_mode.currentData()
-                if self.popup_on_top.isChecked():
-                    window["on_top"] = True
-                if window:
-                    e["window"] = window
-                else:
-                    e.pop("window", None)
-            else:
-                e.pop("modal", None); e.pop("window", None)
-            if e["action"] == "faceplate_popup":
-                self.popup_faceplate_fields(e, previous)
-            else:
-                for key in ("template", "bindings", "title", "variants"):
-                    e.pop(key, None)
-            if e['action'] == 'script':
-                e['script'] = self.script_field.currentData() or ''
-                e.pop('tag', None); e.pop('screen', None)
-            else:
-                e.pop('script', None)
-            if e["action"] == "close_popup":
-                e.pop("tag", None)
-                e.pop("screen", None)
-            if e['action']=='press_release':
-                from .value_editor import engineering_value
-                for key,field,default in [('press_value',self.press_value_field,True if kind=='bool' else 1),('release_value',self.release_value_field,False if kind=='bool' else 0)]:
-                    raw=field.text() or ('' if kind=='string' else str(default))
-                    e[key]=engineering_value(raw,kind or 'string')
-            if e["action"] == "set":
-                raw_value = self.value_field.text()
-                if not raw_value and previous.get("action", "toggle") != "set":
-                    raw_value = {"bool": False, "int": 0, "float": 0.0, "string": ""}.get(kind, "")
-                from .value_editor import engineering_value
-                e["value"] = engineering_value(raw_value, kind or "string")
-        if e != previous:
-            index = self.document()["elements"].index(previous)
-            self.change(lambda: self.document()["elements"].__setitem__(index, e), selected_ids=[e["id"]])
-
-    def choose_image(self):
-        selected = self.scene.selectedItems()
-        if len(selected) != 1:
-            return
-        filename, _ = QFileDialog.getOpenFileName(self, tr("Seleccionar imagen"), "", tr("Imágenes (*.png *.jpg *.jpeg *.bmp *.svg)"))
-        if filename:
-            try:
-                source = Path(filename).resolve()
-                if not source.is_relative_to(self.project.root):
-                    assets = self.project.root / "assets"
-                    assets.mkdir(exist_ok=True)
-                    target = assets / source.name
-                    if target.exists():
-                        target = assets / f"{source.stem}_{uuid.uuid4().hex[:6]}{source.suffix}"
-                    shutil.copy2(source, target)
-                    source = target
-                e = selected[0].element
-                self.mutate(lambda: e.__setitem__("source", source.relative_to(self.project.root).as_posix()))
-            except OSError as exc:
-                self.error(exc)
-
-    def edit_selected_json(self):
-        selected = self.scene.selectedItems()
-        if len(selected) == 1:
-            try:
-                index = self.document()["elements"].index(selected[0].element)
-                data = self.json_dialog(tr("Propiedades avanzadas"), selected[0].element)
-                if data is not None:
-                    self.mutate(lambda: self.document()["elements"].__setitem__(index, data), selected_ids=[data["id"]])
-            except Exception as exc:
-                self.error(exc)
 
     def editable(self):
         return True

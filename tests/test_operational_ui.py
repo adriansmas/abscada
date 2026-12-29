@@ -90,7 +90,7 @@ def test_trend_is_configured_from_its_control(operational_studio):
     window.configure_viewer()
     trend = window.project.trends[view]
     assert trend["title"] == "Nivel del depósito" and trend["curves"][0]["color"] == "#123456"
-    assert "Nivel del depósito" in window.viewer_summary.text()
+    assert "Nivel del depósito" in window.inspector.element["view"].text()
     # Each control owns its configuration: a copy gets its own one, deleting removes it.
     window.duplicate_element()
     copy_view = window.scene.selectedItems()[0].element["view"]

@@ -1,9 +1,9 @@
 """Contextual inspectors for documents and editable vector drawings."""
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QFormLayout, QHBoxLayout,
-    QGroupBox, QLineEdit, QSpinBox, QDoubleSpinBox, QCheckBox, QPushButton,
-    QComboBox, QColorDialog, QTableWidget, QTableWidgetItem, QHeaderView, QLabel, QMessageBox)
-from .drawing import PATH_KINDS, SHAPE_KINDS, world_points, set_points
+    QGroupBox, QLineEdit, QSpinBox, QCheckBox, QPushButton,
+    QColorDialog, QTableWidget, QTableWidgetItem, QHeaderView, QLabel, QMessageBox)
+from .drawing import PATH_KINDS, world_points, set_points
 from .drafts import CellDraft, Draft
 from .geometry import MAX_COORDINATE
 from .i18n import tr
@@ -133,63 +133,41 @@ class ScreenProperties(QWidget):
             self.host.change(lambda: self.host.document().update(update), selected_ids=[])
 
 
-class DrawingProperties(QGroupBox):
+class PathPoints(QGroupBox):
+    """The points of a line, a polyline or a pipe, one row each."""
     def __init__(self, host):
-        super().__init__(tr("Trazo")); self.host = host
-        self.point_draft = Draft(host.drafts, tr("Puntos del trazado"), self.apply_point)
-        self.draft = Draft(host.drafts, tr("Trazo"), self.apply_fields)
-        layout = QVBoxLayout(self); form = QFormLayout(); self.form=form
-        self.color = ColorField(self.apply, self.draft, "color")
-        self.width = QDoubleSpinBox(); self.width.setRange(1,100); self.width.setDecimals(1); self.draft.watch("width", self.width)
-        self.style = QComboBox()
-        for title, key in ((tr("Continuo"),"solid"),(tr("Discontinuo"),"dash"),(tr("Punteado"),"dot")):
-            self.style.addItem(title,key)
-        self.style.activated.connect(self.apply)
-        self.arrows = QComboBox()
-        for title, key in ((tr("Sin flechas"),"none"),(tr("Al inicio"),"start"),(tr("Al final"),"end"),(tr("Ambos"),"both")):
-            self.arrows.addItem(title,key)
-        self.arrows.activated.connect(self.apply)
-        self.filled = QCheckBox(tr("Relleno")); self.filled.clicked.connect(self.apply)
-        for title, field in ((tr("Color"), self.color),(tr("Grosor"),self.width),(tr("Estilo"),self.style),(tr("Extremos"),self.arrows)):
-            form.addRow(title,field)
-        form.addRow(self.filled); layout.addLayout(form)
+        super().__init__(tr("Puntos del trazado")); self.host = host
+        self.draft = Draft(host.drafts, tr("Puntos del trazado"), self.apply_point)
+        layout = QVBoxLayout(self)
         self.points = QTableWidget(0,2); self.points.setHorizontalHeaderLabels([tr("X"), tr("Y")])
         self.points.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.points.setMaximumHeight(160)
-        self.cell_editor = CellDraft(self.points, self.point_draft)
+        self.cell_editor = CellDraft(self.points, self.draft)
         layout.addWidget(self.points)
-        self.point_buttons = QWidget(); row = QHBoxLayout(self.point_buttons); row.setContentsMargins(0,0,0,0)
+        row = QHBoxLayout(); layout.addLayout(row)
         for text, callback in ((tr("+ Punto"),self.add_point),("− Punto",self.remove_point),(tr("Invertir"),self.reverse)):
             button = QPushButton(text); button.clicked.connect(callback); row.addWidget(button)
-        layout.addWidget(self.point_buttons)
 
     def selected(self):
         items = self.host.scene.selectedItems()
         return items[0].element if len(items)==1 else None
 
     def close(self):
-        self.point_draft.close(); self.draft.close()
+        self.draft.close()
         self.cell_editor.close()
 
     def refresh(self, element):
+        self.setVisible(element["kind"] in PATH_KINDS)
+        if element["kind"] not in PATH_KINDS:
+            self.close()
+            return
         identity = (self.host.document_kind, self.host.document_name, element["id"])
-        if identity != self.point_draft.identity and not self.point_draft.pending:
+        if identity != self.draft.identity and not self.draft.pending:
             self.cell_editor.close()
-        self.draft.reload(identity, lambda: self.load(element))
-        self.point_draft.reload(identity, lambda: self.load_points(element))
-
-    def load(self, element):
-        self.color.setText(element.get("stroke_color", "#75879a" if element["kind"] == "pipe" else "#334155"))
-        self.width.setValue(element.get("stroke_width",12 if element["kind"]=="pipe" else 2))
-        self.style.setCurrentIndex(self.style.findData(element.get("stroke_style","solid")))
-        self.arrows.setCurrentIndex(self.arrows.findData(element.get("arrows","none")))
-        self.filled.setChecked(element.get("filled", True)); self.filled.setVisible(element["kind"] in SHAPE_KINDS)
-        path = element["kind"] in PATH_KINDS
-        self.form.setRowVisible(self.arrows,path)
-        self.points.setVisible(path); self.point_buttons.setVisible(path)
+        self.draft.reload(identity, lambda: self.load_points(element))
 
     def load_points(self, element):
-        points = world_points(element) if element["kind"] in PATH_KINDS else []
+        points = world_points(element)
         self.points.setRowCount(len(points))
         for row, point in enumerate(points):
             for col, val in enumerate(point):
@@ -199,18 +177,6 @@ class DrawingProperties(QGroupBox):
                     self.points.setItem(row, col, QTableWidgetItem(text))
                 elif item.text() != text:
                     item.setText(text)
-
-    def apply(self, *args):
-        if not self.host.drafts.finish(self.draft, explain=True, force=True):
-            element = self.selected()
-            if element:
-                self.refresh(element)
-
-    def apply_fields(self):
-        element = self.selected()
-        if element:
-            self.host.change(lambda: element.update(stroke_color=self.color.text(), stroke_width=self.width.value(),
-                stroke_style=self.style.currentData(), arrows=self.arrows.currentData(), filled=self.filled.isChecked()))
 
     def apply_point(self):
         """The cell being typed, with the other coordinates as they are in the drawing."""
