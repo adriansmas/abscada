@@ -21,6 +21,7 @@ from .first_steps import FirstSteps
 from .history import History
 from .project_index import ProjectIndex
 from .variable_tree import KIND, LINK, RECORDING, VariableTree
+from .connection_plan import ConnectionPlan
 from .connectors import REGISTRY, definition
 from .protocol_editor import ProtocolForm
 from .project_actions import ProjectActions
@@ -51,6 +52,8 @@ def button(text, callback, primary=False):
     return widget
 
 
+# Columns of the table of connections that are filled apart.
+PLANNED, LIVE = 4, 6
 ADD_LANGUAGE = tr("＋ Añadir idioma…")
 
 TOOL_GROUPS = ((tr("Indicadores y mandos"), ("text", "lamp", "button", "input", "bar", "gauge", "text_list", "image")),
@@ -845,7 +848,7 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
 
     def build_catalogs(self):
         for key, title, headers in (("types", tr("+ Nuevo tipo"), [tr("Tipo"), tr("Campos"), tr("Definición")]),
-                                    ("connections", tr("+ Nueva conexión"), [tr("Nombre"), tr("Protocolo"), tr("Equipo"), tr("Ciclo"), tr("Configuración"), tr("Runtime activo")])):
+                                    ("connections", tr("+ Nueva conexión"), [tr("Nombre"), tr("Protocolo"), tr("Equipo"), tr("Ciclo"), tr("Peticiones por ciclo"), tr("Configuración"), tr("Runtime activo")])):
             page = QWidget()
             layout = QVBoxLayout(page)
             layout.setContentsMargins(0, 0, 0, 0)
@@ -861,7 +864,10 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
             table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             table.customContextMenuRequested.connect(lambda pos, k=key, t=table: self.catalog_menu(k, t, t.viewport().mapToGlobal(pos), t.rowAt(pos.y())))
             setattr(self, key + "_table", table)
-            layout.addWidget(table)
+            layout.addWidget(table, 1)
+            if key == "connections":
+                self.connection_plan = ConnectionPlan(self, table, PLANNED)
+                layout.addWidget(self.connection_plan, 1)
             if key == "types":
                 # Last line of the list: type the name of a new data type and press Enter.
                 self.new_type_field = NameEntry(self.drafts, tr("Nuevo tipo"), self.create_type)
@@ -1407,14 +1413,15 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         it becomes one undo step and the views it touches are refreshed. If not, the project goes
         back to how it was and the reason is raised."""
         self.settle_edits()
+        selected = [item.element["id"] for item in self.scene.selectedItems()]
         if selected_ids is None:
-            selected_ids = [item.element["id"] for item in self.scene.selectedItems()]
+            selected_ids = selected
         try:
             callback()
             changes = self.history.changes(self.project)
             self.check_project(changes)
         except Exception:
-            self.restore_project(selected_ids)
+            self.restore_project(selected)
             raise
         if changes:
             self.record(changes)
@@ -1821,7 +1828,9 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         if touched("types"):
             self.fill_table(self.types_table, [[name, len(fields), " · ".join(f"{k}: {v}" for k, v in fields.items())] for name, fields in self.project.types.items()])
         if touched("connections"):
-            self.fill_table(self.connections_table, [[c["id"], definition(c["protocol"]).label, c.get("host", ""), f"{c.get('poll_ms', 250)} ms", " · ".join(f"{f.label}: {c.get(f.key, f.default)}" for f in definition(c["protocol"]).connection_fields if f.key != "host")] for c in self.project.connections])
+            self.fill_table(self.connections_table, [[c["id"], definition(c["protocol"]).label, c.get("host", ""), f"{c.get('poll_ms', 250)} ms", "", " · ".join(f"{f.label}: {c.get(f.key, f.default)}" for f in definition(c["protocol"]).connection_fields if f.key != "host")] for c in self.project.connections])
+        if touched("connections", "variables", "types"):
+            self.connection_plan.refresh()
 
     def update_connection_status(self):
         if self.active_section!='connections':return
@@ -1835,7 +1844,7 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
                 cycle=live.runtime.cycle_text(c['id'])
                 if cycle:text+=' · '+cycle
                 if source is not None and source!=c:text=tr('Configuración distinta · ')+text
-            self.connections_table.setItem(row,5,QTableWidgetItem(text))
+            self.connections_table.setItem(row,LIVE,QTableWidgetItem(text))
 
     def edit_variable_form(self, *args):
         name = self.table.current_key()

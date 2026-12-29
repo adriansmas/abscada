@@ -105,6 +105,8 @@ El DB se crea como **una variable estructurada con su nombre**, así las rutas s
 
 En **Conexiones**, **Probar conexión** abre una conexión de solo lectura con el borrador y **Leer variable** muestra valor, calidad y hora de una dirección. Ninguna de las dos envía órdenes. Direcciones y límites: [PROTOCOLS.md](PROTOCOLS.md).
 
+La columna **Peticiones por ciclo** dice cuántas lecturas enviará cada conexión en cada ciclo, calculadas sin conectar. Al seleccionar una conexión se ve debajo qué lee cada petición y por qué no va junto con la anterior: otra zona de memoria, un hueco demasiado grande o el tamaño máximo. Compruébalo antes de desplegar: juntar los datos en el PLC o ampliar los huecos reduce las peticiones.
+
 ## Propiedades dinámicas
 
 **Propiedades dinámicas** cambia visibilidad, habilitación y apariencia según variables, sin scripts. Cada condición tiene variable, operador, valor y comportamiento sin calidad válida. **+ Y además…** añade otra condición que también se tiene que cumplir (hasta 16).
