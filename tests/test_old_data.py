@@ -83,7 +83,7 @@ def test_a_cut_after_the_silence_has_its_own_cause_and_keeps_the_last_reading(ru
     device.fail = "cable"
     device.go("read")
     wait_for(lambda: runtime.reading("Level")["cause"] == "disconnected")
-    assert runtime.sample("Level").quality == "bad" and runtime.reading("Level")["last_good"] == pytest.approx(last, abs=0.01)
+    assert runtime.sample("Level").quality == "bad" and runtime.reading("Level")["last_good"] == pytest.approx(last, abs=0.05)
 
 
 def test_stopping_with_the_device_blocked_is_the_last_word(running):

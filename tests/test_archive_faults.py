@@ -241,7 +241,7 @@ def test_the_clock_moves_while_running(tmp_path, clock):
     try:
         runtime.write("Level", 90)
         entered = runtime.sample("Level").timestamp
-        time.sleep(0.2)                       # what the alarm really lasts
+        time.sleep(0.25)                      # what the alarm really lasts
         clock.offset = -7200
         runtime.write("Level", 0)
         wait_for(lambda: audit(project, "clock_jump"))

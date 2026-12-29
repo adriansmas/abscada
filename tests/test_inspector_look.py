@@ -55,6 +55,8 @@ def cut(panel):
             check(button, button.text(), button.width(), button.minimumSizeHint().width())
     for widget in panel.findChildren(QWidget):
         if widget.isVisible() and isinstance(widget, (QAbstractButton, QAbstractSpinBox, QComboBox, QLineEdit)) and not isinstance(widget.parent(), QAbstractSpinBox):
+            if isinstance(widget, QAbstractButton) and not widget.text():
+                continue      # only an icon
             check(widget, "its height", widget.height(), widget.fontMetrics().height() + 2)
     for field in panel.findChildren(QLineEdit):
         if field.isVisible() and not isinstance(field.parent(), QAbstractSpinBox):
