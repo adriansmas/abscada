@@ -74,12 +74,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           # Notes: the CHANGELOG.md section of this version (written by tools/release.py), plus how
-          # to verify the download. A tag created by hand without that section falls back to BETA.md.
-          if python tools/release.py notes "$GITHUB_REF_NAME" > notes.md 2>/dev/null; then :; else cp docs/BETA.md notes.md; fi
+          # to verify the download. A tag created by hand without that section falls back to PRUEBAS.md.
+          if python tools/release.py notes "$GITHUB_REF_NAME" > notes.md 2>/dev/null; then :; else cp docs/PRUEBAS.md notes.md; fi
           cat >> notes.md <<EOF
 
           ---
-          **Descarga:** \`abSCADA-${GITHUB_REF_NAME#v}-windows.zip\` · descomprimir y ejecutar \`abscada.exe\`. Guía de prueba: [docs/BETA.md](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/docs/BETA.md).
+          **Descarga:** \`abSCADA-${GITHUB_REF_NAME#v}-windows.zip\` · descomprimir y ejecutar \`abscada.exe\`. Guía de prueba: [docs/PRUEBAS.md](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/docs/PRUEBAS.md).
 
           **Verificar la descarga:** \`sha256sum -c SHA256SUMS.txt\`. Componentes incluidos: \`sbom.cdx.json\` (CycloneDX).
           EOF

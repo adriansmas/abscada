@@ -6,10 +6,10 @@
 
 | Versión | Correcciones de seguridad |
 | --- | --- |
-| Última versión publicada (incluidas betas 0.x) | Sí |
+| Última versión publicada (incluidas las previas) | Sí |
 | Versiones anteriores | No: actualiza a la última |
 
-abSCADA está en fase beta. Mientras no haya una versión 1.0, solo la última versión publicada recibe correcciones.
+Mientras no haya una versión 1.0, solo la última versión publicada recibe correcciones.
 
 ## Cómo informar de una vulnerabilidad
 
