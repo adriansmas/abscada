@@ -1,11 +1,18 @@
 """SQLite operational repository. One owner writes; queries use separate connections."""
 import heapq
 import json
+import logging
 import math
+import os
+import shutil
 import sqlite3
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from .i18n import tr
+from .values import clean_text
+
+log = logging.getLogger("abscada.archive")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS samples(
@@ -32,6 +39,8 @@ CREATE TABLE IF NOT EXISTS audit(
  id INTEGER PRIMARY KEY, timestamp REAL NOT NULL, action TEXT NOT NULL,
  target TEXT NOT NULL, actor TEXT NOT NULL, detail TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS audit_time ON audit(timestamp);
+CREATE TABLE IF NOT EXISTS clock(
+ id INTEGER PRIMARY KEY CHECK(id=1), seen_at REAL NOT NULL, held_at REAL);
 PRAGMA user_version=1;
 """
 
@@ -41,6 +50,17 @@ SAMPLE_COLUMNS = "samples(tag,recorded_at,source_at,value,numeric,quality)"
 # gain little. SQLite accepts 32766 parameters since 3.32 (Python 3.11 brings a later one).
 ROWS_PER_STATEMENT = 1000
 EVENT_COLUMNS = "alarm_events(instance_id,event,timestamp,actor,comment)"
+
+# Longest action, target, actor and detail of an audit line; the last two also limit the operator
+# and the comment of an acknowledgement. Anyone who can reach the login can cause a line.
+AUDIT_LIMITS = (64, 512, 128, 2000)
+# Lines kept of each action, besides the days. Whatever repeats without end (an order of a script
+# in a loop, failed logins) only pushes out its own old lines, never those of other actions.
+AUDIT_ROWS = 1_000_000
+
+
+def audit_row(action, target, actor="", detail=""):
+    return tuple(clean_text(text, limit) for text, limit in zip((action, target, actor, detail), AUDIT_LIMITS))
 
 
 def insert_rows(connection, table, rows):
@@ -70,6 +90,84 @@ def encode_value(value):
     return _json(value)
 
 
+def sample_row(tag, sample, now):
+    """The columns of a sample, or ValueError if the archive cannot hold it."""
+    value = sample.value
+    try:
+        text = encode_value(value)
+        if not text.isascii():
+            text.encode("utf-8")
+        return (tag, now, sample.timestamp, text,
+                float(value) if isinstance(value, (bool, int, float)) else None, sample.quality)
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise ValueError(clean_text(exc, 200)) from None
+
+
+class Damaged(sqlite3.DatabaseError):
+    """The file is not a sound database."""
+
+
+def is_damaged(exc, connection=None):
+    """Whether ``exc`` says that the file itself is damaged. Locked, full, read-only, without
+    permission or out of reach are not: waiting or giving room solves those, and nothing must be
+    set aside. ``connection`` settles what the error alone does not tell."""
+    if isinstance(exc, Damaged):
+        return True
+    if not isinstance(exc, sqlite3.DatabaseError):
+        return False
+    code = getattr(exc, "sqlite_errorcode", None)
+    if code is not None and code & 0xFF in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
+        return True
+    if connection is None or code is not None and code & 0xFF not in (
+            sqlite3.SQLITE_ERROR, sqlite3.SQLITE_CONSTRAINT, sqlite3.SQLITE_MISMATCH):
+        return False
+    return not _sound(connection)
+
+
+def _sound(connection):
+    try:
+        return connection.execute("PRAGMA quick_check(1)").fetchone()[0] == "ok"
+    except sqlite3.DatabaseError as exc:
+        return not is_damaged(exc)
+
+
+def _beside(path, suffix):
+    return path.with_name(path.name + suffix)
+
+
+def set_aside(path, connection=None):
+    """Move a damaged database, with its -wal and -shm, to «<name>.damaged-<UTC date>»: nothing is
+    deleted, and SQLite can still open the three under their new name. Its new path."""
+    stamp = base = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    number = 1
+    while any(_beside(path, f".damaged-{stamp}{suffix}").exists() for suffix in ("", "-wal", "-shm")):
+        number += 1
+        stamp = f"{base}-{number}"
+    aside = _beside(path, f".damaged-{stamp}")
+    if connection is not None:
+        # Closing the last connection takes what the -wal holds to the file and deletes it: a copy first.
+        for suffix in ("-wal", "-shm"):
+            try:
+                shutil.copyfile(_beside(path, suffix), _beside(aside, suffix))
+            except OSError:
+                pass   # there is none, or Windows keeps it locked; SQLite can rebuild the -shm
+        connection.close()
+    # The main file goes last: while it is here the damage is found again and this is finished.
+    for suffix in ("-wal", "-shm", ""):
+        source = _beside(path, suffix)
+        for attempt in range(20):
+            try:
+                if source.exists():
+                    os.replace(source, _beside(aside, suffix))
+                break
+            except PermissionError:   # on Windows, while a viewer or an antivirus has it open
+                if attempt == 19:
+                    raise
+                time.sleep(0.1)
+    log.error("Base de datos dañada: %s se aparta en %s", path, aside.name)
+    return aside
+
+
 def database_path(project):
     return project.root / "runtime" / "scada.sqlite3"
 
@@ -85,7 +183,6 @@ class ProjectSampleReader:
         self._layout, self._layout_until = None, 0.0
 
     def _files(self):
-        import time
         if self._layout is None or time.monotonic() >= self._layout_until:
             directory = self.project.root / "runtime" / "records"
             catalog = ArchiveReader(database_path(self.project))
@@ -173,7 +270,6 @@ class RuntimeLease:
             self.file.write(b"0"); self.file.flush()
         self.file.seek(0)
         try:
-            import os
             if os.name == "nt":
                 import msvcrt
                 msvcrt.locking(self.file.fileno(), msvcrt.LK_NBLCK, 1)
@@ -190,14 +286,43 @@ class RuntimeLease:
 
 
 class Repository:
-    def __init__(self, path):
+    def __init__(self, path, replace_damaged=False):
+        """``replace_damaged``: a damaged file is set aside and a new one started, instead of
+        failing. ``damage`` then tells the last one: (its new path, the error)."""
         self.path = Path(path)
+        self.connection, self.damage = None, None
+        self.last_instance = 0     # highest occurrence id used: a new file goes on from it
+        try:
+            self._connect()
+        except Exception as exc:
+            if not (replace_damaged and is_damaged(exc, self.connection)):
+                self.close()
+                raise
+            self.replace(exc)
+
+    def replace(self, exc):
+        """Set the damaged file aside and go on with a new one."""
+        connection, self.connection = self.connection, None
+        self.damage = (set_aside(self.path, connection), clean_text(exc, 200))
+        self._connect()
+
+    def reopen(self):
+        """Connect again if a replacement was left halfway."""
+        if self.connection is None:
+            self._connect()
+
+    def _connect(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        wal = _beside(self.path, "-wal")
+        if wal.exists() and wal.stat().st_size and not (self.path.exists() and self.path.stat().st_size):
+            # SQLite would take it for a new database and delete the -wal, with what it still holds.
+            raise Damaged(tr("Falta la base de datos de {name}", name=wal.name))
         self.connection = sqlite3.connect(self.path, timeout=5)
         self.connection.row_factory = sqlite3.Row
         version = self.connection.execute("PRAGMA user_version").fetchone()[0]
         if version not in (0, 1):
-            self.connection.close()
+            if not _sound(self.connection):
+                raise Damaged(tr("Cabecera de la base de datos dañada"))
             raise ValueError(tr("Versión de base de datos no soportada"))
         if not self.connection.execute("SELECT count(*) FROM sqlite_master").fetchone()[0]:
             # New file: pruning gives the space back little by little (incremental_vacuum).
@@ -211,48 +336,66 @@ class Repository:
         self.connection.executescript(SCHEMA)
 
     def close(self):
-        self.connection.close()
+        if self.connection is not None:
+            self.connection.close()
 
     def sample(self, tag, sample, now):
         self.samples([(tag, sample)], now)
 
     def samples(self, items, now):
-        """``(tag, sample)`` pairs recorded at ``now``."""
-        insert_rows(self.connection, SAMPLE_COLUMNS, [
-            (tag, now, sample.timestamp, encode_value(sample.value),
-             float(sample.value) if isinstance(sample.value, (bool, int, float)) else None, sample.quality)
-            for tag, sample in items])
+        """Record ``(tag, sample)`` pairs at ``now``. One that the archive cannot hold does not
+        stop the others: a row without value and of bad quality marks its hole. Returns those,
+        ``{tag: reason}``."""
+        rows, refused = [], {}
+        for tag, sample in items:
+            try:
+                rows.append(sample_row(tag, sample, now))
+            except ValueError as exc:
+                refused[tag] = str(exc)
+                rows.append((tag, now, sample.timestamp, "null", None, "bad"))
+        insert_rows(self.connection, SAMPLE_COLUMNS, rows)
+        return refused
 
     def record(self, events):
-        """Write ``(event, occurrence)`` alarm events in order; new occurrences receive their row id."""
+        """Write ``(event, occurrence)`` alarm events in order; new occurrences receive their row
+        id, and one that already has it (its file was damaged) keeps it."""
         run = self.connection.execute
-        identifier = run("SELECT coalesce(max(id),0) FROM alarm_instances").fetchone()[0]
-        incoming, returned, log = [], [], []
+        self.last_instance = max(self.last_instance, run("SELECT coalesce(max(id),0) FROM alarm_instances").fetchone()[0])
+        incoming, returned, acknowledged, notes = [], [], [], []
         for event, occurrence in events:
             alarm = occurrence.alarm
             if event == "incoming":
-                identifier += 1
-                occurrence.id = identifier
+                if occurrence.id is None:
+                    # Kept if this transaction fails and is tried again.
+                    self.last_instance += 1
+                    occurrence.id = self.last_instance
                 message = alarm["message"]
-                incoming.append((identifier, alarm["id"], json.dumps(message, ensure_ascii=False) if isinstance(message, dict) else message,
-                                 alarm["category"], alarm.get("priority", 500), alarm["tag"], occurrence.entered_at,
-                                 occurrence.ack_required, json.dumps(occurrence.value)))
+                texts = (alarm["id"], json.dumps(message, ensure_ascii=False) if isinstance(message, dict) else message, alarm["category"])
+                incoming.append((occurrence.id, *(clean_text(text, 65_536) for text in texts), alarm.get("priority", 500),
+                                 alarm["tag"], occurrence.entered_at, occurrence.ack_required, json.dumps(occurrence.value)))
+                notes.append((occurrence.id, event, occurrence.entered_at, "", ""))
+            elif event == "ack":
+                acknowledged.append((*occurrence.acknowledged, occurrence.id))
+                notes.append((occurrence.id, event, *occurrence.acknowledged, ""))
             else:
                 returned.append((occurrence.id, occurrence.returned_at))
-            log.append((occurrence.id, event, occurrence.entered_at if event == "incoming" else occurrence.returned_at, "", ""))
+                notes.append((occurrence.id, event, occurrence.returned_at, "", ""))
         insert_rows(self.connection, "alarm_instances(id,alarm_id,message,category,priority,tag,entered_at,ack_required,value)", incoming)
         for start in range(0, len(returned), 400):
             block = returned[start:start+400]
             run("UPDATE alarm_instances SET returned_at=r.column2 FROM (VALUES " + ",".join(["(?,?)"] * len(block)) +
                 ") AS r WHERE id=r.column1 AND returned_at IS NULL", [value for pair in block for value in pair])
-        insert_rows(self.connection, EVENT_COLUMNS, log)
+        for values in acknowledged:
+            run("UPDATE alarm_instances SET ack_at=?,ack_by=? WHERE id=?", values)
+        insert_rows(self.connection, EVENT_COLUMNS, notes)
 
     def retire(self, alarm_ids, now):
         """Close the active occurrences of alarms that are no longer defined (``alarm_ids``: those that are)."""
-        for row in self.connection.execute("SELECT id,alarm_id FROM alarm_instances WHERE returned_at IS NULL").fetchall():
+        for row in self.connection.execute("SELECT id,alarm_id,entered_at FROM alarm_instances WHERE returned_at IS NULL").fetchall():
             if row["alarm_id"] not in alarm_ids:
-                self.connection.execute("UPDATE alarm_instances SET returned_at=? WHERE id=?", (now, row["id"]))
-                self.event(row["id"], "disabled", now, comment="Definición retirada o deshabilitada")
+                at = max(now, row["entered_at"])   # the clock may have been put back
+                self.connection.execute("UPDATE alarm_instances SET returned_at=? WHERE id=?", (at, row["id"]))
+                self.event(row["id"], "disabled", at, comment="Definición retirada o deshabilitada")
 
     def event(self, instance, event, now, actor="", comment=""):
         insert_rows(self.connection, EVENT_COLUMNS, [(instance, event, now, actor, comment)])
@@ -260,23 +403,53 @@ class Repository:
     def acknowledge(self, instances, now, actor, comment=""):
         if not actor.strip():
             raise ValueError(tr("El reconocimiento necesita un operador"))
+        actor, comment = clean_text(actor, AUDIT_LIMITS[2]), clean_text(comment, AUDIT_LIMITS[3])
         changed = 0
         for instance in set(instances):
-            cursor = self.connection.execute("UPDATE alarm_instances SET ack_at=?,ack_by=? WHERE id=? AND ack_at IS NULL AND ack_required=1", (now, actor, instance))
-            if cursor.rowcount:
-                self.event(instance, "ack", now, actor, comment); changed += 1
+            row = self.connection.execute("SELECT entered_at FROM alarm_instances WHERE id=? AND ack_at IS NULL AND ack_required=1", (instance,)).fetchone()
+            if row:
+                at = max(now, row["entered_at"])   # the clock may have been put back
+                self.connection.execute("UPDATE alarm_instances SET ack_at=?,ack_by=? WHERE id=?", (at, actor, instance))
+                self.event(instance, "ack", at, actor, comment); changed += 1
         return changed
 
     def open_occurrences(self):
         """Occurrences still active or waiting for an acknowledgement."""
+        self.last_instance = max(self.last_instance, self.connection.execute("SELECT coalesce(max(id),0) FROM alarm_instances").fetchone()[0])
         return [dict(row) for row in self.connection.execute(
             "SELECT * FROM alarm_instances WHERE returned_at IS NULL OR (ack_required=1 AND ack_at IS NULL)")]
 
     def audit(self, now, action, target, actor="", detail=""):
-        self.audits([(now, action, target, actor, detail)])
+        self.audits([(now, *audit_row(action, target, actor, detail))])
 
     def audits(self, rows):
         insert_rows(self.connection, "audit(timestamp,action,target,actor,detail)", rows)
+
+    def clock(self):
+        """``(seen_at, held_at)``: the last wall clock this file knows of, and since when expired
+        data is kept because it did not fit with it. None: not known."""
+        row = self.connection.execute("SELECT seen_at,held_at FROM clock").fetchone()
+        if row:
+            return tuple(row)
+        # A file from before this was noted: by its last line.
+        row = self.connection.execute("SELECT timestamp FROM audit ORDER BY id DESC LIMIT 1").fetchone()
+        return (row["timestamp"] if row else None), None
+
+    def set_clock(self, seen_at, held_at):
+        self.connection.execute("INSERT OR REPLACE INTO clock(id,seen_at,held_at) VALUES(1,?,?)", (seen_at, held_at))
+
+    def trim_audit(self):
+        """Keep the last AUDIT_ROWS lines of each action. ``{action: lines deleted}``."""
+        run = self.connection.execute
+        first, last = run("SELECT coalesce(min(id),0),coalesce(max(id),0) FROM audit").fetchone()
+        if last - first < AUDIT_ROWS:
+            return {}
+        trimmed = {}
+        for action, count in run("SELECT action,count(*) FROM audit GROUP BY action").fetchall():
+            if count > AUDIT_ROWS:
+                trimmed[action] = run("DELETE FROM audit WHERE id IN (SELECT id FROM audit WHERE action=? ORDER BY id LIMIT ?)",
+                                      (action, count - AUDIT_ROWS)).rowcount
+        return trimmed
 
     def prune(self, now, sample_days, alarm_days):
         self.connection.execute("DELETE FROM samples WHERE recorded_at<?", (now-sample_days*86400,))
@@ -314,7 +487,6 @@ class ArchiveReader:
 
     def backup(self, destination):
         """Use SQLite's online backup API: copying the .db file would miss WAL data."""
-        import os
         import tempfile
         target = Path(destination).resolve()
         if target == self.path.resolve() or not self.path.exists():
