@@ -224,7 +224,7 @@ def test_a_recording_takes_variables_of_another_one_and_says_so(studio):
     def file(dialog):
         picker = dialog.findChild(TagPicker)
         picker.model.mark(["Nivel", "M1"], True)
-        assert "1 están ahora en otro registro" in picker.summary.text() and "Nivel" in picker.summary.text()
+        assert "En otro registro, pasarán a este (1)" in picker.summary.text() and "Nivel" in picker.summary.text()
         press(dialog)
     failures = modal(file)
     studio.operational_editor.logs.edit(studio.project.historian["files"][1]); checked(failures)

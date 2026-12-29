@@ -222,6 +222,7 @@ class TableView(QTableView):
         self.setWordWrap(False)
         self.verticalHeader().setDefaultSectionSize(26)
         self.verticalHeader().setMinimumWidth(44)
+        self.verticalHeader().setStyleSheet("QHeaderView::section { padding: 0 6px; }")     # the theme leaves no room in low rows
         self.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
         self.horizontalHeader().setSectionsClickable(True)
         self.horizontalHeader().setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
@@ -491,7 +492,7 @@ class VariableImportDialog(EditorDialog):
 
     def selection_changed(self, *args):
         chosen = len(self.view.chosen())
-        self.batch_label.setText(tr("{count} filas elegidas:", count=chosen))
+        self.batch_label.setText(tr("Filas elegidas: {count}", count=chosen))
         for widget in (self.batch_field, self.batch_value, *self.batch_buttons):
             widget.setEnabled(bool(chosen))
         self.show_details()

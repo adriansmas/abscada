@@ -188,7 +188,7 @@ def test_the_old_logging_format_exists_only_until_it_is_loaded(operational_proje
         Project.load(project.root)
     for wrong in ([dict(tag="Level"), dict(tag="Level", interval_ms=50)], [dict(tag="Nada")]):
         write_historian(project, dict(tags=wrong))
-        with pytest.raises(ValueError, match="historian.json.*inexistente o duplicada"):
+        with pytest.raises(ValueError, match="historian.json.*está dos veces"):
             Project.load(project.root)
     # And nothing in memory takes it back to disk.
     operational_project.historian = dict(tags=[dict(tag="Level", interval_ms=50)])

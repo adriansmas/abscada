@@ -504,7 +504,7 @@ class OperationalEngineering:
         def note(chosen):
             recordings = self.host.index.recordings()
             others = [tag for tag in chosen if tag not in before and tag in recordings]
-            return tr("{count} están ahora en otro registro y pasarán a este: {names}", count=len(others),
+            return tr("En otro registro, pasarán a este ({count}): {names}", count=len(others),
                       names=", ".join(others[:5]) + (" …" if len(others) > 5 else "")) if others else ""
         return note
 
