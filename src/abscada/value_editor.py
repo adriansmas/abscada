@@ -2,7 +2,8 @@
 import re
 from PySide6.QtCore import QSize
 from PySide6.QtWidgets import QWidget, QHBoxLayout, QLineEdit, QComboBox, QTreeWidget, QTreeWidgetItem, QCheckBox,QHeaderView
-from .project import coerce, PRIMITIVES
+from .project import PRIMITIVES
+from .values import coerce
 from .structures import DEFAULTS, split_kind, join, default_value, set_at, relative_steps, lower
 from .i18n import tr
 

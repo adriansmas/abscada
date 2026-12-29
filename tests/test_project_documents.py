@@ -7,7 +7,8 @@ from pathlib import Path
 import pytest
 from abscada import project_documents
 from abscada.opcua_server import default_server
-from abscada.project import Project, coerce
+from abscada.project import Project
+from abscada.values import coerce
 from abscada.project_files import safe_stem
 from abscada.recording import path as recording_path
 from abscada.runtime import Runtime

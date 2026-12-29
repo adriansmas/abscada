@@ -15,7 +15,7 @@ from queue import Empty, Queue
 from threading import Event, Thread
 import time
 from .connectors import binding_summary, create, read_groups
-from .project import coerce
+from .values import coerce
 from .metrics import milliseconds as _ms, percentile
 from .protocol_definition import AddressError, GroupError, Uncertain
 from .tag_store import KEEP
