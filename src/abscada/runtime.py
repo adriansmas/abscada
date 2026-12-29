@@ -102,41 +102,40 @@ class Runtime:
         return self.store.subscribe(names, capacity)
 
     def reading(self, name):
-        """How recent a variable is: ``last_good`` is the last time it was read correctly even if
-        it had not changed (None = never, or an internal variable) and ``last_change`` when its
-        present value or quality appeared. ``stale``: good, but not read again for too long."""
+        """How recent a variable is and what is wrong with it: ``last_good`` is the last time it was
+        read correctly even if it had not changed (None = never, or an internal variable) and
+        ``last_change`` when its present value or quality appeared.
+
+        ``cause`` is "" with a valid reading. Otherwise ``reason`` explains it and ``cause`` is
+        one of: ``disconnected``; ``address`` (the device refuses it); ``no_answer`` (its last
+        reading failed for another reason: a silent slave, a busy device); ``unread`` (not read yet
+        in this connection); ``value`` (it answered with something that is not a value of its type);
+        ``uncertain`` (the device itself doubts it); ``stale`` (good, but not read again for too
+        long). Internal variables only have ``value`` and ``uncertain``."""
         with self.store.lock:
-            return self._reading(name, time.monotonic(), time.time())
+            monotonic, now = time.monotonic(), time.time()
+            sample, binding = self.store.samples[name], self.tags[name].get("binding")
+            worker = self._workers.get(binding["connection"]) if binding else None
+            if worker:
+                good, cause, address = worker.last_good_at(name), worker.cause(name, monotonic), worker.address_text(name)
+            else:
+                good, address = None, ""
+                cause = {"good": "", "uncertain": "uncertain"}.get(sample.quality, "value")
+            reason = sample.error
+            if cause == "stale":
+                reason = tr("Sin lecturas nuevas desde hace {seconds} s", seconds=round(monotonic - good))
+            return dict(name=name, connection=binding["connection"] if binding else "", address=address,
+                        quality=sample.quality, cause=cause, reason=reason, last_change=sample.timestamp,
+                        last_good=None if good is None else now - (monotonic - good))
 
-    def _reading(self, name, monotonic, now):
-        sample, binding = self.store.samples[name], self.tags[name].get("binding")
-        worker = self._workers.get(binding["connection"]) if binding else None
-        good = worker.last_good_at(name) if worker else None
-        return dict(name=name, connection=binding["connection"] if binding else "",
-                    address=worker.address_text(name) if worker else "",
-                    quality=sample.quality, reason=sample.error, last_change=sample.timestamp,
-                    last_good=None if good is None else now - (monotonic - good),
-                    stale=worker.is_stale(name, monotonic) if worker else False)
-
-    def invalid_variables(self, limit=500):
-        """``(total, rows)``: the linked variables without a valid reading now, by connection;
-        at most ``limit`` rows, each as ``reading`` returns it. Good values not read again for
-        too long are included, with ``stale`` True and the reason."""
-        total, rows = 0, []
-        for worker in self._workers.values():
+    def invalid_names(self):
+        """``{connection: [names]}``: its variables without a valid reading now, also those with
+        a good value that has not been read again for too long. ``reading`` tells why."""
+        result = {}
+        for cid, worker in self._workers.items():
             with self.store.lock:
-                monotonic, now = time.monotonic(), time.time()
-                for name in worker.names:
-                    stale = worker.is_stale(name, monotonic)
-                    if not stale and self.store.samples[name].quality == "good":
-                        continue
-                    total += 1
-                    if len(rows) < limit:
-                        row = self._reading(name, monotonic, now)
-                        if stale:
-                            row["reason"] = tr("Sin lecturas nuevas desde hace {seconds} s", seconds=round(now - row["last_good"]))
-                        rows.append(row)
-        return total, rows
+                result[cid] = worker.invalid_names(time.monotonic())
+        return result
 
     # -- connections -------------------------------------------------------
     def status(self):

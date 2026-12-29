@@ -66,7 +66,7 @@ Monolito modular. El dominio y las comunicaciones no importan Qt; los adaptadore
 | Lo mismo con sus muestras, del mismo instante | `updates(revisión)` → `(revisión, {nombre: Sample}, completo)` |
 | **Todas** las transiciones de unas variables, sin fundir ninguna | `subscribe(nombres, capacity=50000)` → `Subscription` |
 | Antigüedad de una lectura y último cambio | `reading(nombre)` |
-| Variables enlazadas sin dato válido, con su motivo | `invalid_variables(limit=500)` → `(total, filas)` |
+| Variables enlazadas sin dato válido, por conexión; su causa la da `reading(nombre)` | `invalid_names()` → `{conexión: [nombres]}` |
 
 `Subscription.read()` devuelve y retira lo acumulado: `items` (cada uno con `sequence`, `name` y `sample`, por orden), `lost` y `gap`. La primera lectura empieza con la muestra actual de cada variable. Si se llena, conserva lo ya guardado, cuenta en `lost` lo que no cupo y termina con la muestra actual de las variables afectadas, desde el índice `gap`: entre `items[gap-1]` e `items[gap]` falta algo. Llama a `close()` al dejar de usarla.
 
