@@ -14,10 +14,10 @@ import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 from .git_repository import GitError, GitRepository, IndexLocked
 from .i18n import tr
+from .local_time import local_time
 from .project_documents import is_managed, is_manifest
 from .project_files import WORKING_FILES
 from .project_storage import Revision
@@ -128,7 +128,7 @@ class ProjectGit:
             index, revision = _PendingIndex(repository.folder), None
             if changes:
                 repository.store([files[name] for name, entry in changes.items() if entry])
-                when = datetime.fromtimestamp(snapshot.revision.time).astimezone().strftime("%Y-%m-%dT%H:%M:%S%z")
+                when = local_time(snapshot.revision.time).strftime("%Y-%m-%dT%H:%M:%S%z")
                 # Written down before: if the program dies in between, the next version finishes it.
                 index.add(changes)
                 commit = repository.commit(parent, changes, snapshot.message, _AUTHOR, when)

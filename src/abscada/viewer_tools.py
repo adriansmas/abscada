@@ -6,6 +6,7 @@ from PySide6.QtCore import Qt, QDateTime, QTimer
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QDateTimeEdit, QFileDialog, QLabel, QMessageBox, QSizePolicy, QWidget
 from .i18n import tr
+from .local_time import local_time
 from .project_languages import default_language
 from .theme import configure_fonts
 
@@ -35,7 +36,7 @@ QLabel#warning { color: #8a3d00; font-weight: 600; }
 
 
 def stamp(value):
-    return datetime.fromtimestamp(value).astimezone().strftime("%d/%m/%Y %H:%M:%S.%f")[:-3] if value is not None else "—"
+    return local_time(value).strftime("%d/%m/%Y %H:%M:%S.%f")[:-3] if value is not None else "—"
 
 
 def utc(value):

@@ -8,7 +8,7 @@ import pytest
 import shiboken6
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QMessageBox, QStyle
 
 from abscada.geometry import MAX_COORDINATE, minimum_size
 from abscada.project import Project
@@ -51,10 +51,11 @@ def test_descriptions_of_the_examples_are_not_cut():
     QApplication.instance() or QApplication([])
     dialog = StartDialog(); dialog.show(); QApplication.processEvents()
     examples = dialog.examples
+    margin = 2 * (examples.style().pixelMetric(QStyle.PixelMetric.PM_FocusFrameHMargin) + 1)   # what Qt leaves beside the text
     assert examples.count() and not examples.horizontalScrollBar().isVisible()
     for row in range(examples.count()):
         item = examples.item(row); rect = examples.visualItemRect(item)
-        needed = examples.fontMetrics().boundingRect(0, 0, examples.viewport().width() - 24, 1000,
+        needed = examples.fontMetrics().boundingRect(0, 0, examples.viewport().width() - margin, 1000,
                                                      Qt.TextFlag.TextWordWrap, item.text()).height()
         assert rect.width() <= examples.viewport().width() and rect.height() >= needed
     dialog.close()

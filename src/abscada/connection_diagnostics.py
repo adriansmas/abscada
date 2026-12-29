@@ -6,6 +6,7 @@ from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QLabel, QPushButton
 from .connectors import REGISTRY, create, definition, binding_summary  # noqa: F401  (REGISTRY: tests patch it here)
 from .i18n import tr
+from .local_time import local_time
 
 PROBES=ThreadPoolExecutor(max_workers=2,thread_name_prefix='abscada-probe')
 
@@ -53,5 +54,5 @@ def add_diagnostic(dialog,layout,configuration,studio,tag_name=None):
         sample=studio.runtime.snapshot().get(tag_name)
         if sample:
             quality={'good':'buena','bad':'mala','uncertain':'incierta'}.get(sample.quality,sample.quality)
-            live=QLabel(tr("Runtime activo: {value} · Calidad {quality} · {fromtimestamp:%H:%M:%S}", value=sample.value, quality=quality, fromtimestamp=datetime.fromtimestamp(sample.timestamp)))
+            live=QLabel(tr("Runtime activo: {value} · Calidad {quality} · {fromtimestamp:%H:%M:%S}", value=sample.value, quality=quality, fromtimestamp=local_time(sample.timestamp)))
             live.setWordWrap(True); layout.addWidget(live)

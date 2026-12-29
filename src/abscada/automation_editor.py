@@ -281,7 +281,7 @@ class AutomationEditor(QTabWidget):
     def refresh_diagnostics(self):
         runtime=self.host.runtime
         if runtime:
-            import datetime
-            text='\n'.join(f"{datetime.datetime.fromtimestamp(row['time']).strftime('%H:%M:%S')}  {row['script']}  {row['status']}\n{row['message']}"
+            from .local_time import local_time
+            text='\n'.join(f"{local_time(row['time']).strftime('%H:%M:%S')}  {row['script']}  {row['status']}\n{row['message']}"
                            for row in runtime.scripts.diagnostics())
             if self.diagnostics.toPlainText()!=text: self.diagnostics.setPlainText(text)

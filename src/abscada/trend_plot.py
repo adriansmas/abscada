@@ -6,11 +6,11 @@ every figure that is shown is shown whole, and draws only valid data.
 """
 import bisect
 from dataclasses import dataclass, field
-from datetime import datetime
 import math
 from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtGui import QFontMetricsF, QPainter, QPainterPath
 from PySide6.QtWidgets import QSizePolicy, QWidget
+from .local_time import local_time
 from .paint_objects import brush, color, pen
 
 DAY = 86400
@@ -131,7 +131,7 @@ def time_ticks(start, end, pixels, width_of):
     span = end - start
     if span <= 0 or pixels <= 0:
         return []
-    offset = datetime.fromtimestamp(start).astimezone().utcoffset().total_seconds()
+    offset = local_time(start).utcoffset().total_seconds()
     for step in TIME_STEPS + [365 * DAY * 2**n for n in range(1, 12)]:
         cut = 0
         if step < 1:
@@ -145,7 +145,7 @@ def time_ticks(start, end, pixels, width_of):
             form = "%d/%m/%Y" if span >= 300 * DAY else "%d/%m"
 
         def text(at, form=form, cut=cut):
-            result = datetime.fromtimestamp(at).strftime(form)
+            result = local_time(at).strftime(form)
             return result[:-cut] if cut else result
         if step / span * pixels >= width_of(text(start)) + 14:
             first = math.ceil((start + offset) / step - 1e-9)
@@ -163,7 +163,7 @@ class TrendPlot(QWidget):
         super().__init__()
         self.axes = axes
         self.curves = []
-        self.start, self.end = 0.0, 1.0
+        self.start, self.end = 0.0, 1.0   # until there is something to show: no times are written
         self.title = ""
         self.notice = ""             # centred over an empty plot, or the note of an example
         self.more_axes = "+{count}"  # text for the axes that do not fit
@@ -233,7 +233,7 @@ class TrendPlot(QWidget):
                 x = edge + 6 if axis.right else edge - 6 - figures
                 labels.append((axis, y, QRectF(x, y - line / 2, figures, line), text))
         times = []
-        for at, text in time_ticks(self.start, self.end, area.width(), metrics.horizontalAdvance):
+        for at, text in time_ticks(self.start, self.end, area.width(), metrics.horizontalAdvance) if self.start else ():
             x = self.x(at, area)
             width = metrics.horizontalAdvance(text)
             box = QRectF(min(max(0.0, x - width / 2), self.width() - width), bottom + 4, width, line)

@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QLabel, QMenu, QMes
     QToolButton, QVBoxLayout, QWidget)
 from .flow_layout import FlowLayout
 from .i18n import tr
+from .local_time import local_time
 from .paint_objects import color
 from .project_languages import default_language, localized
 from .runtime_language_ui import runtime_ui
@@ -349,7 +350,7 @@ class TrendViewer(Viewer):
             texts.append(tr("Tramos sin dato válido: {count}", count=cuts))
         if self.lost and live:
             texts.append(tr("Cambios perdidos: {count}", count=self.lost))
-        same_day = datetime.fromtimestamp(start).date() == datetime.fromtimestamp(end).date()
+        same_day = local_time(start).date() == local_time(end).date()
         texts.append(f"{stamp(start)[:-4]} — {stamp(end)[11 if same_day else 0:-4]}")
         self.summary = " · ".join(texts)
         if self.plot.pointer is None and time.monotonic() >= self.message_until:
