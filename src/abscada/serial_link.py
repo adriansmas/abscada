@@ -344,8 +344,10 @@ class Turns:
     def _check(self, doubt, check):
         """Get in step with a peer: the answer to ``wanted`` and its delay if it was late."""
         peer = check.wanted.peer
-        self._exchange(check.wanted)     # whether it is there: from here on, silence is a refusal
+        answer, _, _ = self._exchange(check.wanted)     # is it there? Silence is a refusal afterwards
         way = (self.ways.get(peer, check.first) + doubt.failed) % len(check.ways)
+        if answer.detail is None and any(r.function == check.wanted.function for r in check.ways[way]()):
+            way = (way + 1) % len(check.ways)            # it would refuse these as well
         doubt.failed += 1                # unless it works: whatever goes wrong, not the same again
         doubt.anything = True            # nobody knows what it says to what it does not understand
         for _ in range(self.ROUNDS):

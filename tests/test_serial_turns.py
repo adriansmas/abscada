@@ -7,6 +7,7 @@ import time
 import pytest
 from abscada import modbus_rtu, serial_link
 from abscada.connection_diagnostics import read_once
+from abscada.connectors import read_groups
 from abscada.modbus_rtu import ModbusRTU, SlaveSilent, frame
 from abscada.protocol_definition import AddressError, DeviceError, NotYet
 from abscada.serial_ascii import SerialAscii
@@ -365,6 +366,16 @@ def test_an_order_after_opening_is_sent_once_and_confirmed_by_its_own_answer(pla
     plant.bus.delay = lambda unit, idle: 0.02
     plant.write(0)
     assert [function for _, _, function in plant.bus.requests].count(16) == 3
+
+
+def test_a_missing_address_does_not_delay_the_first_values(plant):
+    """The block is refused: the check does not use parts of it, that might be refused as well."""
+    plant.bus.missing = {37}
+    values = {}
+    for read in read_groups(plant.adapter, [(address(offset), "int") for offset in range(100)]):
+        values.update(read())
+    assert {offset for offset, value in values.items() if value == 1000 + offset} == set(range(100)) - {37}
+    assert isinstance(values[37], AddressError)
 
 
 def test_the_check_of_a_reading_at_the_end_of_the_area(plant):

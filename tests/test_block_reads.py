@@ -62,11 +62,14 @@ class ModbusRtuDevice:
     def __init__(self, table):
         def handle(data, send):
             count = struct.unpack(">H", data[4:6])[0]
-            answer = table.serve(struct.unpack(">H", data[2:4])[0], count)
+            answer = table.serve(struct.unpack(">H", data[2:4])[0], count) if data[1] == 3 else 1
             send(frame(data[0], data[1] | 0x80, bytes([answer])) if isinstance(answer, int) else
                  frame(data[0], data[1], bytes([count * 2]) + struct.pack(f">{count}H", *answer)))
         self.device = Device(handle)
         self.adapter = ModbusRTU(tcp(self.device.port, timeout_ms=2000))
+
+    def begin(self):
+        self.adapter.read(*self.address(0))     # the check of a line just opened is not counted
 
     address = staticmethod(lambda offset: (dict(unit_id=1, offset=offset, encoding="uint16"), "int"))
 
@@ -101,6 +104,7 @@ class Bench:
         self.server = kind(self.table)
         self.adapter = self.server.adapter
         self.adapter.connect()
+        getattr(self.server, "begin", lambda: None)()
 
     def prepare(self, *offsets):
         self.offsets = offsets
