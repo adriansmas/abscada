@@ -14,12 +14,10 @@ the PC and Windows account that wrote them.
 from __future__ import annotations
 
 import base64
-import json
-import os
 import sys
-import tempfile
 from pathlib import Path
 from .i18n import tr
+from .locked_json import LockedJson
 
 SECRETS_FILE = "secrets.json"
 _ENTROPY = b"abSCADA connection secret v1"
@@ -72,68 +70,36 @@ def _dpapi_unprotect(data: bytes) -> bytes:
         ctypes.windll.kernel32.LocalFree(target.pbData)
 
 
-def _write(path, data):
-    from .durable import sync, sync_directory
-    path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary = tempfile.mkstemp(prefix=".secrets-", dir=path.parent)
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as stream:
-            json.dump(data, stream, indent=2)
-            stream.write("\n")
-            sync(stream)
-        os.replace(temporary, path)
-        sync_directory(path.parent)
-    except BaseException:
-        Path(temporary).unlink(missing_ok=True)
-        raise
-    try:
-        os.chmod(path, 0o600)
-    except OSError:
-        pass
+def _migrate(old):
+    """(secrets that move to the project, those of another PC or account for the user to re-enter)."""
+    moved, kept = {}, {}
+    for key, value in old.items():
+        try:
+            moved[key] = protect(unprotect(value))
+        except (ValueError, OSError):
+            kept[key] = value
+    return moved, kept
 
 
 class SecretStore:
     def __init__(self, path):
         self.path = Path(path)
-
-    def _load(self):
-        if not self.path.exists():
-            self._migrate()
-        if not self.path.exists():
-            return {}
-        return json.loads(self.path.read_text(encoding="utf-8"))
-
-    def _migrate(self):
-        legacy = legacy_secrets_path(self.path.parent)
-        if self.path.name != SECRETS_FILE or not legacy.exists():
-            return
-        moved, kept = {}, {}
-        for key, value in json.loads(legacy.read_text(encoding="utf-8")).items():
-            try:
-                moved[key] = protect(unprotect(value))
-            except (ValueError, OSError):
-                kept[key] = value  # another PC or account: leave it for the user to re-enter
-        if moved:
-            _write(self.path, moved)
-        if kept:
-            _write(legacy, kept)
-        else:
-            legacy.unlink()
+        legacy = legacy_secrets_path(self.path.parent) if self.path.name == SECRETS_FILE else None
+        self._file = LockedJson(self.path, dict, legacy, _migrate)
 
     def get(self, key):
-        value = self._load().get(key)
+        value = self._file.read().get(key)
         return unprotect(value).decode("utf-8") if value else None
 
     def set(self, key, secret):
-        data = self._load()
-        if secret:
-            data[key] = protect(secret.encode("utf-8"))
-        else:
-            data.pop(key, None)
-        _write(self.path, data)
+        with self._file.change() as data:
+            if secret:
+                data[key] = protect(secret.encode("utf-8"))
+            else:
+                data.pop(key, None)
 
     def has(self, key):
-        return key in self._load()
+        return key in self._file.read()
 
 
 def connection_secret_key(connection_id):
