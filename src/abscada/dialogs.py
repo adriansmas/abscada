@@ -1,6 +1,6 @@
 """Release modal editor dialogs after callers have read their result fields."""
-from PySide6.QtCore import QSize
-from PySide6.QtWidgets import QDialog, QDialogButtonBox, QLabel, QLineEdit
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtWidgets import QDialog, QDialogButtonBox, QLabel, QLineEdit, QScrollArea
 from .i18n import tr
 
 
@@ -11,6 +11,23 @@ def discard(widget):
     widget.hide()
     widget.setParent(None)
     widget.deleteLater()
+
+
+class Scrolling(QScrollArea):
+    """A long part of a dialog: whole if the screen has room and with a scroll bar if not. The
+    buttons of the dialog stay out of it, always at hand."""
+
+    def __init__(self, content):
+        super().__init__()
+        self.setWidgetResizable(True)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setWidget(content)
+
+    def minimumSizeHint(self):
+        return QSize(self.widget().minimumSizeHint().width() + self.verticalScrollBar().sizeHint().width(), 120)
+
+    def sizeHint(self):
+        return self.widget().sizeHint().expandedTo(self.minimumSizeHint())
 
 
 class EditorDialog(QDialog):

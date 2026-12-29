@@ -9,8 +9,9 @@ from PySide6.QtWidgets import (QCheckBox, QDialog, QFileDialog, QHBoxLayout, QIn
 from . import __version__
 from .app_paths import documents_root, examples_root
 from .project_files import SUFFIX, WORKING_FILES, is_project, locate, new_project_location
+from .first_users import ask_first_users
 from .i18n import tr
-from .theme import STYLE, prepare_application
+from .theme import STYLE, breakable, prepare_application
 
 MAX_RECENT = 10
 FILTER = f"Proyecto abSCADA (*{SUFFIX});;Proyecto antiguo (project.json)"
@@ -84,6 +85,10 @@ def ask_new_project(parent):
     # Every alarm needs a category: with one from the start the first alarm can be made straight away.
     project.alarms["categories"].append(dict(id="general", name=tr("General"), color="#d74c4c"))
     project.save()
+    # The accounts first: a project that demands to log in always has who can do it.
+    if ask_first_users(parent, project):
+        project.security["enabled"] = True
+        project.save()
     return project.manifest_path
 
 
@@ -120,7 +125,9 @@ class StartDialog(QDialog):
             button.clicked.connect(handler)
             side.addWidget(button)
         side.addStretch()
-        side.addWidget(QLabel(tr("Proyectos y ejemplos en:\n{documents_root}", documents_root=documents_root())))
+        where = QLabel(tr("Proyectos y ejemplos en:\n{documents_root}", documents_root=breakable(str(documents_root()))))
+        where.setWordWrap(True)
+        side.addWidget(where)
         layout.addLayout(side, 1)
 
         lists = QVBoxLayout()

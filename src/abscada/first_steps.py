@@ -1,11 +1,14 @@
-"""The first four things to do in an empty project, over the canvas, until they are done.
+"""The first things to do in an empty project, over the canvas, until they are done.
 
 Shown when a project is opened with nothing in it. It stays, marking what is done, while the
 user goes through the steps; closing it, finishing them or opening another project removes it.
 """
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QToolButton, QVBoxLayout
 
+from .first_users import ask_first_users
 from .i18n import tr
+from .security import UserStore, users_path
+from .security_editor import edit_security
 
 
 def is_empty(project):
@@ -39,8 +42,11 @@ class FirstSteps(QFrame):
              tr("Insertar indicador"), lambda: host.add_element("gauge")),
             (lambda p: self.tried, tr("Probar la pantalla en marcha"), tr("▶  Abrir runtime"), host.start_runtime),
         ]
+        # Not one of the steps: the guide ends without it.
+        self.option = (lambda p: p.security["enabled"], tr("Opcional: decidir quién puede mandar. Sin usuarios, puede cualquiera que abra el Runtime"),
+                       tr("Crear usuarios…"), self.create_users)
         self.rows = []
-        for done, text, title, callback in self.steps:
+        for done, text, title, callback in [*self.steps, self.option]:
             row = QHBoxLayout()
             label = QLabel(text)
             label.setWordWrap(True)
@@ -62,11 +68,11 @@ class FirstSteps(QFrame):
     def refresh(self):
         if self.isHidden():
             return
-        states = [done(self.host.project) for done, *_ in self.steps]
+        states = [done(self.host.project) for done, *_ in [*self.steps, self.option]]
         for number, (state, (mark, button)) in enumerate(zip(states, self.rows), 1):
-            mark.setText("✓" if state else f"{number}.")
+            mark.setText("✓" if state else f"{number}." if number <= len(self.steps) else "")
             button.setEnabled(not state)
-        if all(states):
+        if all(states[:len(self.steps)]):
             self.hide()
 
     def runtime_opened(self):
@@ -76,6 +82,13 @@ class FirstSteps(QFrame):
     def connect_plc(self):
         self.host.navigate("connections")
         self.host.connection_form(None)
+
+    def create_users(self):
+        project = self.host.project
+        if UserStore(users_path(project.root)).users():        # there are some already: only to demand them
+            edit_security(self.host)
+        elif ask_first_users(self.host, project):
+            self.host.mutate(lambda: project.security.__setitem__("enabled", True))
 
     def create_variable(self):
         self.host.navigate("variables")

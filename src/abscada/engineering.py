@@ -358,8 +358,9 @@ class CategoryField(QWidget):
         dialog = RecordDialog(self, tr("Categoría de alarmas"), category_fields(used), required=("id", "name"))
         def check():
             try:
-                validate_categories([dict(category, name=category["id"]) for category in self.categories()]
-                                    + [dict(dialog.data(), name=dialog.fields["name"].text())])
+                with located(file_of("alarms")) as place:
+                    validate_categories([dict(category, name=category["id"]) for category in self.categories()]
+                                        + [dict(dialog.data(), name=dialog.fields["name"].text())], place)
             except ValueError as exc:
                 dialog.refuse(exc)
         dialog.validator = check

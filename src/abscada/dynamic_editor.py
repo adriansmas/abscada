@@ -2,8 +2,8 @@
 import copy
 from collections import ChainMap
 from PySide6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QFormLayout,QCheckBox,QComboBox,QLineEdit,
-    QPushButton,QTableWidget,QTableWidgetItem,QHeaderView,QTabWidget,QLabel,QGroupBox,QScrollArea,QDoubleSpinBox)
-from .dialogs import EditorDialog
+    QPushButton,QTableWidget,QTableWidgetItem,QHeaderView,QTabWidget,QLabel,QGroupBox,QDoubleSpinBox)
+from .dialogs import EditorDialog, Scrolling
 from .value_editor import ValueEditor
 from .graphic_properties import ColorField
 from . import dynamics
@@ -312,7 +312,7 @@ class DynamicDialog(EditorDialog):
                 line=TagLine(studio,d.get(key,{}).get('tag',''),lambda kind=kind: tags_of(studio,{kind})); self.format[key]=line; form.addRow(title,line)
             page.addWidget(group)
         page.addStretch()
-        scroll=QScrollArea(); scroll.setWidgetResizable(True); scroll.setWidget(appearance)
+        scroll=Scrolling(appearance)
         has_style=bool(dynamics.style_keys(element['kind'])) or element['kind']=='lamp'
         if has_style:
             tabs.addTab(scroll,tr('Apariencia'))
@@ -320,7 +320,7 @@ class DynamicDialog(EditorDialog):
             tabs.addTab(scroll,tr('Apariencia'))
         self.motion=MotionForm(studio,element)
         if element['kind'] in dynamics.ROTATABLE|dynamics.FILLABLE|dynamics.MOVABLE:
-            tabs.addTab(self.motion,tr('Movimiento y nivel'))
+            tabs.addTab(Scrolling(self.motion),tr('Movimiento y nivel'))
         self.visible=ConditionList(studio,d.get('visible')); tabs.addTab(self.visible,tr('Visibilidad'))
         enabled=QWidget(); form=QVBoxLayout(enabled); self.enabled=ConditionList(studio,d.get('enabled')); form.addWidget(self.enabled)
         from .project_text_editor import ProjectTextField

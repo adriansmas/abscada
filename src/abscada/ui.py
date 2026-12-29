@@ -1,7 +1,6 @@
 """Engineering workspace. Live operation belongs to RuntimeWindow."""
 from __future__ import annotations
 import copy
-import re
 import uuid
 from PySide6.QtCore import Qt, QModelIndex, QPersistentModelIndex, QSize, QMimeData, QPointF, QSettings, QTimer
 from PySide6.QtGui import QAction, QDrag
@@ -26,7 +25,7 @@ from .project_actions import ProjectActions
 from .graphics import TOOL_NAMES, tool_icon, CanvasScene, CanvasView, ElementItem
 from .flexible_bar import FlexibleBar
 from .column_widths import ColumnWidths
-from .theme import STYLE, STUDIO_STYLE, prepare_application, search_field
+from .theme import STYLE, STUDIO_STYLE, breakable, prepare_application, search_field
 from .runtime_window import RuntimeWindow
 from .engineering import OperationalEngineering
 from .drawing import PATH_KINDS, SHAPE_KINDS
@@ -789,8 +788,7 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         """Window title and project name, with an asterisk while there are changes to save."""
         name = self.project.manifest["name"]
         self.setWindowTitle("abSCADA Studio · " + name + (" *" if self.dirty else ""))
-        # Long names go on in the next line, also those without spaces.
-        self.project_label.setText(re.sub(r"([_./-])", "\\1\u200b", name))
+        self.project_label.setText(breakable(name))
         self.project_label.setToolTip(name)
 
     def mark_saved(self):

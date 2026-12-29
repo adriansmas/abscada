@@ -1,6 +1,7 @@
 """Shared visual language for engineering and operation windows."""
 from pathlib import Path
 import os
+import re
 import sys
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPalette
 from PySide6.QtCore import QTranslator, QLibraryInfo
@@ -14,6 +15,11 @@ def search_field(placeholder):
     field.setClearButtonEnabled(True)
     field.addAction(QIcon(str(ICONS / "search.svg")), QLineEdit.ActionPosition.LeadingPosition)
     return field
+
+
+def breakable(text):
+    """A name or a path that goes on in the next line, although it has no spaces."""
+    return re.sub(r"([_./\\-])", "\\1\u200b", text)
 
 
 def light_palette():
@@ -97,6 +103,8 @@ QWidget#inspector, QWidget#resources { background: white; }
 QPushButton { background: white; border: 1px solid #d3dce7; padding: 7px 12px; border-radius: 5px; font-weight: 500; }
 QPushButton:hover { background: #edf3fa; border-color: #a4b6ce; }
 QPushButton:pressed { background: #dfe9f5; }
+QLineEdit:disabled, QComboBox:disabled, QAbstractSpinBox:disabled { color: #99a4b2; background: #f5f7fa; }
+QLabel:disabled, QCheckBox:disabled, QListWidget:disabled, QTreeView:disabled { color: #99a4b2; }
 QPushButton:disabled { color: #99a4b2; background: #f5f7fa; border-color: #e5eaf0; }
 QPushButton#primary { background: #147d75; border-color: #147d75; color: white; font-weight: 600; }
 QPushButton#primary:hover { background: #0f6963; }

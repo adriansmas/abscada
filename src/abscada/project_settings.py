@@ -10,7 +10,7 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (QListWidget, QListWidgetItem, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QPushButton,
                                QSpinBox, QTabWidget, QVBoxLayout, QWidget)
 
-from .dialogs import EditorDialog
+from .dialogs import EditorDialog, Scrolling
 from .geometry import minimum_size
 from .i18n import tr
 
@@ -110,10 +110,10 @@ def edit_project_settings(studio):
                   "a la ventana según la pestaña «Operación»."))
     note.setWordWrap(True); note.setObjectName("muted"); form.addRow(note)
     body.addWidget(size); body.addStretch()
-    tabs.addTab(general, tr("General"))
+    tabs.addTab(Scrolling(general), tr("General"))
 
     display = DisplayPanel(studio)
-    tabs.addTab(display, tr("Operación"))
+    tabs.addTab(Scrolling(display), tr("Operación"))
 
     records = QWidget(); form = QFormLayout(records)
     retention, alarm_retention = QSpinBox(), QSpinBox()

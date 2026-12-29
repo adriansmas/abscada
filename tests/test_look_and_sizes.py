@@ -1,14 +1,15 @@
 """Studio in small screens, and controls that look the same in every system."""
+import importlib
 import os
 import shutil
 import tomllib
 from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
-from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QColor, QIcon
-from PySide6.QtWidgets import (QAbstractScrollArea, QApplication, QComboBox, QDoubleSpinBox, QLabel, QLineEdit, QListWidget, QPushButton, QToolButton,
-                               QTreeWidgetItemIterator, QVBoxLayout, QWidget)
+from PySide6.QtCore import QSize, Qt, QTimer
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (QAbstractScrollArea, QApplication, QComboBox, QDoubleSpinBox, QLineEdit, QListWidget, QPushButton, QToolButton,
+                               QVBoxLayout, QWidget)
 from abscada import theme
 from abscada.dialogs import EditorDialog
 from abscada.project import Project
@@ -125,6 +126,51 @@ def test_a_dialog_is_never_larger_than_the_screen(app):
     plain.resize(available * 2); plain.show(); QApplication.processEvents()
     assert plain.width() < available.width() and plain.height() < available.height()
     plain.close()
+
+
+def first(studio, kind):
+    return next(e for screen in studio.project.screens.values() for e in screen["elements"] if e["kind"] == kind)
+
+
+def opened(name):
+    """An entry of the table below for a dialog that is a class of ``abscada``."""
+    module, cls = name.split(".")
+    return getattr(importlib.import_module("abscada." + module), cls)
+
+
+DIALOGS = dict(
+    alarm=lambda s: s.operational_editor.alarm_definitions.edit(s.project.alarms["items"][0]),
+    recording=lambda s: s.operational_editor.logs.edit(s.project.historian["files"][0]),
+    alarm_view=lambda s: s.operational_editor.edit_alarm_view(next(iter(s.project.alarm_views))),
+    trend=lambda s: s.operational_editor.edit_trend(next(iter(s.project.trends))),
+    users=lambda s: importlib.import_module("abscada.security_editor").edit_security(s),
+    first_users=lambda s: opened("first_users.FirstUsersDialog")(s, s.project).exec(),
+    opcua=lambda s: importlib.import_module("abscada.security_editor").edit_opcua_server(s),
+    settings=lambda s: importlib.import_module("abscada.project_settings").edit_project_settings(s),
+    libraries=lambda s: opened("library_editor.LibraryDialog")(s).exec(),
+    start=lambda s: opened("start_dialog.StartDialog")().exec(),
+    connection=lambda s: s.connection_form(None),
+    variable=lambda s: s.tag_form(next(iter(s.index.tags()))),
+    import_table=lambda s: opened("variable_import_dialog.VariableImportDialog")(s).exec(),
+    import_tia=lambda s: opened("tia_import_dialog.TiaImportDialog")(s).exec(),
+    dynamic_lamp=lambda s: opened("dynamic_editor.DynamicDialog")(s, first(s, "lamp")).exec(),
+    dynamic_text=lambda s: opened("dynamic_editor.DynamicDialog")(s, first(s, "text")).exec(),
+    actions=lambda s: opened("button_actions_editor.ButtonActionsDialog")(s, first(s, "button")).exec(),
+)
+
+
+@pytest.mark.parametrize("name", DIALOGS)
+def test_the_dialogs_fit_in_a_laptop_with_large_texts(studio, name):
+    """What they need at least, against 1366 × 768 at 150 % without the bar of the system."""
+    seen = []
+    def look():
+        dialog = QApplication.activeModalWidget()
+        width, layout = QWidget.width(dialog), dialog.layout()
+        seen.append((dialog.minimumSizeHint().width(), max(dialog.minimumSizeHint().height(), layout.totalMinimumHeightForWidth(width))))
+        dialog.reject()
+    QTimer.singleShot(0, look)
+    DIALOGS[name](studio)
+    assert seen[0][0] <= 895 and seen[0][1] <= 464, seen
 
 
 # --- look ----------------------------------------------------------------------------------------------
