@@ -2,7 +2,8 @@ import copy
 import time
 from pathlib import Path
 import pytest
-from abscada.project import Project, coerce
+from abscada.project import Project
+from abscada.values import coerce
 from abscada.runtime import Runtime
 from abscada.connectors import parse_address, S7, register, REGISTRY
 

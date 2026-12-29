@@ -288,7 +288,7 @@ class ScriptService:
 
     def apply(self, name, actions, change, state):
         """Validate every requested write before applying any of them."""
-        from .project import coerce
+        from .values import coerce
         for tag, value, *quality in actions:
             definition = self.runtime.tags.get(tag)
             if definition is None:

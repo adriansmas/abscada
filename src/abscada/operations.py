@@ -13,6 +13,9 @@ disk fails or stalls, nothing that produces events waits: they are kept and writ
 room is bounded; if it runs out, orders still go ahead (stopping something matters more than
 noting it), what could not be kept is counted apart for alarms and audit, the operator sees it
 as long as it lasts, and an ``archive_overflow`` line records it afterwards.
+
+If the file is damaged it is set aside, never deleted, and a new one goes on with what is known
+here: the occurrences still open, with their number, and what was waiting.
 """
 from __future__ import annotations
 
@@ -25,8 +28,8 @@ from threading import Condition, Event, Thread
 import time
 from .alarms import AlarmEngine
 from . import recording
-from .recorder import Recorder
-from .storage import Repository, RuntimeLease, database_path
+from .recorder import DAMAGE_NOTICE_SECONDS, Recorder, damage_text
+from .storage import Repository, RuntimeLease, audit_row, database_path, is_damaged
 from .i18n import tr
 
 log = logging.getLogger("abscada.archive")
@@ -47,6 +50,10 @@ BEHIND_SECONDS = 5
 # How long a loss stays on screen after the archive has recovered.
 LOSS_NOTICE_SECONDS = 30
 PRUNE_SECONDS = 3600
+# The wall clock changed if it moves this much more, or less, than the monotonic one.
+CLOCK_JUMP_SECONDS = 10
+# After a jump forward beyond belief nothing expires during this time: enough to notice it.
+CLOCK_HOLD_SECONDS = 3 * 86400
 
 
 def needed(project, audited):
@@ -79,6 +86,10 @@ class Operations:
         self._reported = (0, 0)  # losses already noted in the audit trail
         self._loss_since, self._loss_until, self._loss_shown = 0.0, 0.0, 0.0
         self._waiting_since = None
+        self._clock = (0.0, 0.0)     # wall and monotonic clocks, at the last look
+        self._held_at = None         # when the wall clock jumped forward: nothing expires for now
+        self._damaged, self._damaged_at = "", 0.0
+        self._alarm_fault = ""       # evaluating an alarm failed: a fault of the program
 
     # -- lifecycle ---------------------------------------------------------
     def start(self):
@@ -142,6 +153,14 @@ class Operations:
         if lossy:
             texts.append(tr("Archivo desbordado: {alarms} alarmas y {audits} acciones de auditoría no registradas",
                             alarms=alarms, audits=audits))
+        if self._alarm_fault:
+            texts.append(tr("Error interno al evaluar alarmas: {error}", error=self._alarm_fault))
+        if self._damaged and now - self._damaged_at < DAMAGE_NOTICE_SECONDS:
+            texts.append(damage_text(self._damaged))
+        held = self._held_at
+        if held is not None:
+            until = time.strftime("%Y-%m-%d %H:%M", time.localtime(held + CLOCK_HOLD_SECONDS))
+            texts.append(tr("La hora del equipo ha avanzado mucho de golpe: compruébala. Los datos caducados no se borran hasta {date}", date=until))
         texts.append(self.recorder.notice())
         return " · ".join(text for text in texts if text)
 
@@ -162,7 +181,7 @@ class Operations:
         """Never waits. The line carries the time of the action, not of its writing."""
         if self.thread is None or self.stopping.is_set():
             return
-        row = tuple(str(text).encode("utf-8", "replace").decode() for text in (action, target, actor, detail))
+        row = audit_row(action, target, actor, detail)
         with self._work:
             if len(self._audits) >= AUDIT_CAPACITY:
                 self.lost_audits += 1
@@ -184,7 +203,13 @@ class Operations:
         self._loss_until = now
 
     def _observe(self, sequence, name, sample, monotonic):
-        self.engine.observe(name, sample, monotonic, sample.timestamp)
+        try:
+            self.engine.observe(name, sample, monotonic, sample.timestamp)
+        except Exception as exc:
+            if not self._alarm_fault:
+                self._alarm_fault = f"{name}: {exc}"
+                self.audit("alarm_failed", name, detail=str(exc))
+            raise   # the store writes it in the log and goes on
 
     def _emit(self, event, occurrence):
         """An alarm entered or returned. Called by the engine, inside the store's section."""
@@ -228,17 +253,28 @@ class Operations:
         repository = None
         try:
             lease.acquire()
-            repository = Repository(self.path)
-            self._open(repository)
+            repository = Repository(self.path, replace_damaged=True)
+            if repository.damage:
+                self._recover(repository)
+            try:
+                self._open(repository)
+            except sqlite3.DatabaseError as exc:
+                if not is_damaged(exc, repository.connection):
+                    raise
+                self._recover(repository, exc)
+                self._open(repository)
             self.ready.set()
             next_commit = next_prune = 0.0
+            replaced = False
             while True:
                 stopping = self._wait(next_commit)
                 with self.store.lock:
                     self.engine.advance(time.monotonic())
                     if stopping:
                         self._detach()
+                self._watch_clock()
                 try:
+                    repository.reopen()
                     while self._write(repository) and stopping:
                         pass
                     self._serve(repository)
@@ -246,19 +282,30 @@ class Operations:
                         self._prune(repository)
                         next_prune = time.monotonic() + PRUNE_SECONDS
                     self.fault = ""
-                except (sqlite3.OperationalError, OSError) as exc:
+                except (sqlite3.DatabaseError, OSError) as exc:
+                    if is_damaged(exc, repository.connection) and not (stopping and replaced):
+                        replaced = True
+                        try:
+                            self._recover(repository, exc)
+                            continue
+                        except OSError as failure:   # it cannot be moved now: tried again below
+                            exc = failure
+                    elif not isinstance(exc, (sqlite3.OperationalError, OSError)):
+                        raise
                     # Locked, disk full, folder unreachable: keep everything and try again.
-                    repository.connection.rollback()
+                    if repository.connection:
+                        repository.connection.rollback()
                     if not self.fault:
                         log.error("El archivo no puede escribir: %s", exc)
                     self.fault = str(exc)
                     if stopping:
-                        raise
+                        raise exc
                     self.stopping.wait(RETRY_SECONDS)
                 if stopping:
                     break
                 next_commit = time.monotonic() + COMMIT_SECONDS
             repository.audit(time.time(), "runtime_stop", self.project.manifest["name"])
+            repository.set_clock(time.time(), self._held_at)
             repository.connection.commit()
             self.alarm_revision += 1
         except Exception as exc:
@@ -283,9 +330,8 @@ class Operations:
 
     def _open(self, repository):
         now = time.time()
-        repository.connection.executemany("INSERT OR IGNORE INTO recording_sources(tag,file_id) VALUES(?,?)",
-            [(tag, file["id"]) for file in recording.files(self.project) for tag in file["variables"]])
-        repository.connection.commit()
+        self._start_clock(repository, now)
+        self._catalogue(repository)
         while self._write(repository):   # left by a previous run that could not write it
             pass
         enabled = {a["id"] for a in self.project.alarms["items"] if a.get("enabled", True)}
@@ -302,6 +348,69 @@ class Operations:
                 engine.observe(name, self.store.samples[name], monotonic, now)
             self.store.watch(engine.by_tag, self._observe)
             self._attached = True
+
+    def _catalogue(self, repository):
+        repository.connection.executemany("INSERT OR IGNORE INTO recording_sources(tag,file_id) VALUES(?,?)",
+            [(tag, file["id"]) for file in recording.files(self.project) for tag in file["variables"]])
+        repository.connection.commit()
+
+    def _recover(self, repository, exc=None):
+        """Go on with a new file after a damaged one, which ``exc`` found (None: opening it did).
+        The occurrences that are still open are written again, before what was waiting."""
+        if exc is not None:
+            repository.replace(exc)
+        aside, error = repository.damage
+        self._damaged, self._damaged_at = aside.name, time.monotonic()
+        with self.store.lock, self._work:
+            entering = {occurrence for event, occurrence in self._events if event == "incoming"}
+            leaving = {occurrence for event, occurrence in self._events if event == "outgoing"}
+            known = {*(self.engine.occurrences() if self.engine else ()), *leaving}
+            again = []
+            for occurrence in sorted(known - entering - set(self._unqueued.values()), key=lambda o: o.entered_at):
+                again.append(("incoming", occurrence))
+                if occurrence.acknowledged:
+                    again.append(("ack", occurrence))
+                if occurrence.returned_at is not None and occurrence not in leaving:
+                    again.append(("outgoing", occurrence))
+            self._events.extendleft(reversed(again))
+        self.audit("archive_damaged", self.path.name, detail=f"file={aside.name}; error={error}")
+        self._catalogue(repository)
+
+    # -- the wall clock ----------------------------------------------------
+    def _longest_gap(self):
+        """Seconds the clock can advance without a Runtime before it is hard to believe: 30 days,
+        or half of the shortest retention, which such an advance would halve; never less than one."""
+        days = min(self.project.historian.get("retention_days", 90), self.project.alarms.get("retention_days", 365))
+        return 86400 * max(1, min(30, days / 2))
+
+    def _start_clock(self, repository, now):
+        """Compare the clock with the last one the archive saw."""
+        seen, held = repository.clock()
+        self._held_at = held if held is not None and 0 <= now - held < CLOCK_HOLD_SECONDS else None
+        if seen is not None:
+            if now - seen > self._longest_gap():
+                self._held_at = now
+                self._note_jump(seen, now)
+            elif now - seen < -CLOCK_JUMP_SECONDS:
+                self._note_jump(seen, now)
+        self._clock = (now, time.monotonic())
+        repository.set_clock(now, self._held_at)
+
+    def _watch_clock(self):
+        now, monotonic = time.time(), time.monotonic()
+        expected = self._clock[0] + monotonic - self._clock[1]
+        self._clock = (now, monotonic)
+        if abs(now - expected) >= CLOCK_JUMP_SECONDS:
+            self._note_jump(expected, now)
+            if now - expected > self._longest_gap():
+                self._held_at = now
+        if self._held_at is not None and not 0 <= now - self._held_at < CLOCK_HOLD_SECONDS:
+            self._held_at = None   # it was put right, or it has had time to be
+
+    def _note_jump(self, before, now):
+        log.warning("La hora del equipo ha cambiado %+.0f s", now - before)
+        before, after = (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at)) for at in (before, now))
+        self.audit("clock_jump", self.project.manifest["name"], detail=f"from={before}; to={after}")
 
     def _detach(self):
         if self._attached:
@@ -370,17 +479,26 @@ class Operations:
                 continue
             # A failed command (database locked, missing operator) affects only itself.
             try:
+                now = time.time()
                 with repository.connection:
-                    result = repository.acknowledge(instances, time.time(), actor, comment)
+                    result = repository.acknowledge(instances, now, actor, comment)
                 with self.store.lock:
-                    self.engine.acknowledged(instances)
+                    self.engine.acknowledged(instances, now, actor)
                 self.alarm_revision += 1
                 future.set_result(result)
             except Exception as exc:
                 future.set_exception(exc)
+                if is_damaged(exc):
+                    raise
 
     def _prune(self, repository):
         now = time.time()
+        with repository.connection:
+            repository.set_clock(now, self._held_at)
+            for action, count in repository.trim_audit().items():
+                repository.audit(now, "audit_trimmed", action, detail=f"rows={count}")
+        if self._held_at is not None:
+            return
         days = self.project.historian.get("retention_days", 90)
         repository.prune(now, days, self.project.alarms.get("retention_days", 365))
         known = {row[0] for row in repository.connection.execute("SELECT DISTINCT file_id FROM recording_sources")}

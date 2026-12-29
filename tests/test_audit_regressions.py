@@ -8,7 +8,8 @@ import pytest
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
-from abscada.project import Project, coerce
+from abscada.project import Project
+from abscada.values import coerce
 from abscada.runtime import Runtime, Sample
 from abscada.tag_store import TagStore
 from abscada.storage import Repository, ProjectSampleReader, database_path, ArchiveReader

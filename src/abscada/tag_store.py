@@ -7,9 +7,12 @@ Nothing in that section waits for a disk, a network or another thread.
 """
 from __future__ import annotations
 
+import logging
 import time
 from threading import Lock
 from typing import NamedTuple
+
+log = logging.getLogger("abscada.runtime")
 
 # Changes kept for ``changes(since)``; a consumer further behind refreshes everything.
 CHANGE_LOG = 100_000
@@ -51,6 +54,7 @@ class TagStore:
                         for name, tag in tags.items()}
         self._log, self._log_base = [], 0
         self._watchers = {}   # name -> tuple of functions(sequence, name, sample, monotonic)
+        self.watcher_failures, self._failed = 0, set()
 
     # -- changes -----------------------------------------------------------
     def set_many(self, updates):
@@ -76,7 +80,10 @@ class TagStore:
             log.append(name)
             if name in watchers:
                 for watcher in watchers[name]:
-                    watcher(self._log_base + len(log), name, sample, monotonic)
+                    try:
+                        watcher(self._log_base + len(log), name, sample, monotonic)
+                    except Exception as exc:   # its fault, not that of who writes nor of the other changes
+                        self._watcher_failed(name, exc)
         changed = len(log) > before
         excess = len(log) - CHANGE_LOG
         if excess >= CHANGE_BLOCK:
@@ -84,9 +91,16 @@ class TagStore:
             self._log_base += excess
         return changed
 
+    def _watcher_failed(self, name, exc):
+        self.watcher_failures += 1
+        if name not in self._failed:   # once per variable: it may fail at every change
+            self._failed.add(name)
+            log.error("Fallo de un observador al cambiar %s", name, exc_info=exc)
+
     def watch(self, names, watcher):
         """Call ``watcher(sequence, name, sample, monotonic)`` at every change of ``names``,
-        inside the critical section: it must be short, never block and never use the store.
+        inside the critical section: it must be short, never block and never use the store. If it
+        fails, the error goes to the log and everybody else gets the change all the same.
         The caller holds ``lock``, so it can read the starting samples without missing a change."""
         for name in names:
             self._watchers[name] = self._watchers.get(name, ()) + (watcher,)

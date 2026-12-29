@@ -122,9 +122,34 @@ runtime/
 - Un único escritor por proyecto: un bloqueo de archivo impide arrancar dos Runtime sobre la misma carpeta. Si al cerrar una comunicación o el archivo tardan más de 5 s, el bloqueo se mantiene hasta que terminan y se suelta solo.
 - Alarmas, auditoría y registro van por caminos separados: ninguno puede retrasar ni desplazar a otro. Las alarmas se evalúan en memoria al llegar cada lectura; el disco solo recibe sus entradas y retornos.
 - Si el archivo no puede escribir (disco lleno, base bloqueada), se avisa, lo pendiente se conserva y se reintenta cada segundo; al recuperarse se guarda con sus horas originales, sin reiniciar Runtime. Caben 50.000 ocurrencias de alarma y 20.000 líneas de auditoría. Si aun así se agota, **las órdenes siguen adelante** (impedir una parada sería peor que no anotarla), lo perdido se cuenta por separado y queda en la auditoría como `archive_overflow` con su intervalo. De las alarmas solo se pierden las que entraron y salieron sin sitio; las que siguen activas se guardan después con su hora real. Lo pendiente se pierde si se cierra Runtime antes de recuperar el disco.
-- Un ACK que falla devuelve el error al operador y no se aplica. Un archivo dañado detiene la escritura de alarmas y auditoría, aunque las alarmas se siguen evaluando y contando en la barra: corrige la causa y reinicia Runtime.
+- Un ACK que falla devuelve el error al operador y no se aplica.
 - La retención se aplica al arrancar y cada hora: borra los días caducados, también de los registros retirados, y las ocurrencias cerradas antiguas, nunca las activas o pendientes de ACK. Borrar datos no reduce el tamaño del archivo; no ejecutes VACUUM durante la adquisición.
+- La auditoría se conserva los mismos días que las alarmas, con un máximo de un millón de líneas de cada acción: algo que se repite sin fin (un script que ordena en bucle, intentos de acceso fallidos) solo desplaza sus propias líneas antiguas. Las órdenes de los scripts se cuentan aparte y nunca desplazan las de las personas. El resultado de cada orden (enviada o fallida) indica también quién la dio, su origen y su valor. Si se llega al máximo queda anotado como `audit_trimmed`. Los textos muy largos se recortan y dicen cuántos caracteres faltan.
+- Si el archivo no puede guardar un valor concreto, guarda el resto del ciclo, marca el hueco de esa variable con calidad mala, la nombra en el aviso y lo anota como `recording_rejected`.
 - Usa almacenamiento local. Para copiar en caliente, usa **Herramientas → Copia de seguridad de los registros**: copiar solo el `.sqlite3` puede perder lo que aún está en el WAL.
+
+### Base de datos dañada
+
+Runtime arranca y sigue registrando aunque encuentre dañado `scada.sqlite3` o el fichero de un día. No borra nada: aparta el archivo, con sus `-wal` y `-shm`, como `<nombre>.damaged-<fecha UTC>` en la misma carpeta, empieza uno nuevo, lo avisa en pantalla durante 24 horas y lo anota como `archive_damaged`. Si el daño aparece en marcha, las alarmas abiertas pasan al nuevo con su número, sus horas y su ACK. Si se descubre al arrancar, las que siguen cumpliéndose vuelven a entrar con la hora del arranque.
+
+Un archivo bloqueado, sin permiso, de solo lectura o con el disco lleno **no** está dañado y no se aparta: se reintenta, o Runtime no arranca y dice por qué.
+
+El historial anterior deja de verse en los visores, pero suele poder recuperarse en gran parte. Con la herramienta `sqlite3` de sqlite.org, sobre una **copia** de los tres archivos en otra carpeta y sin cambiar sus nombres entre sí:
+
+```text
+sqlite3 scada.sqlite3.damaged-20261229T031500Z "PRAGMA integrity_check"
+sqlite3 scada.sqlite3.damaged-20261229T031500Z ".recover" | sqlite3 recuperado.sqlite3
+```
+
+- Un fichero diario recuperado se puede devolver a su carpeta con su nombre original (`2026-12-29.sqlite3`) si ese día no tiene ya uno nuevo; hazlo con Runtime parado.
+- `scada.sqlite3` recuperado se consulta aparte: no lo mezcles con el nuevo, porque sus números de alarma se repetirían.
+- Los archivos apartados no caducan. Bórralos tú cuando ya no los necesites, y revisa el disco: un daño rara vez viene solo.
+
+### Hora del equipo
+
+Los retardos y la duración de las alarmas no dependen de la hora del equipo. Un cambio de 10 s o más en marcha, o una hora anterior a la última guardada al arrancar, queda en la auditoría como `clock_jump` (también aparece al volver de una suspensión). Si la hora se atrasa durante una alarma, su retorno se calcula con lo que duró: nunca es anterior a la entrada.
+
+Si la hora avanza de golpe más de 30 días, o más de la mitad de la retención más corta si es menos (mínimo un día), Runtime no borra datos caducados durante 3 días y avisa: compruébala. Si era correcta, por ejemplo tras una parada larga, no hay que hacer nada.
 
 ## Auditoría
 

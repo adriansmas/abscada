@@ -25,6 +25,12 @@ RETRY_SECONDS = 1
 # Periods are considered well again after this long without missing one.
 SETTLED_SECONDS = 10
 HISTORY = 240   # cycles kept for the percentiles
+# How long a damaged file that was replaced stays on screen; the audit trail keeps it.
+DAMAGE_NOTICE_SECONDS = 86400
+
+
+def damage_text(name):
+    return tr("Base de datos dañada: se ha apartado como {name} y se ha empezado otra", name=name)
 
 
 class _File:
@@ -41,6 +47,9 @@ class _File:
         self.durations, self.periods = deque(maxlen=HISTORY), deque(maxlen=HISTORY)
         # The hole that is open now: periods missed, wall clock limits, and why.
         self.missed, self.since, self.until, self.last_miss, self.error = 0, 0.0, 0.0, 0.0, ""
+        self.refused = {}      # variables whose value could not be stored in the last cycle: reason
+        self.noted = set()     # those already in the audit trail
+        self.damaged, self.damaged_at = "", 0.0
 
     def miss(self, count, mono, error=""):
         now = time.time()
@@ -102,9 +111,11 @@ class Recorder:
         if file.previous is not None and abs((wall - file.last_at) - (started - file.last_start)) > file.period:
             file.previous = None   # the clock of the computer was changed: its times do not follow on
         try:
-            file.archive.write(list(zip(file.names, self.read(file.names))), wall, file.previous)
+            refused = file.archive.write(list(zip(file.names, self.read(file.names))), wall, file.previous)
+            self._note(file, refused)
         except Exception as exc:   # whatever it is, the other files and the next periods go on
             file.miss(1, started, str(exc))
+            self._note(file, file.refused)
             try:
                 file.archive.close()   # opened again at the next attempt
             except (sqlite3.Error, OSError):
@@ -121,6 +132,17 @@ class Recorder:
         if file.missed and started - file.last_miss >= SETTLED_SECONDS:
             self._report(file)
 
+    def _note(self, file, refused):
+        """What the last write had to leave out or set aside."""
+        file.refused = refused
+        for tag in refused.keys() - file.noted:
+            file.noted.add(tag)
+            self.audit("recording_rejected", tag, detail=f"file={file.id}; error={refused[tag]}")
+        while file.archive.damages:
+            aside, error = file.archive.damages.pop(0)
+            file.damaged, file.damaged_at = f"{file.id}/{aside.name}", time.monotonic()
+            self.audit("archive_damaged", file.id, detail=f"file={aside.name}; error={error}")
+
     def _report(self, file):
         if file.missed:
             self.audit("recording_gap", file.id, detail=f"periods={file.missed}; from={_utc(file.since)}; to={_utc(file.until)}"
@@ -128,12 +150,19 @@ class Recorder:
             file.missed, file.error = 0, ""
 
     def notice(self):
-        """Files that are missing periods now, for the operator; empty when all is well."""
+        """Files that are missing periods or variables now, or whose database was damaged, for
+        the operator; empty when all is well."""
         texts = []
         for file in self.files:
             if file.missed:
                 texts.append(tr("Registro {name}: {count} periodos sin guardar", name=file.name, count=file.missed)
                              + (f" ({file.error})" if file.error else ""))
+            refused = sorted(file.refused)
+            if refused:
+                texts.append(tr("Registro {name}: no se puede guardar el valor de {tags}", name=file.name,
+                                tags=", ".join(refused[:3]) + (f" (+{len(refused) - 3})" if len(refused) > 3 else "")))
+            if file.damaged and time.monotonic() - file.damaged_at < DAMAGE_NOTICE_SECONDS:
+                texts.append(damage_text(file.damaged))
         return " · ".join(texts)
 
     def diagnostics(self):
@@ -143,7 +172,7 @@ class Recorder:
             durations, periods = list(file.durations), list(file.periods)
             result[file.id] = dict(
                 interval_ms=file.period * 1000, variables=len(file.names), cycles=file.cycles, missed=file.missed_total,
-                last_at=file.last_at, error=file.error,
+                last_at=file.last_at, error=file.error, refused=dict(file.refused),
                 write_p50_ms=_ms(percentile(durations, .5)), write_p95_ms=_ms(percentile(durations, .95)),
                 write_max_ms=_ms(max(durations, default=None)),
                 period_p95_ms=_ms(percentile(periods, .95)), period_max_ms=_ms(max(periods, default=None)))

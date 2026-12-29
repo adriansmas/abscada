@@ -278,3 +278,17 @@ def test_reading_an_archive_does_not_change_it(station):
     path, = recording.path(project, "fast").glob("*.sqlite3")
     assert not ArchiveReader(path).query("SELECT 1 FROM sqlite_master WHERE name='recording_spans'")
     assert storage.OLD_HOLE == 2.5
+
+
+def test_a_damaged_file_set_aside_is_a_hole(station):
+    project, clock = station
+    clock.start = epoch("2026-10-01T23:59:50")
+    session = Session(project, clock); session.record(20)
+    today = sorted(recording.path(project, "fast").glob("*.sqlite3"))[-1]
+    session.files["fast"].archive.close()
+    today.write_bytes(b"this is not a database" * 1000)
+    session.files["fast"].archive.repository = None
+    session.record(10); session.close()
+    assert list(today.parent.glob("*.damaged-*"))
+    midnight = epoch("2026-10-02T00:00:00") - START
+    assert seen(project) == ([(midnight - 1, midnight + 10)],) * 2
