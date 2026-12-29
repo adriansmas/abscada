@@ -45,7 +45,16 @@ Para el integrador o el responsable de la planta. Aplica la defensa en profundid
 | `<proyecto>\pki\trusted\` | Certificados de PLC y clientes aceptados | Se versiona con el proyecto; revisa sus cambios en Git: añadir uno aquí equivale a confiar en ese equipo |
 | `<proyecto>\runtime\*.sqlite3` | Histórico, alarmas y auditoría | Copias de seguridad periódicas |
 
-Todo lo que define el proyecto viaja con él, como en TIA Portal: cuentas, contraseñas de conexión, certificado OPC UA y listas de confianza. Al copiar el proyecto a otro puesto, los PLC siguen confiando en él y no hay que volver a escribir contraseñas. A cambio, **quien tenga una copia del proyecto o de su repositorio tiene las huellas de las cuentas, las contraseñas de los PLC y la clave privada OPC UA**. Trata la carpeta y el repositorio como información confidencial, exige contraseñas largas (`password_min_length`) y no publiques proyectos reales. Solo `runtime\` (histórico, alarmas y auditoría) queda fuera de Git.
+Todo lo que define el proyecto viaja con él, como en TIA Portal: cuentas, contraseñas de conexión, certificado OPC UA y listas de confianza. Al copiar el proyecto a otro puesto, los PLC siguen confiando en él y no hay que volver a escribir contraseñas. A cambio, hay que proteger las dos copias, que no contienen lo mismo:
+
+- **Quien tenga la carpeta del proyecto lo tiene todo**: las huellas de las cuentas, las contraseñas de los PLC, la clave privada OPC UA y el histórico.
+- **Quien tenga solo el repositorio Git** (un clon, un remoto) tiene las huellas de las cuentas, los certificados de confianza y el diseño completo de la instalación, pero no las contraseñas de los PLC ni la clave privada: `secrets.json`, `pki\own\`, `pki\rejected\` y `runtime\` están en el `.gitignore` que mantiene abSCADA. Un proyecto recuperado de Git necesita que se vuelvan a escribir las contraseñas y que los equipos acepten su certificado nuevo.
+
+Si alguien añadió esos archivos a mano (`git add -f`, o `git add .` con la versión 0.5.0b5 o anterior), siguen en el historial: cambia esas contraseñas y renueva el certificado. Trata la carpeta y el repositorio como información confidencial, exige contraseñas largas (`password_min_length`) y no publiques proyectos reales.
+
+### Proyectos recibidos de terceros
+
+Abrir, editar y guardar un proyecto no ejecuta nada de lo que trae: ni sus scripts, ni los programas que nombre su carpeta `.git` (hooks, filtros, firmas, alias). **Iniciar Runtime sí ejecuta sus scripts**, con los permisos de tu cuenta, y se conecta a los equipos que indique: revísalos antes. Usar `git` por tu cuenta en esa carpeta también obedece a su configuración; si no te fías de quien la envía, borra `.git` y activa las versiones de nuevo.
 
 ### Renovar un certificado OPC UA
 

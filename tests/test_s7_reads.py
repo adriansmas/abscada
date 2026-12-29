@@ -135,7 +135,7 @@ def free_port():
         return probe.getsockname()[1]
 
 
-def test_runtime_reads_s7_blocks_over_tcp(monkeypatch):
+def test_runtime_reads_s7_blocks_over_tcp(monkeypatch, tmp_path):
     pytest.importorskip("snap7")
     from plc_simulators.s7 import create_server
     port = free_port()
@@ -145,7 +145,7 @@ def test_runtime_reads_s7_blocks_over_tcp(monkeypatch):
     calls = []
     original = S7._db_read
     monkeypatch.setattr(S7, "_db_read", lambda self, db, start, size: calls.append((db, start, size)) or original(self, db, start, size))
-    project = Project.load(DEMO)
+    project = Project.load(DEMO); project.root = tmp_path      # its lock and files are not those of another run
     project.connections = [dict(id="plc", protocol="s7", host="127.0.0.1", rack=0, slot=1, port=port, poll_ms=50)]
     project.variables = ([dict(name=f"Bit{b}", type="bool", initial=False, writable=True,
                                binding=dict(connection="plc", address=f"%DB1.DBX0.{b}")) for b in range(8)]

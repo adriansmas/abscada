@@ -8,13 +8,13 @@ from abscada.runtime import Runtime
 from test_core import DEMO, wait_for
 
 
-def test_tcp_s7_runtime_reads_and_writes():
+def test_tcp_s7_runtime_reads_and_writes(tmp_path):
     # Find an available unprivileged port for a local integration server.
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
     server, memory = create_server(port)
-    project = Project.load(DEMO)
+    project = Project.load(DEMO); project.root = tmp_path      # its lock and files are not those of another run
     project.connections = [dict(id="plc", protocol="s7", host="127.0.0.1", rack=0, slot=1, port=port, poll_ms=100)]
     project.variables = [
         dict(name="Run", type="bool", initial=False, writable=True, binding=dict(connection="plc", address="%DB1.DBX0.0")),
@@ -36,11 +36,11 @@ def test_tcp_s7_runtime_reads_and_writes():
         server.destroy()
 
 
-def test_missing_plc_marks_values_bad_instead_of_generating_them():
+def test_missing_plc_marks_values_bad_instead_of_generating_them(tmp_path):
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
-    project = Project.load(DEMO)
+    project = Project.load(DEMO); project.root = tmp_path      # its lock and files are not those of another run
     project.connections[0]["port"] = port
     runtime = Runtime(project)
     runtime.start()

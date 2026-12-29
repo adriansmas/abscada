@@ -16,6 +16,8 @@ Extras: `s7` (python-snap7), `modbus` (pyModbusTCP), `opcua` (asyncua), `serial`
 
 `python -m pytest -q` cubre el dominio, los protocolos contra servidores TCP reales en localhost (los serie, contra equipos simulados por TCP y `loop://`), alarmas y archivo, scripts, seguridad, idiomas, librerías, la interfaz de Studio y Runtime (Qt offscreen) y los ejemplos. Las pruebas S7 se omiten si falta python-snap7.
 
+Una prueba que escriba dentro del repositorio falla: carga el ejemplo y cambia `project.root` a `tmp_path`, o copia su carpeta allí.
+
 CI (`.github/workflows/tests.yml`) ejecuta Windows y Linux con Python 3.11 y 3.14, además de `pip-audit`. macOS no está en la matriz.
 
 ```powershell
@@ -31,6 +33,9 @@ Monolito modular. El dominio y las comunicaciones no importan Qt; los adaptadore
 | --- | --- |
 | `project`, `variable_links`, `structures` | Modelo del proyecto, enlaces y tipos |
 | `project_documents`, `project_storage`, `versioning` | Inventario de documentos, lectura y guardado como una transacción, versiones Git |
+| `git_repository` | Órdenes de Git sobre un repositorio cuya configuración no es de fiar. Ningún otro módulo ejecuta Git |
+| `locked_json` | Archivos con credenciales (`users.json`, `secrets.json`) que cambian varios programas: leer, modificar y escribir con el bloqueo tomado |
+| `image_limits` | Coste de una imagen antes de dibujarla |
 | `project_validation`, `screen_validation`, `operational_config`, `validation` | Reglas del proyecto por dominios y nombres de archivo |
 | `connectors`, `protocol_definition`, `block_reads`, `modbus`, `modbus_rtu`, `serial_link`, `serial_ascii`, `ads`, `opcua` | Transporte y esquemas de conexión y enlace (S7 está en `connectors`; `serial_link` es el puerto serie o TCP en bruto común; `block_reads` planifica y divide los bloques de S7 y Modbus) |
 | `runtime` | Punto de entrada: variables, órdenes, arranque y parada de los servicios |

@@ -2,12 +2,13 @@
 import argparse
 import json
 from pathlib import Path
-from abscada.faceplate_libraries import validate_package
+from abscada.faceplate_libraries import check_images, validate_package
 from abscada.dynamics import KNOWN_PROPERTIES as PROPERTIES
 
 
 def validate(package):
     validate_package(package)
+    check_images(package)
     for name, document in package['faceplates'].items():
         for element in document['elements']:
             unknown = set(element) - PROPERTIES

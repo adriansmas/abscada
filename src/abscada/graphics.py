@@ -1,6 +1,7 @@
 """Rendering shared by a design-only canvas and an operational canvas."""
 from __future__ import annotations
 import copy
+import logging
 import math
 import shiboken6
 from PySide6.QtCore import Qt, QRectF, QPointF, QTimer, QEvent, Signal
@@ -12,6 +13,8 @@ from .paint_objects import color as shared_color, font as shared_font, is_dark, 
 from .drawing import PATH_KINDS, SHAPE_KINDS, world_points, set_points
 from .vector_graphics import element_path, paint_vector, DrawingInteraction
 from .i18n import tr, tr_existing, using_language
+
+log = logging.getLogger("abscada.images")
 
 TOOL_NAMES = {"text": tr("Texto"), "lamp": tr("Piloto"), "button": tr("Botón"),
            "input": tr("Entrada"), "bar": tr("Barra"), "gauge": tr("Indicador"), "image": tr("Imagen"), "faceplate": tr("Objeto de librería"),
@@ -69,6 +72,7 @@ def tool_icon(kind):
 
 _SVG = {}
 _PIXMAPS = {}
+_REFUSED = {}
 _STATS = {}
 # A file edited while the program runs is noticed within this time, without a file system
 # call at every repaint.
@@ -90,6 +94,23 @@ def _version(path):
     return None if known[1] is None else (key, known[1])
 
 
+def _drawable(key, path):
+    """False if the image cannot be read or would stop the interface; ``image_problem`` says why."""
+    from .image_limits import read_image
+    try:
+        read_image(path)
+        return True
+    except (ValueError, OSError) as exc:
+        _REFUSED[key] = str(exc)
+        log.warning("%s", exc)
+        return False
+
+
+def image_problem(path):
+    """Why an image already asked for is not drawn, or ""."""
+    return _REFUSED.get(_version(path), "")
+
+
 def svg_renderer(path):
     """Cached QSvgRenderer per file and modification time; None if the SVG is invalid."""
     from PySide6.QtSvg import QSvgRenderer
@@ -97,10 +118,10 @@ def svg_renderer(path):
     if key is None:
         return None
     if key not in _SVG:
-        renderer = QSvgRenderer(str(path))
+        renderer = QSvgRenderer()
         if hasattr(renderer, "setAspectRatioMode"):  # Qt 6.7+: symbols keep their proportions
             renderer.setAspectRatioMode(Qt.AspectRatioMode.KeepAspectRatio)
-        _SVG[key] = renderer if renderer.isValid() else None
+        _SVG[key] = renderer if _drawable(key, path) and renderer.load(str(path)) else None
     return _SVG[key]
 
 
@@ -110,7 +131,7 @@ def pixmap(path):
     if key is None:
         return QPixmap()
     if key not in _PIXMAPS:
-        _PIXMAPS[key] = QPixmap(str(path))
+        _PIXMAPS[key] = QPixmap(str(path)) if _drawable(key, path) else QPixmap()
     return _PIXMAPS[key]
 
 
@@ -320,7 +341,7 @@ def _paint(painter, e, host, rect):
         painter.drawRoundedRect(rectangle(x+6, y+h-6-(h-12)*ratio, w-12, (h-12)*ratio), 4, 4)
         return
     if kind == "image":
-        image = QPixmap()
+        image, problem = QPixmap(), ""
         try:
             source = e.get("source", "")
             path = host.project.asset(source) if source else None
@@ -331,6 +352,7 @@ def _paint(painter, e, host, rect):
                     return
             elif path is not None:
                 image = pixmap(path)
+            problem = image_problem(path) if path is not None else ""
         except ValueError:
             pass
         if not image.isNull():
@@ -340,7 +362,7 @@ def _paint(painter, e, host, rect):
         painter.setBrush(QColor("#f3f6fa"))
         painter.drawRoundedRect(rect, 5, 5)
         painter.setPen(QColor("#8092a7"))
-        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, tr("Imagen"))
+        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, problem or tr("Imagen"))
         return
     if kind == "button":
         painter.setBrush(shared_color(e.get("color", "#e6f3f1")))

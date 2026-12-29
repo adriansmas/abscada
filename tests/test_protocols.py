@@ -43,7 +43,7 @@ def test_future_protocol_owns_schema_without_changes_to_project_or_editor(tmp_pa
         del REGISTRY["test_symbols"]
 
 
-def test_slow_connection_cannot_delay_other_cycles():
+def test_slow_connection_cannot_delay_other_cycles(tmp_path):
     entered, release = Event(), Event()
     calls = []
     class Adapter:
@@ -64,7 +64,7 @@ def test_slow_connection_cannot_delay_other_cycles():
     register("test_isolation", Adapter)
     runtime = None
     try:
-        project = Project.load(DEMO)
+        project = Project.load(DEMO); project.root = tmp_path      # its lock and files are not those of another run
         project.connections = [dict(id=id, protocol="test_isolation", host="localhost", poll_ms=cycle) for id, cycle in [("slow", 500), ("fast", 50)]]
         project.variables = [dict(name=id, type="float", initial=0.0, writable=False,
              binding=dict(connection=id, address="%DB1.DBD0")) for id in ["slow", "fast"]]
