@@ -193,7 +193,7 @@ class History:
         for name, splices in step.splices.items():
             old = unpack(self.packed[name])
             holder = [unpack(self.packed[name])]
-            for splice in reversed(splices) if backwards else splices:
+            for splice in splices:      # in any order: they are in different places, whose paths no other moves
                 _apply(holder, splice, backwards)
             setattr(project, name, holder[0])
             self.packed[name] = result.packed[name] = pack(holder[0])

@@ -195,3 +195,26 @@ def test_what_the_session_knows_of_the_files_is_not_history(tmp_path):
     assert not history.changes(project)
     history.undo(project)
     assert project.manifest["name"] == "a" and project.disk is saved is not disk
+
+
+def test_a_change_after_undoing_forgets_what_could_be_redone():
+    project = Project.load(ROOT / "examples/hydro")
+    history = History(project)
+    for name in ("one", "two"):
+        project.manifest["name"] = name
+        history.record(history.changes(project))
+    history.undo(project)
+    project.manifest["name"] = "three"
+    history.record(history.changes(project))
+    assert not history.redo(project) and project.manifest["name"] == "three"
+    history.undo(project)
+    assert project.manifest["name"] == "one"
+
+
+def test_a_refused_edit_goes_back_to_the_exact_values():
+    project = Project.load(ROOT / "examples/hydro")
+    project.variables[0]["initial"] = 1
+    history = History(project)
+    project.variables[0]["initial"] = True
+    history.restore(project)
+    assert project.variables[0]["initial"] == 1 and type(project.variables[0]["initial"]) is int

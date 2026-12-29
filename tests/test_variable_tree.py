@@ -152,6 +152,13 @@ def test_the_index_is_that_of_the_current_state_through_every_kind_of_change(stu
     assert studio.mutate(lambda: project.variables[0].update(initial=7.5)); right()
     assert studio.mutate(lambda: project.variables.append(variable("Otra", "Motor"))); right()
 
+    studio.change(lambda: project.variables[-1].update(name="Otra2")); right()
+    first = next(iter(index.tags()))
+    file = project.historian["files"]
+    studio.change(lambda: file.append(dict(id="f", name="F", interval_ms=1000, variables=[]))); index.recordings()
+    studio.change(lambda: file[-1]["variables"].append(first))
+    assert index.recordings()[first] == "f"
+
     def refused():
         project.variables[0]["name"] = "Mala"; index.tags()
         project.variables.append(variable("Mala"))

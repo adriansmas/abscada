@@ -96,7 +96,7 @@ def test_project_name_and_new_screen_are_in_sight(studio, monkeypatch):
 def test_side_panels_fold_to_widen_the_canvas_and_are_remembered(studio, new_project):
     width = studio.view.width()
     studio.wide_action.trigger(); QApplication.processEvents()
-    assert not studio.resources_panel.isVisible() and not studio.inspector.isVisible()
+    assert studio.wide_action.isChecked() and not studio.resources_panel.isVisible() and not studio.inspector.isVisible()
     assert studio.view.width() > width + 400
     studio.add_element("text")                       # selecting does not bring the panel back
     assert not studio.inspector.isVisible()
