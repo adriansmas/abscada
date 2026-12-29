@@ -12,7 +12,7 @@ Lo que exige atención mientras dura (el archivo no puede escribir o pierde dato
 
 Las pantallas se redibujan solo donde cambia algo: un valor que no cambia no consume procesador. El periodo de refresco (100 ms por defecto) se ajusta en **Ajustes del proyecto → Operación → Refresco de pantalla**; en puestos lentos, 250 ms.
 
-Con usuarios y roles activados, hay que iniciar sesión para dar órdenes, cambiar consignas, ejecutar scripts de botón y reconocer alarmas, y cada acción queda a nombre del usuario. Sin seguridad, el nombre de operador es texto libre y no acredita identidad.
+Con usuarios y roles activados, hay que iniciar sesión para dar órdenes, cambiar consignas, ejecutar scripts de botón y reconocer alarmas, y cada acción queda a nombre del usuario. La sesión se cierra por inactividad y también si alguien borra o desactiva la cuenta o le cambia la contraseña; un cambio de rol se aplica al momento. Sin seguridad, el nombre de operador es texto libre y no acredita identidad.
 
 ## Órdenes
 

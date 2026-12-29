@@ -25,11 +25,14 @@ Para el integrador o el responsable de la planta. Aplica la defensa en profundid
    - Una cuenta por persona; nunca cuentas compartidas.
    - Rol «Observador» para quien solo mira; «Operador» para mandos y ACK; «Supervisor» con *Gestionar usuarios* para muy pocas personas.
    - Contraseña de al menos 12 caracteres, cierre por inactividad entre 10 y 15 minutos y bloqueo tras 5 fallos.
+   - Desactivar o borrar una cuenta, cambiarle la contraseña o el rol en Studio afecta también a la sesión abierta en Runtime: pierde los permisos al momento y, salvo si solo cambia el rol, se cierra.
    - Controles críticos (por ejemplo, el panel del instructor o los rearmes) con un permiso específico en la propiedad `permission` del botón.
 2. **Servidor OPC UA** (Proyecto → Servidor OPC UA): actívalo solo si un sistema externo lo necesita.
    - Solo políticas con **firma y cifrado**. «Sin seguridad», nunca en planta.
    - Lectura anónima desactivada.
    - Una cuenta abSCADA por sistema cliente, con un rol que tenga *Acceso por OPC UA* y, solo si debe escribir, *Mandos y consignas*.
+   - Una sesión OPC UA **no caduca por inactividad**: su cliente es una máquina, y uno que solo escucha suscripciones está trabajando. El cierre por inactividad es para las personas de la pantalla. OPC UA cierra por su cuenta la sesión de un cliente que desaparece: entre 5 s y 10 min, según pida el cliente.
+   - Para cortar el acceso a un sistema, desactiva o borra su cuenta, cámbiale la contraseña o quítale el rol, también con Runtime en marcha: sus órdenes se rechazan desde ese momento y su sesión se cierra (`opcua_session_revoked` en la auditoría).
    - Acepta los certificados de cliente en Proyecto → Certificados OPC UA **después de comprobar la huella** con el administrador del otro sistema.
 3. **Conexiones OPC UA a PLC**: política con firma y cifrado y usuario del PLC. La contraseña se guarda en `secrets.json` del proyecto, codificada en base64 y sin cifrar; no entra en las versiones Git del proyecto (`.gitignore`). Protege la carpeta como información confidencial. Acepta el certificado del PLC comprobando su huella en TIA Portal.
 4. **Scripts**: revísalos como código. Quien puede editar el proyecto puede ejecutar código en el puesto.
@@ -65,4 +68,4 @@ Al retirar un puesto, borra la carpeta del proyecto (después de guardar las cop
 
 - No firma el ejecutable con Authenticode: comprueba `SHA256SUMS.txt` y la atestación de la versión ([SECURITY_DEVELOPMENT.md](SECURITY_DEVELOPMENT.md)).
 - No integra cuentas de Windows ni del directorio activo.
-- No limita el número de sesiones OPC UA simultáneas.
+- No permite configurar el número de sesiones OPC UA simultáneas. El límite es fijo: 1000 conexiones, contando las que aún no han iniciado sesión (se cierran a los 30 s), y 1000 suscripciones. Limita en el cortafuegos qué equipos pueden conectarse.

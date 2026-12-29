@@ -622,3 +622,34 @@ def test_private_key_is_never_readable_by_others(tmp_path, monkeypatch):
     finally:
         os.umask(old)
     assert key.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.parametrize("change", [lambda data: data[:-1], lambda data: data + b"\0", lambda data: data[:4], lambda data: b""],
+                         ids=["one byte less", "one byte more", "only a code", "empty"])
+def test_ads_sum_read_of_another_length_is_not_shared_out(change):
+    """Codes and values are found by position: with one byte less every value would be another."""
+    class Plc(CountingPlc):
+        broken = False
+
+        def _command(self, cmd, payload):
+            answer = super()._command(cmd, payload)
+            if self.broken and self.commands[-1] == "sum":
+                data = change(answer[8:])
+                return answer[:4] + struct.pack("<I", len(data)) + data
+            return answer
+    plc = Plc(5)
+    adapter = None
+    try:
+        plc.start()
+        adapter = TwinCatADS(ads_config(plc.port))
+        adapter.connect()
+        resolve, read = read_groups(adapter, variables(5))
+        resolve()
+        assert read() == {n: n for n in range(5)}
+        plc.broken = True
+        with pytest.raises(ConnectionError):
+            read()
+    finally:
+        if adapter:
+            adapter.close()
+        plc.stop()

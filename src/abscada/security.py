@@ -50,6 +50,11 @@ _NAME = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _SCRYPT = dict(n=2 ** 14, r=8, p=1, dklen=32)
 
 
+def is_account_name(text):
+    """Whether an account may have this name: nothing else is worth looking up or writing down."""
+    return isinstance(text, str) and _NAME.match(text) is not None
+
+
 def _integer(config, key, low, high):
     value = config.get(key)
     if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
@@ -301,11 +306,16 @@ _DUMMY = hash_password(secrets.token_hex(8))
 # ---------------------------------------------------------------------------
 @dataclass
 class Session:
+    """Who signed in. ``roles``, ``permissions`` and ``must_change`` follow the account: read
+    them through ``SecurityService``, which keeps them up to date. ``machine``: a program (OPC UA
+    client), not a person who may have left the post; it does not end for inactivity."""
     user: str
     full_name: str
     roles: tuple
     permissions: frozenset
     must_change: bool = False
+    password_changed: float = 0
+    machine: bool = False
     started: float = field(default_factory=time.monotonic)
     last_activity: float = field(default_factory=time.monotonic)
 
@@ -315,12 +325,18 @@ class Session:
 
 
 class SecurityService:
-    """Policy + accounts of a project. Thread-safe enough for the GUI and the OPC UA server:
-    every authentication re-reads the account file, so changes made in Studio apply at once."""
+    """Policy + accounts of a project, for the GUI and the OPC UA server (thread-safe).
+
+    A session is worth what its account is worth *now*: every check looks whether the account file
+    has changed, and reads it only then. So disabling or deleting an account, giving it another
+    password or changing its roles in Studio reaches the sessions already open. While the file
+    cannot be read nobody has permissions."""
 
     def __init__(self, project):
         self.policy = project.security
         self.store = UserStore(users_path(project.root))
+        self._accounts, self._seen = {}, None   # as they were in the file with that signature
+        self._reading = threading.Lock()
 
     @property
     def enabled(self):
@@ -333,22 +349,72 @@ class SecurityService:
                 granted.update(role["permissions"])
         return frozenset(granted)
 
-    def login(self, name, password):
+    def login(self, name, password, machine=False):
         user = self.store.authenticate(name, password, self.policy)
         return Session(user["name"], user.get("full_name", ""), tuple(user["roles"]),
-                       self.permissions_of(user["roles"]), user.get("must_change", False))
+                       self.permissions_of(user["roles"]), user.get("must_change", False),
+                       user.get("password_changed", 0), machine)
+
+    def change_password(self, session, password):
+        """The user of ``session`` changes its own password: this session goes on, the others end."""
+        self.store.set_password(session.user, password, self.policy)
+        account = self.store.find(session.user)
+        session.password_changed, session.must_change = account.get("password_changed", 0), False
+
+    def _current(self):
+        """{lower-case name: account} as the file is now, or None if it cannot be read."""
+        with self._reading:
+            try:
+                stat = os.stat(self.store.path)
+                seen = stat.st_mtime_ns, stat.st_size, stat.st_ino   # it is replaced, not rewritten
+            except FileNotFoundError:
+                seen = "missing"
+            except OSError:
+                return None
+            if seen != self._seen:
+                try:
+                    self._accounts = {user["name"].lower(): user for user in self.store.users()}
+                except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                    return None   # read again next time
+                self._seen = seen
+            return self._accounts
+
+    def _update(self, session):
+        """Bring a session up to date with its account: whether the account still backs it, or
+        None if that cannot be known now."""
+        accounts = self._current()
+        if accounts is None:
+            return None
+        account = accounts.get(session.user.lower())
+        if account is None or account.get("disabled") or account.get("password_changed", 0) != session.password_changed:
+            return False
+        roles = tuple(account.get("roles", ()))
+        if roles != session.roles:
+            session.roles, session.permissions = roles, self.permissions_of(roles)
+        session.must_change = account.get("must_change", False)
+        return True
+
+    def ended(self, session):
+        """Why the session has to be closed ("session_revoked", "session_timeout"), or ""."""
+        if not self.enabled or session is None:
+            return ""
+        if self._update(session) is False:
+            return "session_revoked"
+        return "session_timeout" if self.expired(session) else ""
 
     def expired(self, session, now=None):
+        """Left without activity for too long. Never a machine: a client that only listens to its
+        subscriptions is working, and OPC UA has its own timeout for those that disappear."""
         timeout = self.policy.get("session_timeout_minutes", 0)
-        if not timeout or session is None:
+        if not timeout or session is None or session.machine:
             return False
         return (time.monotonic() if now is None else now) - session.last_activity > timeout * 60
 
     def permits(self, session, permission):
         if not self.enabled or permission is None:
             return True
-        return session is not None and not session.must_change and not self.expired(session) \
-            and permission in session.permissions
+        return session is not None and self._update(session) is True and not session.must_change \
+            and not self.expired(session) and permission in session.permissions
 
     @staticmethod
     def touch(session):

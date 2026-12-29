@@ -145,7 +145,7 @@ class RuntimeWindow(QMainWindow):
         security = self.runtime.security
         if security.permits(self.runtime.session, permission):
             return True
-        if self.runtime.session and not security.expired(self.runtime.session):
+        if self.runtime.session and not security.ended(self.runtime.session):
             raise PermissionError(tr("El usuario {user} no tiene el permiso «{permissions_permissi}»", user=self.runtime.session.user, permissions_permissi=tr_existing(PERMISSIONS[permission])))
         if not self.request_login(tr("Esta orden necesita el permiso «{permissions_permissi}».", permissions_permissi=tr_existing(PERMISSIONS[permission]))):
             return False
@@ -455,11 +455,13 @@ class RuntimeWindow(QMainWindow):
                         popup.statusBar().showMessage(text, 15000)
         self.show_lasting("archive", self.runtime.operations.notice() if self.runtime.operations else "")
         self.show_lasting("opcua", self.runtime.opcua.error if self.runtime.opcua else "")
-        if not self.owner and self.runtime.session and self.runtime.security.expired(self.runtime.session):
+        ended = "" if self.owner else self.runtime.security.ended(self.runtime.session)
+        if ended:
             self.release_momentaries()
-            self.runtime.logout("session_timeout")
+            self.runtime.logout(ended)
             self.update_session_widgets()
-            self.statusBar().showMessage(tr("Sesión cerrada por inactividad"), 15000)
+            self.statusBar().showMessage(tr("Sesión cerrada por inactividad") if ended == "session_timeout"
+                                         else tr("Sesión cerrada: la cuenta ha cambiado"), 15000)
         for name, success, message in ([] if self.owner else self.runtime.write_results()):
             text = f"{name}: {'OK' if success else 'ERROR'} · {message}"
             self.diagnostic.emit(text)

@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import asyncio
 import datetime
+import logging
+import weakref
 
 from asyncua import ua
 from asyncua.crypto.permission_rules import USER_TYPES, User, UserRole
@@ -24,6 +26,8 @@ from .acquisition import OrderRejected
 from .project import coerce
 from .protocol_definition import ValueRangeError
 from .i18n import tr
+
+log = logging.getLogger("abscada.opcua_server")
 
 VARIANTS = {"bool": ua.VariantType.Boolean, "int": ua.VariantType.Int64,
             "float": ua.VariantType.Double, "string": ua.VariantType.String}
@@ -39,6 +43,7 @@ class Publisher:
     def __init__(self, server, runtime, nodes):
         self.server, self.runtime, self.nodes = server, runtime, nodes
         self.revision = None
+        self.failed = set()          # nodes whose present value cannot be published
         self.lock = asyncio.Lock()   # samples are taken and notified in order
 
     async def publish_changes(self):
@@ -50,7 +55,23 @@ class Publisher:
         async with self.lock:
             for name in names:
                 if name in self.nodes:
-                    await self.server.write_attribute_value(self.nodes[name], self.data_value(name))
+                    await self.server.write_attribute_value(self.nodes[name], self.safe_value(name))
+
+    def safe_value(self, name):
+        """``data_value``, or a bad status without value if the sample has no place in OPC UA. A
+        value that cannot be encoded would break the subscriptions that carry it, whole."""
+        try:
+            data = self.data_value(name)
+            if isinstance(data.Value.Value, str):
+                data.Value.Value.encode("utf-8")
+        except Exception as exc:
+            if name not in self.failed:
+                self.failed.add(name)
+                log.warning("%s cannot be published: %s", name, exc)
+            return ua.DataValue(ua.Variant(None), ua.StatusCode(ua.StatusCodes.BadEncodingError),
+                                ServerTimestamp=datetime.datetime.now(datetime.timezone.utc))
+        self.failed.discard(name)
+        return data
 
     def data_value(self, name):
         """The sample as OPC UA sees it. With a bad status asyncua sends a null value, as the
@@ -101,7 +122,7 @@ class Orders:
         if refusals:
             first = next(iter(refusals))
             if session is not None:
-                target = self.names.get(items[first].NodeId, str(items[first].NodeId))
+                target = self.names.get(items[first].NodeId) or str(items[first].NodeId)[:100]
                 more = f" (+{len(refusals) - 1})" if len(refusals) > 1 else ""
                 self.runtime.audit("write_denied", target, session, f"opcua: {refusals[first]}{more}")
             return [ua.StatusCode(refusals[position].code if position in refusals else ua.StatusCodes.BadOperationAbandoned)
@@ -119,7 +140,8 @@ class Orders:
             raise Refused(codes.BadWriteNotSupported, tr("solo se puede escribir el valor"))
         if not tag.get("writable"):
             raise Refused(codes.BadNotWritable, tr("Variable de solo lectura: {tag}", tag=name))
-        if session is None or not self.runtime.security.permits(session, "operate"):
+        permits = self.runtime.security.permits
+        if session is None or not (permits(session, "operate") and permits(session, "opcua")):
             raise Refused(codes.BadUserAccessDenied, tr("sin permiso de mando"))
         if item.IndexRange:
             raise Refused(codes.BadIndexRangeNoData, tr("no se puede escribir una parte del valor"))
@@ -210,8 +232,26 @@ class CommandServer(InternalServer):
     before the server starts listening."""
     orders = None
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.clients = weakref.WeakSet()
+
     def create_session(self, name, user=User(role=UserRole.Anonymous), external=False):
-        return ClientSession(self, self.aspace, self.subscription_service, name, user=user, external=external)
+        session = ClientSession(self, self.aspace, self.subscription_service, name, user=user, external=external)
+        if external:
+            self.clients.add(session)
+        return session
+
+    async def close_accounts(self, ended):
+        """Close the sessions whose abSCADA session ``ended(session)``, with their subscriptions;
+        returns those abSCADA sessions."""
+        closed = []
+        for client in list(self.clients):
+            session = getattr(client.user, "session", None)
+            if session is not None and client.is_activated() and ended(session):
+                await client.close_session()
+                closed.append(session)
+        return closed
 
 
 class Account(User):
@@ -236,10 +276,8 @@ class Accounts:
 class Services:
     """asyncua's permission rules: which services exist for clients. No client may change the
     address space. What each one may write is decided by ``Orders``, node by node."""
-    def __init__(self, security):
-        self.security = security
+    def __init__(self):
         self.allowed = {ua.NodeId(service) for service in USER_TYPES}
 
     def check_validity(self, user, action_type_id, body):
-        self.security.touch(getattr(user, "session", None))
         return action_type_id in self.allowed
