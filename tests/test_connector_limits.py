@@ -385,6 +385,33 @@ def test_runtime_does_not_notice_an_idle_close(tmp_path):
         plc.device.stop()
 
 
+def test_modbus_tcp_never_takes_a_late_answer_for_another():
+    """The answer names its request (MBAP transaction) and a timeout closes the connection."""
+    late = threading.Event()
+
+    def handle(data, send):
+        start, count = struct.unpack(">HH", data[8:12])
+        if start == 1:
+            late.wait(5)
+        pdu = bytes((data[7], count * 2)) + struct.pack(f">{count}H", *range(1000 + start, 1000 + start + count))
+        send(data[:4] + struct.pack(">H", len(pdu) + 1) + data[6:7] + pdu)
+    device = Device(handle)
+    adapter = ModbusTCP(dict(host="127.0.0.1", port=device.port, timeout_ms=200))
+    address = lambda offset: dict(offset=offset, encoding="uint16")
+    adapter.connect()
+    try:
+        assert adapter.read(address(0), "int") == 1000
+        with pytest.raises(ConnectionError):
+            adapter.read(address(1), "int")
+        late.set()
+        assert not adapter.client.is_open
+        adapter.connect()
+        assert [adapter.read(address(offset), "int") for offset in (2, 3)] == [1002, 1003]
+    finally:
+        adapter.close()
+        device.stop()
+
+
 def test_rtu_converter_that_closes_idle_connections():
     received = []
 

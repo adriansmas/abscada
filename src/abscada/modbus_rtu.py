@@ -7,8 +7,8 @@ slave that does not answer only marks its own variables as bad.
 import struct
 import time
 from . import modbus
-from .protocol_definition import AddressError, DeviceError, Field, ProtocolDefinition
-from .serial_link import Link, transport_fields
+from .protocol_definition import DeviceError, Field, ProtocolDefinition
+from .serial_link import Answer, Garbled, LateAnswer, LineError, Link, NoAnswer, Rests, Turns, transport_fields
 from .i18n import tr
 
 READ_FUNCTIONS = {"coils": 1, "discrete_inputs": 2, "holding_registers": 3, "input_registers": 4}
@@ -35,9 +35,20 @@ class SlaveSilent(DeviceError):
     """No answer at all (timeout): the slave is probably off or disconnected."""
 
 
-# A silent slave is not asked again for 1, 2, 4... up to 30 s: on a shared bus each timeout
-# delays every other slave.
-SLAVE_RETRY_FIRST, SLAVE_RETRY_MAX = 1, 30
+SHORTEST_FRAME = 5
+
+
+def frame_size(data):
+    """Length of the answer that begins with ``data``, 0 if more bytes are needed to know it."""
+    if len(data) < 3:
+        return 0
+    if data[1] & 0x80:
+        return SHORTEST_FRAME
+    if data[1] in READ_FUNCTIONS.values():
+        return 5 + data[2]
+    if data[1] in (5, 6, 16):
+        return 8
+    raise Garbled(tr("respuesta con una función desconocida"))
 
 
 def check_binding(address, kind, writable):
@@ -60,11 +71,15 @@ DEFINITION = ProtocolDefinition(
 
 
 class ModbusRTU:
+    """``serial_link.Turns`` decides what can be sent and which answers can be believed; this
+    class is the line it uses (``clear``, ``send``, ``receive``)."""
     definition = DEFINITION
 
     def __init__(self, config):
         self.config, self.link, self.last_io = config, None, 0.0
-        self.silent = {}   # unit -> (monotonic time of the next attempt, current wait, message)
+        self.received = b""   # beginning of a frame that has not arrived whole
+        self.turns = Turns(self, config.get("timeout_ms", 1000) / 1000)
+        self.rests = Rests()
         self.transport_requests = 0
 
     def connect(self):
@@ -74,66 +89,80 @@ class ModbusRTU:
         baud = self.config.get("baudrate", 9600)
         self.gap = max(0.00175 if baud > 19200 else 3.5 * 11 / baud, self.config.get("gap_ms", 0) / 1000)
         self.last_io = 0.0
-        self.silent = {}
 
-    def _transaction(self, unit, function, payload):
-        wait = self.last_io + self.gap - time.monotonic()
-        if wait > 0:
-            time.sleep(wait)
+    # -- the line ----------------------------------------------------------
+    def clear(self):
+        dropped, self.received = len(self.received), b""
         try:
-            self.link.discard_input()
+            dropped += self.link.discard_input()
         except ConnectionError:
             # The converter closed the connection for being idle. Nothing was sent yet: a new
             # one serves for reads and orders alike.
             self.link.close()
             self.link.open()
+        # Fewer bytes are the noise of a transceiver that changes direction, not an answer.
+        return dropped >= SHORTEST_FRAME
+
+    def send(self, data):
+        wait = self.last_io + self.gap - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
         self.transport_requests += 1
-        self.link.write(frame(unit, function, payload))
-        deadline = time.monotonic() + self.config.get("timeout_ms", 1000) / 1000
+        self.link.write(data)
+
+    def receive(self, deadline):
         try:
-            head = self.link.read_exact(2, deadline)
-            if head[1] == function | 0x80:
-                rest = self.link.read_exact(3, deadline)
-            elif function <= 4:
-                count = self.link.read_exact(1, deadline)
-                rest = count + self.link.read_exact(count[0] + 2, deadline)
-            else:
-                rest = self.link.read_exact(6, deadline)
-        except TimeoutError as exc:
-            raise SlaveSilent(tr("El esclavo {unit} no responde ({error})", unit=unit, error=exc)) from None
+            while True:
+                size = frame_size(self.received)
+                if size and len(self.received) >= size:
+                    break
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError
+                self.received += self.link.read(remaining)
+            message, self.received = self.received[:size], self.received[size:]
+            if crc16(message[:-2]) != struct.unpack("<H", message[-2:])[0]:
+                raise Garbled(tr("respuesta con CRC incorrecto"))
+        except Garbled:
+            self.received = b""   # nobody knows where the next frame begins
+            raise
         finally:
             self.last_io = time.monotonic()
-        message = head + rest
-        if crc16(message[:-2]) != struct.unpack("<H", message[-2:])[0]:
-            raise DeviceError(tr("Respuesta del esclavo {unit} con CRC incorrecto", unit=unit))
-        if message[0] != unit:
-            raise DeviceError(tr("Respuesta del esclavo {got} en lugar del {unit}", got=message[0], unit=unit))
-        if message[1] == function | 0x80:
+        function = message[1]
+        detail = None if function & 0x80 else message[2] if function <= 4 else message[2:6]
+        return Answer(message, message[0], function & 0x7F, detail)
+
+    # -- requests ----------------------------------------------------------
+    def _ask(self, unit, function, payload, detail):
+        """The answer without address, function and CRC. ``detail`` is what it must repeat."""
+        try:
+            message = self.turns.ask(frame(unit, function, payload), unit, function, detail)
+        except LateAnswer as exc:
+            if function <= 4:
+                raise DeviceError(tr("Esclavo {unit}: {error}", unit=unit, error=exc)) from None
+            message = exc.content   # late or not, it confirms the order
+        except NoAnswer:
+            raise SlaveSilent(tr("El esclavo {unit} no responde", unit=unit)) from None
+        except LineError as exc:
+            raise DeviceError(tr("Esclavo {unit}: {error}", unit=unit, error=exc)) from None
+        if message[1] & 0x80:
             code = message[2]
             raise modbus.request_error(code, tr("Esclavo {unit}: excepción Modbus {code} ({text})",
                                                 unit=unit, code=code, text=EXCEPTIONS.get(code, "?")))
-        # A late answer to an earlier request: another function, or another address in a write.
-        if message[1] != function or (function > 4 and message[2:6] != payload[:4]):
-            raise DeviceError(tr("Esclavo {unit}: la respuesta no corresponde a la petición", unit=unit))
         return message[2:-2]
 
     def _read(self, unit, area, start, count):
-        silent = self.silent.get(unit)
-        if silent and time.monotonic() < silent[0]:
-            raise DeviceError(silent[2])
+        self.rests.check(unit)
+        size = (count + 7) // 8 if area in modbus.BIT_AREAS else count * 2
         try:
-            body = self._transaction(unit, READ_FUNCTIONS[area], struct.pack(">HH", start, count))
+            body = self._ask(unit, READ_FUNCTIONS[area], struct.pack(">HH", start, count), size)
         except SlaveSilent as exc:
-            wait = min(SLAVE_RETRY_MAX, silent[1] * 2) if silent else SLAVE_RETRY_FIRST
-            self.silent[unit] = (time.monotonic() + wait, wait, str(exc))
+            self.rests.silent(unit, exc)
             raise
-        except (AddressError, DeviceError):
-            self.silent.pop(unit, None)
+        except Exception:
+            self.rests.answered(unit)
             raise
-        self.silent.pop(unit, None)
-        expected = (count + 7) // 8 if area in modbus.BIT_AREAS else count * 2
-        if body[0] != expected:
-            raise DeviceError(tr("Esclavo {unit}: respuesta de longitud inesperada", unit=unit))
+        self.rests.answered(unit)
         return body[1:]
 
     def read(self, address, kind):
@@ -152,13 +181,14 @@ class ModbusRTU:
         a = self.definition.validate_binding(address, kind, True)
         unit, offset = a["unit_id"], a["offset"]
         if kind == "bool":
-            self._transaction(unit, 5, struct.pack(">HH", offset, 0xFF00 if value else 0))
-            return
-        data = modbus.encode(a, value)
-        if len(data) == 2 and self.config.get("single_register", "fc16") == "fc06":
-            self._transaction(unit, 6, struct.pack(">H", offset) + data)
+            function, payload = 5, struct.pack(">HH", offset, 0xFF00 if value else 0)
         else:
-            self._transaction(unit, 16, struct.pack(">HHB", offset, len(data) // 2, len(data)) + data)
+            data = modbus.encode(a, value)
+            if len(data) == 2 and self.config.get("single_register", "fc16") == "fc06":
+                function, payload = 6, struct.pack(">H", offset) + data
+            else:
+                function, payload = 16, struct.pack(">HHB", offset, len(data) // 2, len(data)) + data
+        self._ask(unit, function, payload, payload[:4])
 
     def close(self):
         if self.link:
