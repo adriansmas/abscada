@@ -10,6 +10,7 @@ from . import __version__
 from .app_paths import documents_root, examples_root
 from .project_files import SUFFIX, WORKING_FILES, is_project, locate, new_project_location
 from .i18n import tr
+from .theme import STYLE, prepare_application
 
 MAX_RECENT = 10
 FILTER = f"Proyecto abSCADA (*{SUFFIX});;Proyecto antiguo (project.json)"
@@ -103,6 +104,8 @@ class StartDialog(QDialog):
         super().__init__(parent)
         self.selected = None
         self.setWindowTitle(tr("abSCADA {__version__}", __version__=__version__))
+        self.setFont(prepare_application())
+        self.setStyleSheet(STYLE)
         self.resize(820, 520)
         layout = QHBoxLayout(self)
 

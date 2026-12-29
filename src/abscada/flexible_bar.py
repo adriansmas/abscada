@@ -1,6 +1,7 @@
 """Rows of controls and lists that stay usable when the window is narrow."""
 from PySide6.QtCore import QCoreApplication, QEvent, QObject
 from PySide6.QtWidgets import QHeaderView, QSizePolicy, QWidget
+from shiboken6 import isValid
 
 
 class FlexibleBar(QWidget):
@@ -59,7 +60,7 @@ class SharedWidth(QObject):
     none goes below its minimum (or its title): then the list scrolls sideways instead."""
 
     def __init__(self, view, header, columns, minimum=0):
-        super().__init__(header)       # goes away with it: the view may still be resized after
+        super().__init__(view)
         self.view, self.header, self.columns, self.minimum = view, header, columns, minimum
         for column in columns:
             header.setSectionResizeMode(column, QHeaderView.ResizeMode.Fixed)
@@ -73,7 +74,7 @@ class SharedWidth(QObject):
         return False
 
     def share(self, *args):
-        if self.sharing:
+        if self.sharing or not isValid(self.header):      # a list that closes loses its header first
             return
         self.sharing = True
         header, columns = self.header, self.columns
