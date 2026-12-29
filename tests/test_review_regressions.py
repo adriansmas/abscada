@@ -61,7 +61,7 @@ def test_new_boolean_has_valid_default(operational_studio):
 
 
 def test_nested_structure_and_access_without_json(operational_studio):
-    w=operational_studio;w.project.types={'Motor':{'run':'bool','speed':'float'},'Station':{'motor':'Motor','count':'int'}}
+    w=operational_studio;w.project.types={'Motor':{'run':'bool','speed':'float'},'Station':{'motor':'Motor','count':'int'}};w.history.reset(w.project)
     def fill():
         d=QApplication.activeModalWidget();d.findChild(QLineEdit,'variableName').setText('S1')
         d.findChildren(QComboBox)[0].setCurrentText('Station');tree=d.findChild(StructureEditor)
@@ -138,13 +138,13 @@ def test_multi_edit_is_one_undo_and_preserves_bindings(operational_studio):
 def test_copy_style_does_not_copy_command_or_tag(operational_studio):
     from abscada.selection_editor import copy_style,paste_style
     w=operational_studio;a=command('a',color='#112233');b=command('b');b.update(tag='Level',value=20)
-    w.project.screens['main']['elements']=[a,b];w.render_scene(['a']);copy_style(w);w.render_scene(['b']);paste_style(w)
+    w.project.screens['main']['elements']=[a,b];w.history.reset(w.project);w.render_scene(['a']);copy_style(w);w.render_scene(['b']);paste_style(w)
     target=next(e for e in w.document()['elements'] if e['id']=='b')
     assert target['color']=='#112233' and target['tag']=='Level' and target['value']==20
 
 
 def test_layer_flags_do_not_hide_runtime_and_group_duplicate_is_independent(operational_studio):
-    w=operational_studio;w.project.screens['main']['elements']=[command('one'),command('two')];w.render_scene(['one','two'])
+    w=operational_studio;w.project.screens['main']['elements']=[command('one'),command('two')];w.history.reset(w.project);w.render_scene(['one','two'])
     w.group_elements();group=w.document()['elements'][0]['group'];w.duplicate_element()
     assert all(e['group']!=group for e in w.document()['elements'][2:])
     w.toggle_layer_flag('editor_hidden');w.toggle_layer_flag('editor_locked')
@@ -184,11 +184,11 @@ def test_lost_quality_cancels_gesture_without_replaying_release(operational_stud
     w=operational_studio;e=command('hold');e['action']='momentary';w.project.screens['main']['elements']=[e];w.start_runtime();r=w.runtime_window
     item=find(r,'hold');r.actuate(item.element,phase='press');item.pressed=True
     r.runtime.tags['Fault']['binding']={'connection':'offline'}
-    r.runtime._set('Fault',True,'bad');messages=[];r.diagnostic.connect(messages.append)
+    r.runtime.store.set_many([('Fault',True,'bad','')]);messages=[];r.diagnostic.connect(messages.append)
     r.refresh()
     assert not item.pressed and not r.momentary and any('liberación' in m for m in messages)
     r.runtime.tags['Fault'].pop('binding')
-    r.runtime._set('Fault',True,'good');r.refresh()
+    r.runtime.store.set_many([('Fault',True,'good','')]);r.refresh()
     assert r.runtime.snapshot()['Fault'].value is True
 
 
@@ -256,7 +256,7 @@ def test_preview_layout_uses_real_containers_and_updates_conditions(operational_
 
 def test_group_drag_preserves_relative_positions_with_grid(operational_studio):
     w=operational_studio;a=command('a');b=command('b');b.update(x=303,y=43)
-    w.project.screens['main']['elements']=[a,b];w.render_scene(['a','b']);w.group_elements();w.scene.clearSelection()
+    w.project.screens['main']['elements']=[a,b];w.history.reset(w.project);w.render_scene(['a','b']);w.group_elements();w.scene.clearSelection()
     point=w.view.mapFromScene(QPointF(90,65))
     QTest.mouseClick(w.view.viewport(),Qt.MouseButton.LeftButton,pos=point)
     assert len(w.scene.selectedItems())==2

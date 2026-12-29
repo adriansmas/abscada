@@ -86,8 +86,8 @@ def validate_recording(project, tags):
     from .variable_references import validate as validate_renames
     validate_renames(project)
     from . import recording
-    if "files" in project.historian and project.historian.get("tags"):
-        raise ValueError(tr("No mezcles files y el formato antiguo tags"))
+    if "files" not in project.historian:
+        raise ValueError(tr("falta «{key}»", key="files"))
     identifiers(recording.files(project))
     file_ids = [f["id"].casefold() for f in recording.files(project)]
     if len(file_ids) != len(set(file_ids)):
@@ -100,17 +100,13 @@ def validate_recording(project, tags):
         if not isinstance(file["variables"], list):
             raise ValueError(tr("Las variables del fichero deben ser una lista"))
     logged = {}
-    for log in recording.logs(project):
-        tag, owner = log.get("tag"), log.get("file_id") or "historian"
-        if tag not in tags:
-            raise RuleError(tr("Registro «{file}»: no existe la variable «{tag}»", file=owner, tag=tag), "variables")
-        if tag in logged:
-            raise RuleError(tr("«{tag}» está dos veces en los registros: en «{first}» y en «{second}»", tag=tag, first=logged[tag], second=owner), "variables")
-        logged[tag] = owner
-        number(log.get("interval_ms", 1000), 50, 3600000)
-        number(log.get("deadband", 0), 0)
-        if log.get("mode", "cyclic") not in {"cyclic", "change"}:
-            raise ValueError(tr("Modo de registro desconocido"))
+    for file in recording.files(project):
+        for tag in file["variables"]:
+            if tag not in tags:
+                raise RuleError(tr("Registro «{file}»: no existe la variable «{tag}»", file=file["id"], tag=tag), "variables")
+            if tag in logged:
+                raise RuleError(tr("«{tag}» está dos veces en los registros: en «{first}» y en «{second}»", tag=tag, first=logged[tag], second=file["id"]), "variables")
+            logged[tag] = file["id"]
 
 
 def validate_trends(project, tags):

@@ -65,14 +65,14 @@ class ProjectActions:
         try:
             if not self.drafts.resolve():
                 return False      # already explained; nothing has been written
-            self.close_live_edit()
+            self.settle_edits()
             self.project.save()
             self.mark_saved()
             self.statusBar().showMessage(tr("Proyecto guardado"), 5000)
             self.commit_version()
             return True
         except Exception as exc:
-            self.error(exc)
+            self.show_problem(exc)
             return False
 
     def commit_version(self, message=None):
@@ -121,7 +121,10 @@ class ProjectActions:
         self.check_version()
 
     def maybe_save(self):
-        """Before closing or replacing the project: save, discard or cancel. True to go on."""
+        """Before closing or replacing the project: save, discard or cancel. True to go on.
+
+        «Discard» loses nothing here: the changes and the typed text go when the project is really
+        replaced or the window closed, and the user can still cancel what comes next."""
         drafts = self.drafts.pending()
         if not self.dirty and not drafts:
             return True
@@ -134,7 +137,6 @@ class ProjectActions:
             return False
         if choice == QMessageBox.StandardButton.Save:
             return self.drafts.confirm_all() and self.save_project() and not self.dirty
-        self.drafts.discard()
         return True
 
     def replace_project(self, path):

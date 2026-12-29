@@ -131,3 +131,13 @@ def test_client_binding_validation():
     for bad in ("Level", "ns=x;s=a", "ns=2;q=1"):
         with pytest.raises(ValueError):
             spec.validate_binding(bad, "float", True)
+
+
+@pytest.mark.parametrize("status, kind", [("BadNodeIdUnknown", "AddressError"), ("BadUserAccessDenied", "AddressError"),
+                                          ("BadCommunicationError", "DeviceError"), ("BadWaitingForInitialData", "DeviceError")])
+def test_a_node_without_data_is_not_reported_as_a_wrong_address(status, kind):
+    from asyncua import ua
+    from abscada.opcua import OpcUaClient
+    answer = ua.DataValue(ua.Variant(None, ua.VariantType.Null), ua.StatusCode(getattr(ua.StatusCodes, status)))
+    error = OpcUaClient._value(answer, "float")
+    assert type(error).__name__ == kind and status in str(error)

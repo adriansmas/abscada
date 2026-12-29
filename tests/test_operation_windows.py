@@ -38,6 +38,7 @@ def configure(project):
 @pytest.fixture
 def studio(operational_studio):
     configure(operational_studio.project)
+    operational_studio.history.reset(operational_studio.project)
     operational_studio.render_scene()
     return operational_studio
 

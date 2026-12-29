@@ -302,8 +302,9 @@ class ScriptService:
                     raise ValueError(tr("{tag}: calidad desconocida", tag=tag))
                 continue
             coerce(value, definition['type'])
-            if definition.get('binding') and self.runtime.snapshot()[tag].quality != 'good':
-                raise ValueError(tr("{tag}: lectura no válida", tag=tag))
+            refusal = self.runtime.refusal(tag)
+            if refusal:
+                raise ValueError(f'{tag}: {refusal}')
         if change is not None and change not in self.project.manifest.get('languages', ['es']):
             raise ValueError('Idioma de proyecto desconocido')
         for tag, value, *quality in actions:
@@ -315,20 +316,11 @@ class ScriptService:
             self.runtime.set_language(change)
         self.state[name] = state
 
-    def samples(self):
-        return {n: dict(value=s.value, quality=s.quality) for n, s in self.runtime.snapshot().items()}
-
     def changes(self, runner):
         """What ``runner`` does not know yet: {'samples': all} or {'changes': changed only}."""
-        revision, names = self.runtime.changes(runner.revision)
-        runner.revision = revision
-        if names is None:
-            return dict(samples=self.samples())
-        result = {}
-        for name in names:
-            sample = self.runtime.sample(name)
-            result[name] = dict(value=sample.value, quality=sample.quality)
-        return dict(changes=result)
+        runner.revision, samples, complete = self.runtime.updates(runner.revision)
+        known = {name: dict(value=sample.value, quality=sample.quality) for name, sample in samples.items()}
+        return dict(samples=known) if complete else dict(changes=known)
 
     def execute(self, name, event, screen):
         request = dict(source=self.project.scripts[name], filename=f'scripts/{name}.py', event=event,

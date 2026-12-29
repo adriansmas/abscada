@@ -1,7 +1,8 @@
 """SQLite operational repository. One owner writes; queries use separate connections."""
-import json
-import sqlite3
 import heapq
+import json
+import math
+import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 from .i18n import tr
@@ -33,6 +34,40 @@ CREATE TABLE IF NOT EXISTS audit(
 CREATE INDEX IF NOT EXISTS audit_time ON audit(timestamp);
 PRAGMA user_version=1;
 """
+
+
+SAMPLE_COLUMNS = "samples(tag,recorded_at,source_at,value,numeric,quality)"
+# Rows per statement. Measured with busy threads: 1000 take a third of the time of 150, and more
+# gain little. SQLite accepts 32766 parameters since 3.32 (Python 3.11 brings a later one).
+ROWS_PER_STATEMENT = 1000
+EVENT_COLUMNS = "alarm_events(instance_id,event,timestamp,actor,comment)"
+
+
+def insert_rows(connection, table, rows):
+    """Insert many rows with few statements. sqlite3 releases the interpreter lock at each row
+    it steps through, also in ``executemany``; with the acquisition threads busy, getting it
+    back can take milliseconds. One statement per block pays that once per block."""
+    if not rows:
+        return
+    row = "(" + ",".join("?" * len(rows[0])) + ")"
+    size = min(ROWS_PER_STATEMENT, 32766 // len(rows[0]))
+    for start in range(0, len(rows), size):
+        block = rows[start:start+size]
+        connection.execute(f"INSERT INTO {table} VALUES" + ",".join([row] * len(block)),
+                           [value for values in block for value in values])
+
+
+_json = json.JSONEncoder(ensure_ascii=False).encode
+
+
+def encode_value(value):
+    """The value as the JSON text of the archive."""
+    # str and repr give the same text as JSON for these two, several times faster.
+    if type(value) is int:
+        return str(value)
+    if type(value) is float and math.isfinite(value):
+        return repr(value)
+    return _json(value)
 
 
 def database_path(project):
@@ -79,25 +114,7 @@ class ProjectSampleReader:
                 # Visit every archive: legacy/current files may overlap in time.
                 rows = heapq.nsmallest(limit, rows, key=lambda row: row['recorded_at'])
         rows.sort(key=lambda row: row["recorded_at"])
-        if method == "samples" and len(rows) > limit:
-            buckets = {}
-            count = max(1, limit // 5)
-            for row in rows:
-                index = min(count-1, int((row["recorded_at"]-start)/max(end-start, 0.001)*count))
-                buckets.setdefault(index, []).append(row)
-            reduced = []
-            for bucket in buckets.values():
-                choices = [bucket[0], bucket[-1]]
-                numeric = [r for r in bucket if r["numeric"] is not None and r["quality"] == "good"]
-                if numeric:
-                    choices.extend((min(numeric, key=lambda r:r["numeric"]), max(numeric, key=lambda r:r["numeric"])))
-                bad = next((r for r in bucket if r["quality"] != "good"), None)
-                if bad:
-                    choices.append(bad)
-                unique = {r["recorded_at"]: r for r in choices}
-                reduced.extend(unique[k] for k in sorted(unique))
-            rows = reduced
-        return rows
+        return reduce_rows(rows, start, end, limit) if method == "samples" else rows
 
     def samples(self, tag, start, end, limit=5000):
         return self._history("samples", tag, start, end, limit)
@@ -117,7 +134,30 @@ class ProjectSampleReader:
             rows.extend(dict(row, tag=tag) for row in self._read(method, name, start, min(end, until), limit)
                         if row["recorded_at"] < until)
         rows.sort(key=lambda row: row["recorded_at"])
-        return rows[:limit] if method == "raw_samples" else rows
+        return rows[:limit] if method == "raw_samples" else reduce_rows(rows, start, end, limit)
+
+
+def reduce_rows(rows, start, end, limit):
+    """At most about ``limit`` of the ordered ``rows``: from each interval the first, the last,
+    the lowest and highest good values and the first one without valid data. The same choice
+    as ``ArchiveReader._samples``, for rows that come from several files."""
+    if len(rows) <= limit:
+        return rows
+    count = max(1, limit // 5)
+    buckets = {}
+    for index, row in enumerate(rows):
+        bucket = min(count-1, int((row["recorded_at"]-start)/max(end-start, 0.001)*count))
+        buckets.setdefault(bucket, []).append(index)
+    chosen = set()
+    for bucket in buckets.values():
+        chosen.update((bucket[0], bucket[-1]))
+        good = [i for i in bucket if rows[i]["quality"] == "good" and rows[i]["numeric"] is not None]
+        if good:
+            chosen.update((min(good, key=lambda i: rows[i]["numeric"]), max(good, key=lambda i: rows[i]["numeric"])))
+        invalid = next((i for i in bucket if rows[i]["quality"] != "good"), None)
+        if invalid is not None:
+            chosen.add(invalid)
+    return [rows[i] for i in sorted(chosen)]
 
 
 class RuntimeLease:
@@ -174,26 +214,48 @@ class Repository:
         self.connection.close()
 
     def sample(self, tag, sample, now):
-        value = sample.value
-        numeric = float(value) if isinstance(value, (bool, int, float)) else None
-        self.connection.execute("INSERT INTO samples(tag,recorded_at,source_at,value,numeric,quality) VALUES(?,?,?,?,?,?)",
-            (tag, now, sample.timestamp, json.dumps(value, ensure_ascii=False), numeric, sample.quality))
+        self.samples([(tag, sample)], now)
 
-    def enter(self, alarm, value, now):
-        cursor = self.connection.execute("""INSERT INTO alarm_instances
-          (alarm_id,message,category,priority,tag,entered_at,ack_required,value)
-          VALUES(?,?,?,?,?,?,?,?)""", (alarm['id'], json.dumps(alarm['message'], ensure_ascii=False) if isinstance(alarm['message'], dict) else alarm['message'], alarm['category'], alarm.get("priority", 500),
-            alarm["tag"], now, alarm.get("ack_required", True), json.dumps(value)))
-        self.event(cursor.lastrowid, "incoming", now)
-        return cursor.lastrowid
+    def samples(self, items, now):
+        """``(tag, sample)`` pairs recorded at ``now``."""
+        insert_rows(self.connection, SAMPLE_COLUMNS, [
+            (tag, now, sample.timestamp, encode_value(sample.value),
+             float(sample.value) if isinstance(sample.value, (bool, int, float)) else None, sample.quality)
+            for tag, sample in items])
+
+    def record(self, events):
+        """Write ``(event, occurrence)`` alarm events in order; new occurrences receive their row id."""
+        run = self.connection.execute
+        identifier = run("SELECT coalesce(max(id),0) FROM alarm_instances").fetchone()[0]
+        incoming, returned, log = [], [], []
+        for event, occurrence in events:
+            alarm = occurrence.alarm
+            if event == "incoming":
+                identifier += 1
+                occurrence.id = identifier
+                message = alarm["message"]
+                incoming.append((identifier, alarm["id"], json.dumps(message, ensure_ascii=False) if isinstance(message, dict) else message,
+                                 alarm["category"], alarm.get("priority", 500), alarm["tag"], occurrence.entered_at,
+                                 occurrence.ack_required, json.dumps(occurrence.value)))
+            else:
+                returned.append((occurrence.id, occurrence.returned_at))
+            log.append((occurrence.id, event, occurrence.entered_at if event == "incoming" else occurrence.returned_at, "", ""))
+        insert_rows(self.connection, "alarm_instances(id,alarm_id,message,category,priority,tag,entered_at,ack_required,value)", incoming)
+        for start in range(0, len(returned), 400):
+            block = returned[start:start+400]
+            run("UPDATE alarm_instances SET returned_at=r.column2 FROM (VALUES " + ",".join(["(?,?)"] * len(block)) +
+                ") AS r WHERE id=r.column1 AND returned_at IS NULL", [value for pair in block for value in pair])
+        insert_rows(self.connection, EVENT_COLUMNS, log)
+
+    def retire(self, alarm_ids, now):
+        """Close the active occurrences of alarms that are no longer defined (``alarm_ids``: those that are)."""
+        for row in self.connection.execute("SELECT id,alarm_id FROM alarm_instances WHERE returned_at IS NULL").fetchall():
+            if row["alarm_id"] not in alarm_ids:
+                self.connection.execute("UPDATE alarm_instances SET returned_at=? WHERE id=?", (now, row["id"]))
+                self.event(row["id"], "disabled", now, comment="Definición retirada o deshabilitada")
 
     def event(self, instance, event, now, actor="", comment=""):
-        self.connection.execute("INSERT INTO alarm_events(instance_id,event,timestamp,actor,comment) VALUES(?,?,?,?,?)",
-                                (instance, event, now, actor, comment))
-
-    def returned(self, instance, now):
-        self.connection.execute("UPDATE alarm_instances SET returned_at=? WHERE id=? AND returned_at IS NULL", (now, instance))
-        self.event(instance, "outgoing", now)
+        insert_rows(self.connection, EVENT_COLUMNS, [(instance, event, now, actor, comment)])
 
     def acknowledge(self, instances, now, actor, comment=""):
         if not actor.strip():
@@ -205,11 +267,16 @@ class Repository:
                 self.event(instance, "ack", now, actor, comment); changed += 1
         return changed
 
-    def active(self):
-        return [dict(row) for row in self.connection.execute("SELECT * FROM alarm_instances WHERE returned_at IS NULL")]
+    def open_occurrences(self):
+        """Occurrences still active or waiting for an acknowledgement."""
+        return [dict(row) for row in self.connection.execute(
+            "SELECT * FROM alarm_instances WHERE returned_at IS NULL OR (ack_required=1 AND ack_at IS NULL)")]
 
     def audit(self, now, action, target, actor="", detail=""):
-        self.connection.execute("INSERT INTO audit(timestamp,action,target,actor,detail) VALUES(?,?,?,?,?)", (now, action, target, actor, detail))
+        self.audits([(now, action, target, actor, detail)])
+
+    def audits(self, rows):
+        insert_rows(self.connection, "audit(timestamp,action,target,actor,detail)", rows)
 
     def prune(self, now, sample_days, alarm_days):
         self.connection.execute("DELETE FROM samples WHERE recorded_at<?", (now-sample_days*86400,))
@@ -296,21 +363,23 @@ class ArchiveReader:
 
     @staticmethod
     def _samples(run, tag, start, end, limit):
-        # Bucket extrema retain spikes while bounding the amount sent to Qt.
+        # Bucket extrema retain spikes while bounding the amount sent to Qt. Only good values
+        # compete for them; the first invalid row of the bucket keeps the cut of the curve.
         counts = run("SELECT count(*) AS n FROM samples WHERE tag=? AND recorded_at BETWEEN ? AND ?", (tag, start, end))
         count = counts[0]["n"] if counts else 0
         if count <= limit:
             return run("SELECT * FROM samples WHERE tag=? AND recorded_at BETWEEN ? AND ? ORDER BY recorded_at,id", (tag, start, end))
         width = max((end-start)/max(1,limit//5-1), 0.001)
         return run("""WITH bucket AS (
-          SELECT *,CAST((recorded_at-?)/? AS INTEGER) AS b FROM samples
+          SELECT *,CAST((recorded_at-?)/? AS INTEGER) AS b,
+            (quality='good' AND numeric IS NOT NULL) AS valid FROM samples
           WHERE tag=? AND recorded_at BETWEEN ? AND ?), ranked AS (
           SELECT *,row_number() OVER(PARTITION BY b ORDER BY recorded_at,id) AS first,
             row_number() OVER(PARTITION BY b ORDER BY recorded_at DESC,id DESC) AS last,
-            row_number() OVER(PARTITION BY b ORDER BY numeric,id) AS low,
-            row_number() OVER(PARTITION BY b ORDER BY numeric DESC,id) AS high,
+            row_number() OVER(PARTITION BY b ORDER BY valid DESC,numeric,id) AS low,
+            row_number() OVER(PARTITION BY b ORDER BY valid DESC,numeric DESC,id) AS high,
             row_number() OVER(PARTITION BY b ORDER BY (quality='good'),id) AS quality_rank FROM bucket)
-          SELECT * FROM ranked WHERE first=1 OR last=1 OR low=1 OR high=1 OR (quality_rank=1 AND quality!='good')
+          SELECT * FROM ranked WHERE first=1 OR last=1 OR ((low=1 OR high=1) AND valid) OR (quality_rank=1 AND quality!='good')
           ORDER BY recorded_at,id""", (start, width, tag, start, end))
 
     def raw_samples(self, tag, start, end):

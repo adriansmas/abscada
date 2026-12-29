@@ -106,7 +106,7 @@ def test_runtime_is_an_independent_snapshot_and_editor_stays_editable(studio):
     model = runtime_window.runtime
     assert runtime_window.close()
     assert window.runtime_window is None
-    assert not model._thread.is_alive()
+    assert not model._threads()
     assert window.isVisible()
     window.start_runtime()
     assert len(window.runtime_window.scene.items()) == 15
@@ -297,6 +297,7 @@ def test_structure_field_can_select_plc_and_db_without_json(studio):
     from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import QComboBox, QSpinBox
     studio.project.connections.append(dict(id="PLC_Main", protocol="s7", host="127.0.0.1"))
+    studio.history.reset(studio.project)
     def fill():
         dialog = QApplication.activeModalWidget()
         dialog.findChild(QComboBox, "tagConnection").setCurrentIndex(2)

@@ -83,9 +83,8 @@ def test_fault_marks_all_connection_tags_bad_and_reconnects():
     try:
         wait_for(lambda: runtime.snapshot()["TankLevel"].quality == "bad")
         assert runtime.snapshot()["TankLevel"].error == "offline"
-        runtime.write("Pump1.setpoint", 99)
-        wait_for(lambda: bool(runtime._results))
-        assert runtime.write_results()[0][1] is False
+        with pytest.raises(ValueError, match="Conexión no disponible"):
+            runtime.write("Pump1.setpoint", 99)
         wait_for(lambda: runtime.snapshot()["TankLevel"].quality == "good")
         assert runtime.snapshot()["TankLevel"].value == 12
     finally:

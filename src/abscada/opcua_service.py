@@ -20,6 +20,7 @@ from asyncua.crypto.permission_rules import USER_TYPES, User, UserRole
 from asyncua.server.internal_server import InternalServer
 from asyncua.server.internal_session import InternalSession
 
+from .acquisition import OrderRejected
 from .project import coerce
 from .protocol_definition import ValueRangeError
 from .i18n import tr
@@ -189,6 +190,8 @@ class Orders:
             return codes.Good
         if isinstance(error, ValueRangeError):
             return codes.BadOutOfRange
+        if isinstance(error, OrderRejected):   # never sent: the connection was lost meanwhile
+            return codes.BadNoCommunication
         return codes.BadCommunicationError if isinstance(error, OSError) else codes.BadDeviceFailure
 
 

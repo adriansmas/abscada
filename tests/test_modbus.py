@@ -101,4 +101,4 @@ def test_runtime_s7_and_modbus_simultaneously(plc_project, modbus_server, tmp_pa
         assert runtime.snapshot()["Pump1.setpoint"].quality == "good"
     finally:
         runtime.stop()
-    assert not any(worker.is_alive() for worker in runtime._workers)
+    assert not runtime._threads()

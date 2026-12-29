@@ -8,7 +8,6 @@ from abscada.project import Project
 from abscada.dynamics import issues, parameter_writable
 from abscada.security import required_permission
 from abscada.screen_tree import faceplate_references, rename_faceplate, rename_screen, screen_references
-from abscada.runtime import Sample
 
 
 def button(actions, **extra):
@@ -154,7 +153,7 @@ def test_click_sends_every_action_in_order_and_navigates_last(live):
 
 def test_a_failing_check_sends_nothing(live):
     live.runtime.tags["Run"]["binding"] = dict(connection="plc", address="%DB1.DBX0.0")
-    live.runtime._samples["Run"] = Sample(False, "bad", 0)
+    live.runtime.store.set_many([("Run", False, "bad", "")])
     live.actuate(first(live.project))
     assert live.warnings and "Acción 2" in live.warnings[0] and "ninguna" in live.warnings[0]
     assert live.runtime.snapshot()["Speed"].value == 0.0

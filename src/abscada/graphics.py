@@ -5,7 +5,7 @@ import math
 import shiboken6
 from PySide6.QtCore import Qt, QRectF, QPointF, QTimer, QEvent, Signal
 from PySide6.QtGui import QColor, QPainter, QPen, QPixmap, QIcon, QImage, QFont, QPainterPath, QPainterPathStroker, QTransform
-from PySide6.QtWidgets import QGraphicsObject, QGraphicsItem, QGraphicsView, QGraphicsScene, QGraphicsProxyWidget, QLineEdit
+from PySide6.QtWidgets import QGraphicsObject, QGraphicsItem, QGraphicsView, QGraphicsScene, QGraphicsProxyWidget, QLabel, QLineEdit
 
 from .text_lists import display_text
 from .drawing import PATH_KINDS, SHAPE_KINDS, world_points, set_points
@@ -612,7 +612,9 @@ class ElementItem(QGraphicsObject):
         visible=permitted(self.element,self.host.samples,'visible')
         enabled=permitted(self.element,self.host.samples,'enabled')
         sample=self.host.samples.get(self.element.get('tag'))
-        if self.pressed and (not visible or not enabled or (sample and sample.quality!='good')): self.cancel_press()
+        # What was started is stopped without a valid value; the other controls are checked on release.
+        lost = self.element.get('action') in {'momentary','press_release'} and sample and sample.quality!='good'
+        if self.pressed and (not visible or not enabled or lost): self.cancel_press()
         self.setVisible(visible)
         self.setEnabled(enabled)
         self.setOpacity(1 if enabled or self.element.get("dynamics",{}).get("disabled") else .55)
@@ -817,8 +819,8 @@ class ElementItem(QGraphicsObject):
             elif pressed and self.element["kind"] == "input" and event.button() == Qt.MouseButton.LeftButton and QRectF(0,0,self.element['w'],self.element['h']).contains(event.pos()):
                 self.host.actuate(self.element, entry=True, editor=self.begin_edit)
 
-    def begin_edit(self, text, commit):
-        """Type the value of an input right on it (no dialog)."""
+    def begin_edit(self, text, commit, notice=""):
+        """Type the value of an input right on it (no dialog). ``notice`` shows beside the box."""
         self.end_edit()
         entry = InlineEntry(text, self.element)
         entry.resize(int(self.element["w"]), int(self.element["h"]))
@@ -826,6 +828,20 @@ class ElementItem(QGraphicsObject):
         proxy.setWidget(entry)
         proxy.setZValue(1000)
         self.entry_proxy = proxy
+        if notice:
+            label = QLabel(notice)
+            label.setObjectName("entryNotice")
+            label.setStyleSheet("background: #b3261e; color: white; padding: 3px 6px; font-size: 13px;")
+            note = QGraphicsProxyWidget(proxy)   # goes with the box
+            note.setWidget(label)
+            label.adjustSize()
+            # Below the box and inside the screen, or above when there is no room.
+            limits = proxy.mapRectFromScene(self.scene().sceneRect())
+            x = max(limits.left(), min(0, limits.right() - label.width()))
+            y = entry.height() + 2
+            if y + label.height() > limits.bottom():
+                y = -label.height() - 2
+            note.setPos(x, y)
         def done(typed):
             QTimer.singleShot(0, self.end_edit)
             if typed is not None:

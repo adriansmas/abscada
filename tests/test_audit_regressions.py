@@ -10,12 +10,13 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 from abscada.project import Project, coerce
 from abscada.runtime import Runtime, Sample
+from abscada.tag_store import TagStore
 from abscada.storage import Repository, ProjectSampleReader, database_path, ArchiveReader
 from abscada.alarms import AlarmEngine
 from abscada.script_runner import TailOutput
 from abscada.versioning import ProjectGit
 from test_core import wait_for
-from test_operations import operational_project
+from test_operations import enter_alarm, operational_project
 from test_operational_ui import operational_studio, pump_until
 
 
@@ -24,7 +25,7 @@ def test_failed_start_releases_all_services_and_lease(operational_project,monkey
     def fail(): raise RuntimeError('script worker could not start')
     monkeypatch.setattr(r.scripts,'start',fail)
     with pytest.raises(RuntimeError,match='script worker'):r.start()
-    assert not r._thread.is_alive() and not r.operations.thread.is_alive()
+    assert not r._threads()
     other=Runtime(operational_project);other.start();other.stop()
 
 
@@ -68,9 +69,10 @@ def test_script_output_is_bounded_while_writing():
 def test_removed_alarm_retired_without_losing_pending_ack(operational_project,tmp_path):
     repo=Repository(tmp_path/'retired.sqlite3')
     try:
-        identifier=repo.enter(operational_project.alarms['items'][0],90,time.time())
-        AlarmEngine([],repo);repo.connection.commit()
-        assert repo.active()==[]
+        identifier=enter_alarm(repo,operational_project.alarms['items'][0],90,time.time())
+        repo.retire(set(),time.time());repo.connection.commit()
+        engine=AlarmEngine([],None,repo.open_occurrences())
+        assert engine.summary()==dict(active=0,unacknowledged=1)
         row=ArchiveReader(repo.path).alarms()[0]
         assert row['ack_at'] is None and row['returned_at'] is not None
         assert repo.connection.execute('SELECT event FROM alarm_events ORDER BY id DESC').fetchone()[0]=='disabled'
@@ -191,7 +193,7 @@ def test_archive_close_failure_releases_lease(operational_project,monkeypatch):
     def fail(repository):
         close(repository)
         raise OSError('close failed')
-    service=Operations(operational_project);service.start()
+    service=Operations(operational_project,TagStore(operational_project.tags()));service.start()
     monkeypatch.setattr(Repository,'close',fail)
     service.stop()
     assert 'close failed' in service.error
@@ -201,7 +203,7 @@ def test_archive_close_failure_releases_lease(operational_project,monkeypatch):
 
 def test_archive_rejects_commands_during_shutdown(operational_project):
     from abscada.operations import Operations
-    service=Operations(operational_project);service.start()
+    service=Operations(operational_project,TagStore(operational_project.tags()));service.start()
     try:
         service.stopping.set()
         with pytest.raises(RuntimeError):service.acknowledge([1],'operator')

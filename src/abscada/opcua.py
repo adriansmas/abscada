@@ -21,7 +21,7 @@ import threading
 import time
 
 from .block_reads import describe_chunks
-from .protocol_definition import AddressError, AddressNotation, Field, ProtocolDefinition, Uncertain, pack
+from .protocol_definition import AddressError, AddressNotation, DeviceError, Field, ProtocolDefinition, Uncertain, pack
 from .i18n import tr
 
 SECURITY = (
@@ -223,7 +223,9 @@ class OpcUaClient:
             return result
         if status.is_uncertain() and result is not None:
             return Uncertain(result, tr("Calidad OPC UA {name}", name=status.name))
-        return AddressError(tr("Calidad OPC UA {name}", name=status.name))
+        # The node is wrong, or it is right and its source (a PLC behind the server) gives no data.
+        error = AddressError if status.name in NODE_ERRORS else DeviceError
+        return error(tr("Calidad OPC UA {name}", name=status.name))
 
     def read(self, address, kind):
         try:
@@ -234,7 +236,7 @@ class OpcUaClient:
             if error is None:
                 raise
             raise error from None
-        if isinstance(value, AddressError):
+        if isinstance(value, (AddressError, DeviceError)):
             raise value
         return value
 
