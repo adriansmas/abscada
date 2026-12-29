@@ -89,6 +89,15 @@ def _pump(stream, lines):
     lines.put(None)
 
 
+def runner_texts():
+    """The messages of ``script_runner`` (its ``TEXTS``) in the language of the application."""
+    return dict(
+        language=tr('Idioma desconocido: {code}'), not_good=tr('{name}: calidad {quality}'),
+        too_many=tr('Máximo de 1000 operaciones por ejecución; usa ctx.commit() para aplicarlas antes'),
+        quality=tr('Calidad desconocida: usa "good", "uncertain" o "bad"'), sleep=tr('ctx.sleep: de 0 a 86400 segundos'),
+        outside=tr('ctx.commit y ctx.sleep solo funcionan dentro del Runtime'))
+
+
 class Runner:
     """One script process in serve mode (see script_runner). It knows the samples up to
     ``revision`` of the Runtime, so the next request only carries what changed since."""
@@ -306,7 +315,7 @@ class ScriptService:
             if refusal:
                 raise ValueError(f'{tag}: {refusal}')
         if change is not None and change not in self.project.manifest.get('languages', ['es']):
-            raise ValueError('Idioma de proyecto desconocido')
+            raise ValueError(tr('Idioma de proyecto desconocido: {code}', code=change))
         for tag, value, *quality in actions:
             if quality:
                 self.runtime.set_quality(tag, *quality)
@@ -325,7 +334,7 @@ class ScriptService:
     def execute(self, name, event, screen):
         request = dict(source=self.project.scripts[name], filename=f'scripts/{name}.py', event=event,
                        language=self.runtime.language, languages=self.project.manifest.get('languages', ['es']),
-                       screen=screen, state=self.state.get(name, {}))
+                       screen=screen, state=self.state.get(name, {}), texts=runner_texts())
         limit = script_timeout(self.project, name)
         deadline = None if limit is None else time.monotonic() + limit
         runner, finished = None, False

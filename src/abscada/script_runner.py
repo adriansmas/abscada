@@ -16,6 +16,17 @@ import sys
 import traceback
 
 
+# What a script can be told. This process has no translations: the Runtime sends them with the request
+# (``texts``, see ``scripting.runner_texts``).
+TEXTS = dict(
+    language='Idioma desconocido: {code}',
+    not_good='{name}: calidad {quality}',
+    too_many='Máximo de 1000 operaciones por ejecución; usa ctx.commit() para aplicarlas antes',
+    quality='Calidad desconocida: usa "good", "uncertain" o "bad"',
+    sleep='ctx.sleep: de 0 a 86400 segundos',
+    outside='ctx.commit y ctx.sleep solo funcionan dentro del Runtime')
+
+
 class TailOutput(io.TextIOBase):
     """Retain a bounded tail while printing, not after building an unbounded buffer.
     ``pending`` holds what has not been sent to the Runtime yet."""
@@ -46,17 +57,18 @@ class Context:
         self.languages = request.get('languages', ['es'])
         self.language_change = None
         self.stopping = False
+        self._texts = {**TEXTS, **request.get('texts', {})}
         self._channel, self._output = channel, output
 
     def set_language(self, code):
         if code not in self.languages:
-            raise ValueError(f'Idioma desconocido: {code}')
+            raise ValueError(self._texts['language'].format(code=code))
         self.language = self.language_change = code
 
     def read(self, name):
         sample = self.samples[name]
         if sample['quality'] != 'good':
-            raise ValueError(f'{name}: calidad {sample["quality"]}')
+            raise ValueError(self._texts['not_good'].format(name=name, quality=sample['quality']))
         return sample['value']
 
     def quality(self, name):
@@ -64,15 +76,15 @@ class Context:
 
     def write(self, name, value):
         if len(self.actions) >= 1000:
-            raise ValueError('Máximo de 1000 operaciones por ejecución; usa ctx.commit() para aplicarlas antes')
+            raise ValueError(self._texts['too_many'])
         self.actions.append([name, value])
 
     def set_quality(self, name, quality, reason=''):
         """Change the quality of an internal variable and keep its value; ctx.write() makes it good again."""
         if quality not in ('good', 'uncertain', 'bad'):
-            raise ValueError('Calidad desconocida: usa "good", "uncertain" o "bad"')
+            raise ValueError(self._texts['quality'])
         if len(self.actions) >= 1000:
-            raise ValueError('Máximo de 1000 operaciones por ejecución; usa ctx.commit() para aplicarlas antes')
+            raise ValueError(self._texts['too_many'])
         self.actions.append([name, None, quality, str(reason)])
 
     def commit(self):
@@ -83,13 +95,13 @@ class Context:
         """Commit, wait and read fresh samples. Returns False when the Runtime is stopping:
         the script must finish then. Use it in loops: ``while ctx.sleep(1): ...``."""
         if type(seconds) not in (int, float) or not 0 <= seconds <= 86400:
-            raise ValueError('ctx.sleep: de 0 a 86400 segundos')
+            raise ValueError(self._texts['sleep'])
         self._sync(seconds)
         return not self.stopping
 
     def _sync(self, seconds):
         if self._channel is None:
-            raise RuntimeError('ctx.commit y ctx.sleep solo funcionan dentro del Runtime')
+            raise RuntimeError(self._texts['outside'])
         actions, change = self.actions, self.language_change
         self.actions, self.language_change = [], None
         reply = self._channel(dict(op='sync', sleep=seconds, actions=actions, language_change=change,

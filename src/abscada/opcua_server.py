@@ -222,7 +222,7 @@ class OpcUaServer:
                 self.runtime.operations.audit("opcua_login_failed", username or "", actor=username or "", detail=str(exc))
             return None
         if not self._admits(session):
-            self.runtime.audit("opcua_login_denied", session.user, session, "sin permiso de acceso OPC UA")
+            self.runtime.audit("opcua_login_denied", session.user, session, tr("sin permiso de acceso OPC UA"))
             return None
         self.runtime.audit("opcua_login", session.user, session)
         return session

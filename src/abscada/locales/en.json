@@ -1911,5 +1911,22 @@
  "Con cambios": "Changed",
  "Buscar herramienta…": "Search tool…",
  "Importar…": "Import…",
- "+ Nueva": "+ New"
+ "+ Nueva": "+ New",
+ "{name}: calidad {quality}": "{name}: quality {quality}",
+ "Máximo de 1000 operaciones por ejecución; usa ctx.commit() para aplicarlas antes": "At most 1000 operations per run; use ctx.commit() to apply them earlier",
+ "Calidad desconocida: usa \"good\", \"uncertain\" o \"bad\"": "Unknown quality: use \"good\", \"uncertain\" or \"bad\"",
+ "ctx.sleep: de 0 a 86400 segundos": "ctx.sleep: from 0 to 86400 seconds",
+ "ctx.commit y ctx.sleep solo funcionan dentro del Runtime": "ctx.commit and ctx.sleep only work inside the Runtime",
+ "Idioma de proyecto desconocido: {code}": "Unknown project language: {code}",
+ "(liberación)": "(release)",
+ "sin permiso de acceso OPC UA": "no OPC UA access permission",
+ "Definición retirada o deshabilitada": "Definition removed or disabled",
+ "abSCADA: Studio, Runtime y herramientas": "abSCADA: Studio, Runtime and tools",
+ "Archivo .abscada (o carpeta del proyecto). Sin él se muestra la pantalla de inicio": ".abscada file (or project folder). Without it, the start screen is shown",
+ "Validar el proyecto y salir": "Validate the project and exit",
+ "Adquirir sin interfaz y mostrar valores": "Acquire without a window and show values",
+ "Abrir solo la ventana de operación": "Open only the operation window",
+ "Arrancar un PLC simulado (hydro, cerveceria, ads, laboratorio, s7)": "Start a simulated PLC (hydro, cerveceria, ads, laboratorio, s7)",
+ "Proyecto inválido: {exc}": "Invalid project: {exc}",
+ "Proyecto válido: {name} · {count} variables": "Valid project: {name} · {count} variables"
 }

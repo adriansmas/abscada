@@ -451,7 +451,7 @@ class Repository:
             if row["alarm_id"] not in alarm_ids:
                 at = max(now, row["entered_at"])   # the clock may have been put back
                 self.connection.execute("UPDATE alarm_instances SET returned_at=? WHERE id=?", (at, row["id"]))
-                self.event(row["id"], "disabled", at, comment="Definición retirada o deshabilitada")
+                self.event(row["id"], "disabled", at, comment=tr("Definición retirada o deshabilitada"))
 
     def event(self, instance, event, now, actor="", comment=""):
         insert_rows(self.connection, EVENT_COLUMNS, [(instance, event, now, actor, comment)])

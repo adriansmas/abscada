@@ -61,7 +61,7 @@ class Runtime:
     def set_language(self, code, *, persist=True):
         from .project_languages import languages
         if code not in languages(self.project):
-            raise ValueError(f'Idioma de proyecto desconocido: {code}')
+            raise ValueError(tr('Idioma de proyecto desconocido: {code}', code=code))
         self.language = code
         if persist and self.project.manifest.get('initial_language') in {'station', 'user'}:
             from .i18n import _read_settings, settings_path
@@ -275,7 +275,7 @@ class Runtime:
         if not tag.get("writable", False):
             raise ValueError(tr("Variable de solo lectura: {name}", name=name))
         value = coerce(value, tag["type"])
-        detail = f"{origin}: {value}" + (" (liberación)" if release else "")
+        detail = f"{origin}: {value}" + (" " + tr("(liberación)") if release else "")
         # Noted before it can be sent: the trail reads requested, then sent, failed or rejected.
         if self.operations:
             self.operations.audit("write_requested", name, actor=actor, detail=detail)
