@@ -43,7 +43,7 @@ def utc(value):
 
 
 def quality_text(quality):
-    return {"good": tr("Buena"), "bad": tr("Mala"), "uncertain": tr("Incierta"), "stale": tr("Dato antiguo")}.get(quality, quality)
+    return {"good": tr("Buena"), "bad": tr("Mala"), "uncertain": tr("Incierta")}.get(quality, quality)
 
 
 def date_edit(seconds):

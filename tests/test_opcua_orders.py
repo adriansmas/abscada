@@ -299,6 +299,41 @@ def test_bad_quality_publishes_null_and_refuses_orders(plant):
     asyncio.run(main())
 
 
+def test_a_device_that_goes_silent_publishes_its_last_value_as_no_longer_current(plant):
+    """Uncertain_LastUsableValue: who wrote the value has stopped doing it (Part 8). Subscribers
+    are told when it happens and when the same value is read again."""
+    held, inside, read = threading.Event(), threading.Event(), plant.device.read
+    worker = plant.runtime._workers["plc"]
+
+    def blocked(address, kind):
+        inside.set()
+        assert held.wait(20)
+        return read(address, kind)
+
+    async def main():
+        async with plant.client() as client:
+            seen = await plant.subscribe(client, "Setpoint")
+            plant.device.read = blocked
+            assert await asyncio.to_thread(inside.wait, 10)
+            worker.stale_after = 0.05
+            plant.runtime._watch.wake.set()
+            async with asyncio.timeout(5):
+                while seen.seen[-1][2] == CODES.Good:
+                    await asyncio.sleep(0.01)
+            assert seen.seen[-1] == ("Setpoint", 10, CODES.UncertainLastUsableValue)
+            assert await plant.write(client, ("Setpoint", 5)) != ["Good"]
+            worker.stale_after = 60
+            held.set()
+            async with asyncio.timeout(5):
+                while seen.seen[-1][2] != CODES.Good:
+                    await asyncio.sleep(0.01)
+            assert seen.values("Setpoint") == [10, 10, 10] and plant.device.written == []
+    try:
+        asyncio.run(main())
+    finally:
+        held.set()
+
+
 def test_value_never_read_and_value_beyond_int64(plant):
     async def main():
         plant.device.values[1] = 2 ** 63

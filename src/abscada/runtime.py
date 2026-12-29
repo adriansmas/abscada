@@ -10,7 +10,7 @@ from __future__ import annotations
 from concurrent.futures import Future
 from threading import Lock, Thread
 import time
-from .acquisition import ConnectionWorker, OrderRejected
+from .acquisition import AgeWatch, ConnectionWorker, OrderRejected
 from .i18n import tr
 from .values import clean_text, coerce
 from .security import SecurityService
@@ -40,6 +40,7 @@ class Runtime:
         self._internal = [name for name, tag in self.tags.items() if not tag.get("binding")]
         self._workers = {c["id"]: ConnectionWorker(c, owned[c["id"]], self.store, project.root, self._order_result)
                          for c in project.connections}
+        self._watch = AgeWatch(self._workers.values())
         self._started = False
         from .storage import RuntimeLease
         self._lease = RuntimeLease(project.root / "runtime" / "runtime.lock")
@@ -54,7 +55,7 @@ class Runtime:
         from .operations import Operations, needed
         # With security or the OPC UA server on, the audit trail is required even without alarms.
         audited = self.security.enabled or project.opcua_server.get("enabled", False)
-        self.operations = Operations(project, self.store, self.current) if needed(project, audited) else None
+        self.operations = Operations(project, self.store) if needed(project, audited) else None
         self.opcua = None
 
     def set_language(self, code, *, persist=True):
@@ -73,27 +74,6 @@ class Runtime:
     # -- reading variables -------------------------------------------------
     def snapshot(self):
         return self.store.snapshot()
-
-    def stale(self):
-        """``{name: Sample}`` of what still holds a good value that has not been read again for too
-        long, as the device left it when it went silent without closing the connection. They come
-        as uncertain, with the reason: the value was good, and nobody knows whether it still is."""
-        result = {}
-        for worker in self._workers.values():
-            with self.store.lock:
-                now = time.monotonic()
-                for name in worker.stale_names(now):
-                    result[name] = self.store.samples[name]._replace(quality="uncertain", error=worker.stale_text(name, now))
-        return result
-
-    def current(self, names=None):
-        """The samples of ``names`` as they can be trusted now: see ``stale``. A list in their
-        order or, without ``names``, a dictionary of all of them."""
-        stale = self.stale()
-        if names is None:
-            return {**self.store.snapshot(), **stale}
-        samples = self.store.select(names)
-        return [stale.get(name, sample) for name, sample in zip(names, samples)] if stale else samples
 
     def sample(self, name):
         """The current sample of one variable, without copying the whole store."""
@@ -132,34 +112,30 @@ class Runtime:
         one of: ``disconnected``; ``address`` (the device refuses it); ``no_answer`` (its last
         reading failed for another reason: a silent slave, a busy device); ``unread`` (not read yet
         in this connection); ``value`` (it answered with something that is not a value of its type);
-        ``uncertain`` (the device itself doubts it); ``stale`` (good, but not read again for too
-        long). Internal variables only have ``value`` and ``uncertain``."""
+        ``uncertain`` (the device itself doubts it); ``stale`` (it was good, but it has not been
+        read again for too long). Internal variables only have ``value`` and ``uncertain``."""
         with self.store.lock:
             monotonic, now = time.monotonic(), time.time()
             sample, binding = self.store.samples[name], self.tags[name].get("binding")
             worker = self._workers.get(binding["connection"]) if binding else None
             if worker:
-                good, cause, address = worker.last_good_at(name), worker.cause(name, monotonic), worker.address_text(name)
+                good, cause, address = worker.last_good_at(name), worker.cause(name), worker.address_text(name)
             else:
                 good, address = None, ""
                 cause = {"good": "", "uncertain": "uncertain"}.get(sample.quality, "value")
-            reason = sample.error
-            if cause == "stale":
-                reason = worker.stale_text(name, monotonic)
             return dict(name=name, connection=binding["connection"] if binding else "", address=address,
-                        quality=sample.quality, cause=cause, reason=reason, last_change=sample.timestamp,
+                        quality=sample.quality, cause=cause, reason=sample.error, last_change=sample.timestamp,
                         last_good=None if good is None else now - (monotonic - good))
 
     def invalid_names(self):
-        """``{connection: [names]}``: its variables without a valid reading now, also those with
-        a good value that has not been read again for too long. ``reading`` tells why. The
-        internal ones that somebody has marked as not valid come under ""."""
+        """``{connection: [names]}``: its variables without a valid reading now. ``reading``
+        tells why. The internal ones that somebody has marked as not valid come under ""."""
         with self.store.lock:
             marked = [name for name in self._internal if self.store.samples[name].quality != "good"]
         result = {"": marked} if marked else {}
         for cid, worker in self._workers.items():
             with self.store.lock:
-                result[cid] = worker.invalid_names(time.monotonic())
+                result[cid] = worker.invalid_names()
         return result
 
     # -- connections -------------------------------------------------------
@@ -177,6 +153,7 @@ class Runtime:
           ``requests_total``: all of them, orders included, since the start (0 if its adapter
           does not count them); ``groups``: the functions they are divided into.
         - ``period_p50_ms``, ``period_p95_ms``, ``period_max_ms``: between starts of cycles.
+        - ``silent``: connected, but the device has not returned a call for too long.
         - ``age_ms``: of the oldest group of readings; ``without_data_ms``: time without any
           valid reading, 0 when there is.
         - ``order_p95_ms``, ``order_max_ms``: from asking for an order to having sent it.
@@ -250,8 +227,8 @@ class Runtime:
 
     def refusal(self, name):
         """Why an order for ``name`` would be rejected now, or "" if it would be admitted: its
-        connection is established and the device has answered with its datum since then, the last
-        time included. The value may be of no use (NaN, uncertain...): writing is what puts it
+        connection is established, the device is not silent and it has answered with its datum
+        since then, the last time included. The value may be of no use (NaN, uncertain...): writing is what puts it
         right. An order worked out from the present value needs ``value_problem`` to be empty too.
         Internal variables always admit orders."""
         binding = self.tags[name].get("binding")
@@ -264,15 +241,10 @@ class Runtime:
             return worker.refusal(name)
 
     def value_problem(self, name):
-        """Why the present value of ``name`` is not to be trusted, or "" if it is good and recent."""
-        sample, binding = self.sample(name), self.tags[name].get("binding")
+        """Why the present value of ``name`` is not to be trusted, or "" if it is good."""
+        sample = self.sample(name)
         if sample.quality == "good":
-            if not binding:
-                return ""
-            worker = self._workers[binding["connection"]]
-            with self.store.lock:
-                now = time.monotonic()
-                return worker.stale_text(name, now) if worker.is_stale(name, now) else ""
+            return ""
         text = tr("Sin valor válido") if sample.quality == "bad" else tr("Valor incierto")
         return f"{text}: {sample.error}" if sample.error else text
 
@@ -353,6 +325,7 @@ class Runtime:
                 self.operations.start()
             for worker in self._workers.values():
                 worker.start()
+            self._watch.start()
             self.scripts.start()
             if self.project.opcua_server.get("enabled"):
                 from .opcua_server import OpcUaServer
@@ -367,6 +340,7 @@ class Runtime:
         self._started = False
         for worker in self._workers.values():
             worker.stop()
+        self._watch.stop()
         errors = []
 
         def attempt(action, *args):

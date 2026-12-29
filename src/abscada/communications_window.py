@@ -56,8 +56,7 @@ def is_mute(values, invalid, total):
     working. Just connected, it has MUTE_SECONDS to finish its first reading."""
     if not values["connected"] or not total or invalid < total:
         return False
-    # Without_data 0 and nothing valid: its last answers were good, and too long ago.
-    return not values["without_data_ms"] or min(values["without_data_ms"], values["connected_ms"]) >= MUTE_SECONDS * 1000
+    return values["silent"] or min(values["without_data_ms"], values["connected_ms"]) >= MUTE_SECONDS * 1000
 
 
 def assessment(values, invalid, total):
@@ -69,7 +68,7 @@ def assessment(values, invalid, total):
     if invalid == total:
         if not is_mute(values, invalid, total):
             return False, tr("Acaba de conectar y todavía no ha terminado la primera lectura.")
-        if not values["without_data_ms"]:
+        if values["silent"]:
             return True, tr("El equipo ha dejado de contestar sin cerrar la conexión: los valores son los últimos que dio.")
         return True, tr("El equipo acepta la conexión, pero no da ningún dato válido. Mira la causa de sus señales: suelen ser las direcciones, el número de esclavo o los permisos de acceso del equipo.")
     said = []

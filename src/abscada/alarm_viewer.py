@@ -134,7 +134,6 @@ class AlarmViewer(Viewer):
         self.reader = ArchiveReader(database_path(project))
         self.rows, self.more = [], False      # as they came from the archive, and whether it had more
         self.future = self.ack_future = None
-        self.old, self.next_old = {}, 0.0     # variables not read again for too long (Runtime.stale)
         self.next_query = 0.0
         self.queried = None                   # (settings, alarm revision) of what is shown
         self.notice_until = 0.0
@@ -349,8 +348,6 @@ class AlarmViewer(Viewer):
         self.translate()
         self.finish_ack()
         self.finish_query()
-        if self.runtime and time.monotonic() >= self.next_old:
-            self.old, self.next_old = self.runtime.stale(), time.monotonic() + 1
         if self.qualities() != self.shown_qualities:
             self.shown_qualities = self.qualities()
             self.model.qualities_changed()
@@ -436,7 +433,7 @@ class AlarmViewer(Viewer):
         if self.example:
             return "good"
         try:
-            return ("stale" if row["tag"] in self.old else self.runtime.sample(row["tag"]).quality) if self.runtime else None
+            return self.runtime.sample(row["tag"]).quality if self.runtime else None
         except KeyError:
             return None
 

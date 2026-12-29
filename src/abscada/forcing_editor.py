@@ -121,7 +121,7 @@ class ForcingPage(QWidget):
         runtime = self.runtime()
         if runtime is None or not self.table.rowCount():
             return
-        samples = runtime.current()
+        samples = runtime.snapshot()
         first = max(0, self.table.rowAt(0))
         last = self.table.rowAt(self.table.viewport().height() - 1)
         last = self.table.rowCount() - 1 if last < 0 else last

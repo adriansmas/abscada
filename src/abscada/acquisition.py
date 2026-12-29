@@ -5,6 +5,10 @@ number, and nothing is known of a variable in it until the device answers with i
 is what admits an order for it, whatever the datum: a NaN or a BOOL holding 2 are put right by
 writing. An order belongs to the session in which it was admitted. That is checked twice, when it is asked for and just
 before sending it, so an order given before a cut can never reach the equipment afterwards.
+
+A device may also go **silent** with the connection open: the thread of its connection stays
+inside a call that does not return. ``AgeWatch``, a thread of its own, then publishes what is no
+longer being read as uncertain, one change like any other; the next correct reading undoes it.
 """
 from __future__ import annotations
 
@@ -12,6 +16,7 @@ from collections import deque
 from concurrent.futures import Future
 import logging
 from queue import Empty, Queue
+from statistics import median_low
 from threading import Event, Thread
 import time
 from .connectors import binding_summary, create, read_groups
@@ -31,9 +36,10 @@ ORDER_CAPACITY = 1000
 TELEMETRY_SECONDS = 300
 # Cycles and orders kept for the percentiles.
 HISTORY = 240
-# A good value not read again for this long (or three cycles, if longer) is reported as old. Its
-# quality is not touched: a reading in progress is judged by the timeout of its connection.
+# A good value not read again for this long (or three cycles, if longer) becomes uncertain.
 STALE_SECONDS = 5
+# Variables that become old in one critical section; the others wait for the next one.
+AGE_BLOCK = 1000
 
 
 class OrderRejected(ValueError):
@@ -83,6 +89,12 @@ class ConnectionWorker:
         # group left out of its last answers, and of those that stopped being good. With the
         # three, that of any variable is known without noting it one by one at every cycle.
         self.read_at, self.left_out, self.last_good = [], {}, {}
+        # Guarded by store.lock: the variables published as old.
+        self.old = set()
+        # Guarded by store.lock: monotonic clock of the last time the device let go of the thread,
+        # and that of the end of its last silence: the orders asked for before it are not sent.
+        self.heard_at, self.silent_until = 0.0, 0.0
+        self.typical = 0.0         # seconds of work of a normal full cycle
         # Metrics (guarded by store.lock)
         self.cycle = dict(cycle_ms=None, requests=0, errors=0, last_read=None)
         self.reconnects, self.overruns, self.connect_ms = 0, 0, None
@@ -123,6 +135,8 @@ class ConnectionWorker:
         if release:
             # Stopping what a button started is always tried: at worst the device refuses it.
             return ""
+        if self.silent(time.monotonic()):
+            return tr("El equipo no contesta desde hace más de {seconds} s; escritura descartada", seconds=round(self.patience()))
         if self.position[name] not in self.group_of:
             return tr("La variable todavía no se ha leído en esta conexión")
         fault = self.faults.get(name)
@@ -171,6 +185,8 @@ class ConnectionWorker:
             reason = self.refusal(name, order.release)
             if not reason and order.session != self.session:
                 reason = tr("La conexión se ha restablecido después de dar la orden; escritura descartada")
+            elif not reason and not order.release and order.asked < self.silent_until:
+                reason = tr("El equipo ha dejado de contestar después de dar la orden; escritura descartada")
         if reason:
             self._reject(order, reason)
             return
@@ -178,10 +194,13 @@ class ConnectionWorker:
         try:
             self.adapter.write(tag["binding"]["address"], tag["type"], order.value)
         except Exception as exc:
+            with self.store.lock:
+                self._heard()
             order.completion.set_exception(exc)
             self.report(order, False, str(exc), "write_failed")
             return
         with self.store.lock:
+            self._heard()
             self.latencies.append(time.monotonic() - order.asked)
         order.completion.set_result(True)
         group = self.group_of.get(self.position[name])
@@ -240,6 +259,8 @@ class ConnectionWorker:
         self.members = [set() for _ in groups]
         with self.store.lock:
             self.group_of.clear(); self.faults.clear(); self.left_out.clear()
+            self.old.clear()
+            self.heard_at = time.monotonic()
             self.read_at = [None] * len(groups)
             self.connect_ms = round((time.monotonic() - started) * 1000, 1)
             self.last_start = None   # the time without connection is not a period
@@ -276,6 +297,7 @@ class ConnectionWorker:
         for name in self.names:
             if self.store.samples[name].quality == "good":
                 self._note_last_good(name)
+        self.old.clear()
         self.with_data.clear()
         if self.without_data_since is None:
             self.without_data_since = time.monotonic()
@@ -314,6 +336,7 @@ class ConnectionWorker:
             with self.store.lock:
                 self.cycle = dict(cycle_ms=round(elapsed * 1000, 1), requests=requests, errors=errors, last_read=time.time())
                 self.work.append(elapsed)
+                self.typical = median_low(self.work)
                 self.overruns += elapsed > self.poll
                 if self.last_start is not None:
                     self.periods.append(started - self.last_start)
@@ -355,6 +378,7 @@ class ConnectionWorker:
             updates.append((name, value, quality, error))
         # In one section: whoever sees the sample also finds the order for it admitted or not.
         with self.store.lock:
+            self._heard()
             for index in moved:
                 if index in group_of:
                     self.members[group_of[index]].discard(index)
@@ -364,6 +388,8 @@ class ConnectionWorker:
                 for name, *_ in updates:
                     self.faults.pop(name, None)
             self.faults.update(faults)
+            if self.old:
+                self.old.difference_update(names[index] for index in values)
             for name in invalid:
                 if self.store.samples[name].quality == "good":
                     self._note_last_good(name)
@@ -400,6 +426,66 @@ class ConnectionWorker:
         self.invalidate("uncertain", tr("Runtime detenido"))
         self.status = tr("Detenido")
 
+    # -- silence -----------------------------------------------------------
+    def patience(self):
+        """Seconds without news after which a reading is old and the device silent. A connection
+        whose cycles really last longer than its period is slow, not silent."""
+        return max(self.stale_after, 3 * self.typical)
+
+    def silent(self, now):
+        """The thread has been inside a call to the device for too long. Holds store.lock."""
+        return now - self.heard_at > self.patience()
+
+    def _heard(self):
+        """A call to the device has returned, whatever it brought. The caller holds store.lock."""
+        now = time.monotonic()
+        if self.silent(now):
+            self.silent_until = now
+        self.heard_at = now
+
+    def age(self):
+        """Publish as uncertain the good values not read again for too long, at most AGE_BLOCK of
+        them, and return the seconds until there may be more. For AgeWatch.
+
+        It decides and publishes in the section in which readings are stored: one that arrives at
+        that moment is either seen here or comes later and makes the value good again."""
+        with self.store.lock:
+            now, limit = time.monotonic(), self.patience()
+            if self.closed or not self.connected:
+                return limit
+            if not self.work and not self.silent(now):
+                return self.heard_at + limit - now   # what a cycle takes is not known until one ends
+            samples, old, wait = self.store.samples, [], limit
+            for number, at in enumerate(self.read_at):
+                if at is None:
+                    continue
+                if now - at <= limit:
+                    wait = min(wait, at + limit - now)
+                    continue
+                old += [self.names[index] for index in self.members[number] if samples[self.names[index]].quality == "good"]
+                self.with_data.discard(number)
+            chosen = set(old)
+            for name, at in self.left_out.items():
+                if at is None or name in chosen or samples[name].quality != "good":
+                    continue
+                if now - at > limit:
+                    old.append(name)
+                else:
+                    wait = min(wait, at + limit - now)
+            if not old:
+                return wait
+            if len(old) > AGE_BLOCK:
+                del old[AGE_BLOCK:]
+                wait = 0   # the rest, in another section
+            for name in old:
+                self._note_last_good(name)
+            self.old.update(old)
+            if not self.with_data and self.without_data_since is None:
+                self.without_data_since = max(at for at in self.read_at if at is not None)
+            reason = tr("Sin lecturas nuevas desde hace más de {seconds} s", seconds=round(limit))
+            self.store.apply([(name, KEEP, "uncertain", reason) for name in old])
+            return wait
+
     # -- what it knows about itself ----------------------------------------
     def last_good_at(self, name):
         """Monotonic clock of the last correct reading of ``name``, or None. Holds store.lock."""
@@ -407,37 +493,20 @@ class ConnectionWorker:
             return self._read_at(name)
         return self.last_good.get(name)
 
-    def is_stale(self, name, now):
-        """Shown as good, but not read again for too long. The caller holds store.lock."""
-        if self.store.samples[name].quality != "good":
-            return False
-        at = self.last_good_at(name)
-        return at is not None and now - at > self.stale_after
+    def invalid_names(self):
+        """The variables without a valid reading now. The caller holds store.lock."""
+        samples = self.store.samples
+        return [name for name in self.names if samples[name].quality != "good"]
 
-    def stale_names(self, now):
-        """Those shown as good that have not been read again for too long. Holds store.lock."""
-        # Only what is in a group that has been waiting that long, or that its group left out.
-        found = set(self.left_out)
-        for number, at in enumerate(self.read_at):
-            if at is not None and now - at > self.stale_after:
-                found.update(self.names[index] for index in self.members[number])
-        return [name for name in found if self.is_stale(name, now)]
-
-    def stale_text(self, name, now):
-        return tr("Sin lecturas nuevas desde hace {seconds} s", seconds=round(now - self.last_good_at(name)))
-
-    def invalid_names(self, now):
-        """The variables without a valid reading now, old ones included. Holds store.lock."""
-        samples, stale = self.store.samples, set(self.stale_names(now))
-        return [name for name in self.names if samples[name].quality != "good" or name in stale]
-
-    def cause(self, name, now):
+    def cause(self, name):
         """Why ``name`` has no valid reading, or "" if it has one. The caller holds store.lock."""
         quality = self.store.samples[name].quality
         if quality == "good":
-            return "stale" if self.is_stale(name, now) else ""
+            return ""
         if not self.connected:
             return "disconnected"
+        if name in self.old:
+            return "stale"
         fault = self.faults.get(name)
         if fault is not None:
             return "address" if isinstance(fault, AddressError) else "no_answer"
@@ -462,7 +531,7 @@ class ConnectionWorker:
                     period_p50_ms=_ms(percentile(self.periods, .5)), period_p95_ms=_ms(percentile(self.periods, .95)),
                     period_max_ms=_ms(max(self.periods, default=None)), overruns=self.overruns,
                     age_ms=_ms(max(ages, default=None)), connect_ms=self.connect_ms,
-                    without_data_ms=0 if self.without_data_since is None else _ms(now - self.without_data_since),
+                    silent=self.connected and self.silent(now), without_data_ms=0 if self.without_data_since is None else _ms(now - self.without_data_since),
                     order_p95_ms=_ms(percentile(self.latencies, .95)), order_max_ms=_ms(max(self.latencies, default=None)))
 
     def _log_telemetry(self):
@@ -473,6 +542,41 @@ class ConnectionWorker:
                  self.id, t["cycles"], t["busy"] / t["cycles"] * 1000, t["worst"] * 1000, self.poll * 1000,
                  t["requests"] / t["cycles"], t["errors"], self.reconnects)
         t.update(cycles=0, busy=0.0, worst=0.0, requests=0, errors=0, since=now)
+
+
+class AgeWatch:
+    """The thread that notices what stops being read, for all the connections: that of each one
+    may be precisely the one that is blocked. It sleeps until the first reading that could become
+    old, so with everything working it wakes once every few seconds."""
+
+    def __init__(self, workers):
+        self.workers = [worker for worker in workers if worker.names]
+        self.wake, self.stopping, self.thread = Event(), False, None
+
+    def start(self):
+        if self.workers:
+            self.stopping = False
+            self.wake.clear()
+            self.thread = Thread(target=self._run, name="abscada-age", daemon=True)
+            self.thread.start()
+
+    def stop(self):
+        thread, self.thread = self.thread, None
+        if thread is not None:
+            self.stopping = True
+            self.wake.set()
+            thread.join()   # it never waits for a device
+
+    def _run(self):
+        while not self.stopping:
+            try:
+                wait = min(worker.age() for worker in self.workers)
+            except Exception:
+                log.exception("Fallo al buscar lecturas antiguas")   # and it goes on watching
+                wait = 1
+            # Between two blocks, whoever waits for the store gets its turn.
+            self.wake.wait(max(wait, 0.002))
+            self.wake.clear()
 
 
 def _requests(adapter):
