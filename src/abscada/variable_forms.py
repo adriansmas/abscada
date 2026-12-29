@@ -285,13 +285,11 @@ class VariableForms:
         form.addRow(tr('Valor inicial'),initial); form.addRow(tr('Acceso'),writable); form.addRow(tr('Conexión'),connection)
         endpoint=BindingEditor(connection,configs,tag['type'],binding or None); layout.addWidget(endpoint)
         def apply(project): project.configure_tag(name,initial.value(),writable.isChecked(),endpoint.binding())
-        def validate():
-            candidate=copy.deepcopy(self.project); apply(candidate); candidate.validate()
-        dialog.validator=validate
+        dialog.validator=lambda: self.change(lambda: apply(self.project))
         from .connection_diagnostics import add_diagnostic
         add_diagnostic(dialog,layout,lambda:(configs.get(connection.currentData()), endpoint.binding(), tag['type'],writable.isChecked()),self,name)
         self.dialog_buttons(dialog,layout)
-        if dialog.exec()==EditorDialog.DialogCode.Accepted: self.mutate(lambda:apply(self.project))
+        dialog.exec()
 
     def variable_form(self, index, duplicate=None):
         previous=copy.deepcopy(duplicate if duplicate else self.project.variables[index] if index is not None else
@@ -361,9 +359,9 @@ class VariableForms:
         def validate():
             if not name.text().strip() or not valid_name(name.text()) or (index is None and any(v['name']==name.text().strip() for v in self.project.variables)):
                 raise FieldError(tr('Nombre vacío, duplicado, con puntos o con corchetes'),name)
-            candidate=copy.deepcopy(self.project); apply(candidate); candidate.validate()
+            self.change(lambda:apply(self.project))
         dialog.validator=validate; self.dialog_buttons(dialog,layout)
-        if dialog.exec()==EditorDialog.DialogCode.Accepted: self.mutate(lambda:apply(self.project))
+        dialog.exec()
 
     def duplicate_variable(self):
         key=self.table.current_key()

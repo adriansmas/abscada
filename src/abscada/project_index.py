@@ -6,8 +6,8 @@ and belong to one state of the undo history: Studio invalidates them whenever a 
 touches ``SOURCES`` is recorded, refused, undone or redone, and a change to anything else leaves
 them valid. Read the results, do not change them.
 """
-from dataclasses import replace
 from . import recording
+from .checked_variables import CheckedVariables
 from .structures import PRIMITIVES, composite_paths, split_kind, root as root_of
 
 # Collections of the project that the index is derived from.
@@ -17,6 +17,7 @@ SOURCES = {"variables", "types", "connections", "historian"}
 class ProjectIndex:
     def __init__(self, project):
         self.project = project
+        self.checked = CheckedVariables()      # kept through the changes: it depends on the content only
         self.invalidate()
 
     def invalidate(self, fields=SOURCES):
@@ -38,7 +39,7 @@ class ProjectIndex:
 
     def tags(self):
         """Every leaf by its path (see Project.tags)."""
-        return self._once("tags", self.project.tags)
+        return self._once("tags", lambda: self.checked.tags(self.project))
 
     def kinds(self):
         """Declared kind of each variable, by name."""
@@ -65,7 +66,7 @@ class ProjectIndex:
         if name not in positions:
             return None
         if name not in self._expanded:
-            self._expanded[name] = replace(self.project, variables=[self.project.variables[positions[name]]]).tags()
+            self._expanded[name] = self.project.tags_of(self.project.variables[positions[name]])
         return self._expanded[name].get(path)
 
     def leaf_count(self, kind):

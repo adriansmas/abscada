@@ -133,9 +133,15 @@ class Project:
         never its whole ``initial`` value, ``bindings`` or ``overrides``."""
         result = {}
         for variable in self.variables:
-            base = {key: value for key, value in variable.items() if key not in ("initial", "binding", "bindings", "overrides")}
-            overrides, links = variable.get("overrides", {}), variable_links.links(variable)
-            self._expand(result, variable["name"], variable["type"], variable["initial"], base, overrides, links, ())
+            result.update(self.tags_of(variable))
+        return result
+
+    def tags_of(self, variable):
+        """The tags of one variable."""
+        result = {}
+        base = {key: value for key, value in variable.items() if key not in ("initial", "binding", "bindings", "overrides")}
+        overrides, links = variable.get("overrides", {}), variable_links.links(variable)
+        self._expand(result, variable["name"], variable["type"], variable["initial"], base, overrides, links, ())
         return result
 
     def _expand(self, result, name, kind, value, base, overrides, links, stack):
@@ -172,10 +178,12 @@ class Project:
         for field, field_type in fields.items():
             self._expand(result, f"{name}.{field}", field_type, value[field], base, overrides, links, stack + (kind,))
 
-    def validate(self):
-        """Raise ValueError unless every document meets every rule (see project_validation)."""
+    def validate(self, checked=None, packed=None):
+        """Raise ValueError unless every document meets every rule (see project_validation).
+        ``checked``: what is known of the variables from an earlier check (Studio, between changes);
+        ``packed``: the variables as they are now, as the history packs them."""
         from .project_validation import validate
-        validate(self)
+        validate(self, checked, packed)
 
     def validate_screen(self, screen, tags=None):
         """Quick check after a change inside one screen and nowhere else (Studio, while
@@ -238,13 +246,18 @@ class Project:
             container[key] = sample
         return element
 
+    def _variable_of(self, name):
+        """The variable a leaf belongs to."""
+        source = next((variable for variable in self.variables if variable["name"] == structures.root(name)), None)
+        if source is None or name not in self.tags_of(source):
+            raise ValueError(tr("Variable inexistente: {name}", name=name))
+        return source
+
     def set_binding(self, name, binding):
         """Configure one primitive leaf, including a field within a structure; None makes it local."""
-        if name not in self.tags():
-            raise ValueError(tr("Variable inexistente: {name}", name=name))
+        source = self._variable_of(name)
         if binding is not None:
             variable_links.check_link(name, binding)
-        source = next(v for v in self.variables if v["name"] == structures.root(name))
         if structures.relative(name):
             bindings = source.setdefault("bindings", {})
             if binding is not None:
@@ -259,11 +272,10 @@ class Project:
             source.pop("binding", None)
 
     def configure_tag(self, name, initial, writable, binding):
-        tag = self.tags()[name]
-        initial = coerce(initial, tag["type"])
+        source = self._variable_of(name)
+        initial = coerce(initial, self.tags_of(source)[name]["type"])
         if binding is not None:
             variable_links.check_link(name, binding)
-        source = next(v for v in self.variables if v["name"] == structures.root(name))
         relative = structures.relative(name)
         if relative:
             structures.set_at(self.types, source["type"], source["initial"], structures.steps(name), initial)

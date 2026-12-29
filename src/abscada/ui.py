@@ -866,7 +866,7 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         if self.document_kind == "screens" and changes.only_inside("screens", self.document_name):
             self.project.validate_screen(self.document_name, self.index.tags())
         elif changes:
-            self.project.validate()
+            self.project.validate(self.index.checked, changes.packed.get("variables"))
 
     # What each Studio view shows, besides the drawing of the open document.
     VARIABLE_VIEWS = {"variables", "types", "connections", "historian"}
@@ -1133,10 +1133,14 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
                     self.index.recordings().get(node.key, ""))
             if not declared and not leaf:
                 spec = None
-        if spec == self.row_spec and (spec is None or table.widgets_at == index):
+        same_row, before = table.widgets_at == index, self.row_spec
+        if spec == before and (spec is None or same_row):
             return
         self.row_spec = spec
-        self.type_draft.reload(spec and spec[0], lambda: self.build_row_widgets(index, spec))
+        if spec and before and same_row and [spec[i] for i in (0, 2, 3, 4)] == [before[i] for i in (0, 2, 3, 4)]:
+            self.type_draft.reload(spec[0], self.fill_row_widgets)      # the same widgets with other values
+        else:
+            self.type_draft.reload(spec and spec[0], lambda: self.build_row_widgets(index, spec))
 
     def build_row_widgets(self, index, spec):
         self.type_draft.forget("type")
@@ -1146,20 +1150,31 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         name, kind, types, leaf, files, assigned = spec
         widgets = {}
         if types is not None:
-            widgets[KIND] = combo = self.variable_type_combo(kind)
-            self.type_draft.watch("type", combo)
+            widgets[KIND] = self.variable_type_combo(kind)
+            self.type_draft.watch("type", widgets[KIND])
         if leaf:
             widgets[LINK] = button(tr("Enlace…"), lambda: self.tag_form(name))
             widgets[RECORDING] = record = QComboBox()
             record.addItem(tr("Ninguno"), "")
             for identifier, title in files:
                 record.addItem(title, identifier)
-            record.setCurrentIndex(max(0, record.findData(assigned)))
             record.currentIndexChanged.connect(lambda _: self.mutate(lambda: recording.assign(self.project, name, record.currentData())))
         else:
             row = QPersistentModelIndex(index)
             widgets[LINK] = button(tr("Campos"), lambda: self.table.setExpanded(QModelIndex(row), not self.table.isExpanded(QModelIndex(row))))
+        self.row_widgets = widgets
+        self.fill_row_widgets()
         self.table.set_row_widgets(index, widgets)
+
+    def fill_row_widgets(self):
+        name, kind, types, leaf, files, assigned = self.row_spec
+        if KIND in self.row_widgets:
+            self.row_widgets[KIND].setCurrentText(kind)
+        if RECORDING in self.row_widgets:
+            record = self.row_widgets[RECORDING]
+            record.blockSignals(True)
+            record.setCurrentIndex(max(0, record.findData(assigned)))
+            record.blockSignals(False)
 
     def filter_variables_later(self, *args):
         """Typing in the filter of a long list rebuilds it once the user pauses, not at every key."""
