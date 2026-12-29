@@ -301,6 +301,7 @@ def test_a_locked_index_does_not_hide_that_the_version_exists(studio, versioned,
     lock.write_text("")
     p.manifest["name"] = "A"
     p.scripts["nuevo"] = "print(1)\n"
+    studio.history.reset(studio.project)
     assert studio.save_project()
     studio.wait_for_version()
     assert studio.errors == [] and studio.versions.waiting == 0 and len(revisions(git)) == 2
@@ -308,6 +309,7 @@ def test_a_locked_index_does_not_hide_that_the_version_exists(studio, versioned,
     # The next version, which no longer has that script, puts the index right.
     lock.unlink()
     del p.scripts["nuevo"]
+    studio.history.reset(studio.project)
     assert studio.save_project()
     studio.wait_for_version()
     assert len(revisions(git)) == 3 and call(git.root, "status", "--porcelain") == ""
