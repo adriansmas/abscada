@@ -343,7 +343,6 @@ def test_nested_structures_keep_their_hierarchy(studio):
     studio.project.configure_tag("Station1.pump.flow", "27.5", False, None)
     studio.project.validate()
     assert studio.project.tags()["Station1.pump.flow"]["initial"] == 27.5
-    studio.history.reset(studio.project)      # edited by hand, not by a command of Studio
 
 
 def test_variable_dialog_has_no_explanatory_banner(studio):
