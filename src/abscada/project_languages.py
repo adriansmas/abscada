@@ -7,6 +7,7 @@ import io
 import re
 from dataclasses import dataclass
 from .i18n import tr
+from .table_text import protect, unprotect
 
 TEXT_KEYS = {'text', 'title', 'message', 'default_text', 'disabled_reason', 'tooltip', 'description'}
 
@@ -141,7 +142,7 @@ def missing(project):
         for code in languages(project):
             text = value.get(code, '') if isinstance(value, dict) else value if code == default_language(project) else ''
             if not text.strip() and resolve(value, default_language(project)).strip():
-                yield f'{entry.path}: falta traducción {code}'
+                yield tr('{path}: falta traducción {code}', path=entry.path, code=code)
 
 
 def resolved_project(project, language, only=None):
@@ -168,8 +169,8 @@ def export_csv(project):
     writer.writerow(['path', *languages(project)])
     for entry in entries(project):
         value = entry.value
-        writer.writerow([entry.path, *[value.get(c, '') if isinstance(value, dict)
-            else value if c == default_language(project) else '' for c in languages(project)]])
+        writer.writerow([entry.path, *[protect(value.get(c, '') if isinstance(value, dict)
+            else value if c == default_language(project) else '') for c in languages(project)]])
     return output.getvalue()
 
 
@@ -185,6 +186,7 @@ def import_csv(project, content):
         if path not in available or path in seen or None in row or any(v is None for v in row.values()):
             raise ValueError(tr('Fila de traducción inválida: {path}', path=path))
         seen.add(path)
+        row = {column: value if column == 'path' else unprotect(value) for column, value in row.items()}
         entry = available[path]
         if path.startswith('faceplates/'):
             from .faceplate_libraries import owner

@@ -23,7 +23,7 @@ def test_selection_changes_do_not_show_orphan_windows(studio):
         studio.scene.clearSelection()
         QApplication.processEvents()
         assert visible_windows() == [studio]
-        assert studio.screen_properties.isVisible()
+        assert studio.inspector.screen.isVisible()
 
 
 @pytest.fixture
@@ -61,16 +61,16 @@ def test_toolbox_click_adds_and_selects_element(studio):
     assert len(window.scene.items()) == 7
     assert len(window.scene.selectedItems()) == 1
     assert window.scene.selectedItems()[0].element["kind"] == "text"
-    assert window.inspector_fields.isVisible()
+    assert window.inspector.element.isVisible()
 
 
 def test_properties_persist_and_history_restores(studio):
     window = studio
     item = next(i for i in window.scene.items() if i.element["id"] == "header")
     item.setSelected(True)
-    window.property_fields["w"].setValue(900)
-    window.text_field.setText("Edited header")
-    window.apply_fields()
+    window.inspector.element["w"].setValue(900)
+    window.inspector.element["text"].setText("Edited header")
+    window.inspector.element.apply_now()
     assert window.project.screens["overview"]["elements"][0]["w"] == 900
     window.undo()
     assert window.project.screens["overview"]["elements"][0]["w"] == 940
@@ -106,7 +106,7 @@ def test_runtime_is_an_independent_snapshot_and_editor_stays_editable(studio):
     model = runtime_window.runtime
     assert runtime_window.close()
     assert window.runtime_window is None
-    assert not model._thread.is_alive()
+    assert not model._threads()
     assert window.isVisible()
     window.start_runtime()
     assert len(window.runtime_window.scene.items()) == 15
@@ -175,9 +175,10 @@ def test_navigation_and_filtering(studio):
     studio.navigate("variables")
     assert studio.pages.currentIndex() == 1
     studio.filter.setText("Pump1")
-    assert studio.table.topLevelItemCount() == 2  # plus the row for a new variable
-    assert studio.table.topLevelItem(0).childCount() == 3
-    assert studio.table.topLevelItem(0).isExpanded()
+    pump = studio.table.find("Pump1")
+    assert studio.table.rows() == ["Pump1"]
+    assert len(studio.table.rows(pump)) == 3
+    assert studio.table.isExpanded(pump)
     studio.navigate("connections")
     assert studio.connections_table.rowCount() == 1
     studio.navigate("types")
@@ -194,7 +195,7 @@ def test_reloading_updates_catalogs_and_clears_history(studio):
     assert studio.undo_action.isEnabled()
     studio.replace_project(studio.project.root)
     assert len(studio.scene.items()) == 6
-    assert not studio.undo_stack
+    assert not studio.history.past
     assert not studio.dirty
 
 
@@ -210,14 +211,14 @@ def test_editor_canvas_is_unchanged_by_acquisition(studio):
 
 def test_button_set_action_has_an_editable_typed_value(studio):
     studio.add_element("button")
-    studio.tag_field.setCurrentText("Pump1.setpoint")
-    studio.apply_fields()
-    studio.action_field.setCurrentIndex(1)
-    studio.apply_fields()
-    assert studio.value_field.isEnabled()
+    studio.inspector.element["tag"].setText("Pump1.setpoint")
+    studio.inspector.element.apply_now()
+    studio.inspector.element["action"].setCurrentIndex(1)
+    studio.inspector.element.apply_now()
+    assert studio.inspector.element["value"].isEnabled()
     assert studio.scene.selectedItems()[0].element["value"] == 0.0
-    studio.value_field.setText("34.5")
-    studio.apply_fields()
+    studio.inspector.element["value"].setText("34.5")
+    studio.inspector.element.apply_now()
     assert studio.scene.selectedItems()[0].element["value"] == 34.5
 
 
@@ -276,25 +277,27 @@ def test_opening_a_faceplate_template_preserves_runtime(studio):
 
 def test_structures_are_collapsed_groups_and_filter_shows_matching_fields(studio):
     tree = studio.table
-    assert tree.topLevelItemCount() == 5  # plus the row for a new variable
-    pump = tree.topLevelItem(0)
-    assert pump.text(0) == "Pump1"
-    assert pump.childCount() == 3
-    assert not pump.isExpanded()
-    pump.setExpanded(True)
+    assert len(tree.rows()) == 4 and tree.rows()[0] == "Pump1"
+    pump = tree.find("Pump1")
+    assert pump.data() == "Pump1"
+    assert not tree.isExpanded(pump)
+    tree.expand(pump)
+    assert len(tree.rows(pump)) == 3
     studio.refresh_variables()
-    assert tree.topLevelItem(0).isExpanded()
+    assert tree.isExpanded(tree.find("Pump1"))
     studio.filter.setText("Pump1.flow")
-    assert tree.topLevelItemCount() == 2  # plus the row for a new variable
-    assert tree.topLevelItem(0).childCount() == 1
-    assert tree.topLevelItem(0).child(0).text(0) == "flow"
-    assert tree.topLevelItem(0).isExpanded()
+    assert tree.rows() == ["Pump1"]
+    pump = tree.find("Pump1")
+    assert tree.rows(pump) == ["Pump1.flow"]
+    assert tree.find("Pump1.flow").data() == "flow"
+    assert tree.isExpanded(pump)
 
 
 def test_structure_field_can_select_plc_and_db_without_json(studio):
     from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import QComboBox, QSpinBox
     studio.project.connections.append(dict(id="PLC_Main", protocol="s7", host="127.0.0.1"))
+    studio.history.reset(studio.project)
     def fill():
         dialog = QApplication.activeModalWidget()
         dialog.findChild(QComboBox, "tagConnection").setCurrentIndex(2)
@@ -309,8 +312,8 @@ def test_structure_field_can_select_plc_and_db_without_json(studio):
 
 
 def test_all_tools_fit_and_inspector_always_shows_context(studio):
-    assert studio.inspector_panel.isVisible()
-    assert studio.screen_properties.isVisible()
+    assert studio.inspector.isVisible()
+    assert studio.inspector.screen.isVisible()
     viewport = studio.toolbox.viewport().rect()
     for index in range(studio.toolbox.count()):
         item=studio.toolbox.item(index)
@@ -322,20 +325,21 @@ def test_all_tools_fit_and_inspector_always_shows_context(studio):
         assert studio.toolbox.viewport().rect().contains(studio.toolbox.visualItemRect(item))
     studio.tool_search.clear()
     studio.add_element("text")
-    assert studio.inspector_panel.isVisible()
+    assert studio.inspector.isVisible()
     studio.scene.clearSelection()
-    assert studio.inspector_panel.isVisible()
-    assert studio.screen_properties.isVisible()
+    assert studio.inspector.isVisible()
+    assert studio.inspector.screen.isVisible()
 
 
 def test_nested_structures_keep_their_hierarchy(studio):
     studio.project.types["Station"] = {"pump": "Pump"}
     studio.project.variables.append(dict(name="Station1", type="Station", initial={"pump": {"running": False, "flow": 0.0, "setpoint": 0.0}}, writable=False))
     studio.refresh_variables()
-    root = studio.table.topLevelItem(4)
-    assert root.text(0) == "Station1"
-    assert root.child(0).text(0) == "pump"
-    assert root.child(0).childCount() == 3
+    table = studio.table
+    assert table.rows()[4] == "Station1"
+    assert table.find("Station1.pump").data() == "pump"
+    assert table.find("Station1.pump").parent() == table.find("Station1")
+    assert len(table.rows(table.find("Station1.pump"))) == 3
     studio.project.configure_tag("Station1.pump.flow", "27.5", False, None)
     studio.project.validate()
     assert studio.project.tags()["Station1.pump.flow"]["initial"] == 27.5
@@ -364,14 +368,14 @@ def test_first_click_selects_without_moving_or_snapping(studio):
     studio.scene.clearSelection()
     QApplication.processEvents()
     point = studio.view.mapFromScene(item.mapToScene(QPointF(70, 20)))
-    history = len(studio.undo_stack)
+    history = len(studio.history.past)
     QTest.mousePress(studio.view.viewport(), Qt.MouseButton.LeftButton, pos=point)
     QTest.mouseMove(studio.view.viewport(), point+QPoint(40, 15), delay=20)
     QTest.mouseRelease(studio.view.viewport(), Qt.MouseButton.LeftButton, pos=point+QPoint(40, 15))
     QApplication.processEvents()
     assert item.isSelected()
     assert item.pos() == original
-    assert len(studio.undo_stack) == history
+    assert len(studio.history.past) == history
     # A second ordinary click still must not move a non-grid-aligned item.
     point = studio.view.mapFromScene(item.mapToScene(QPointF(60, 20)))
     QTest.mouseClick(studio.view.viewport(), Qt.MouseButton.LeftButton, pos=point)

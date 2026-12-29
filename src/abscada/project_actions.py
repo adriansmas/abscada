@@ -1,16 +1,13 @@
 """Project file operations and advanced document editing for Studio."""
-from concurrent.futures import ThreadPoolExecutor
-import copy
 from pathlib import Path
 import json
-from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QVBoxLayout, QPlainTextEdit, QDialogButtonBox, QMessageBox
+import time
+from PySide6.QtCore import QEventLoop, Qt, QTimer
+from PySide6.QtWidgets import QVBoxLayout, QPlainTextEdit, QDialogButtonBox, QMessageBox, QProgressDialog
 from .project import Project
+from .project_index import ProjectIndex
 from .dialogs import EditorDialog
 from .i18n import tr
-
-# Git versions are created one after another, outside the interface thread.
-VERSIONS = ThreadPoolExecutor(max_workers=1, thread_name_prefix="abscada-git")
 
 
 class ProjectActions:
@@ -66,57 +63,82 @@ class ProjectActions:
 
     def save_project(self):
         try:
-            if hasattr(self, 'automation_editor'): self.automation_editor.end_edit_group()
-            if hasattr(self, 'flush_nudge'): self.flush_nudge()
-            focus = self.focusWidget()
-            if focus: focus.clearFocus()
+            if not self.drafts.resolve():
+                return False      # already explained; nothing has been written
+            self.settle_edits()
             self.project.save()
             self.mark_saved()
             self.statusBar().showMessage(tr("Proyecto guardado"), 5000)
             self.commit_version()
             return True
         except Exception as exc:
-            self.error(exc)
+            self.show_problem(exc)
+            return False
 
-    def commit_version(self):
-        """The Git version of the saved files, in the background: git takes most of a second."""
-        from .versioning import ProjectGit
-        git = ProjectGit(self.project)
-        if not git.enabled():
-            return
-        self.wait_for_version()
-        git.paths = git.project_paths()   # read now, on this thread, from the project just saved
-        self._version_future = VERSIONS.submit(git.commit)
-        self._version_timer = QTimer(self)
-        self._version_timer.timeout.connect(self.check_version)
-        self._version_timer.start(100)
-
-    def check_version(self, wait=False):
-        future = getattr(self, "_version_future", None)
-        if future is None or (not wait and not future.done()):
-            return
-        self._version_future = None
-        self._version_timer.stop()
+    def commit_version(self, message=None):
+        """The Git version of the save just made, in the background: Git takes most of a second."""
+        if not hasattr(self, "versions"):
+            from .versioning import VersionQueue
+            self.versions = VersionQueue()
+            self._version_timer = QTimer(self)
+            self._version_timer.timeout.connect(self.check_version)
         try:
-            revision = future.result(timeout=60)
-            if revision: self.statusBar().showMessage(tr("Proyecto guardado · versión ") + revision, 5000)
-        except Exception as exc:
+            if self.versions.add(self.project, message):
+                self._version_timer.start(100)
+        except (ValueError, OSError) as exc:
             self.error(tr("El proyecto está guardado, pero no se pudo crear la versión Git: ") + str(exc))
 
+    def check_version(self):
+        """Tell what happened with each version: always in the log, and a failure also in a message."""
+        if not self.versions.busy:
+            self._version_timer.stop()
+        for outcome in self.versions.outcomes():
+            saved = time.strftime("%H:%M:%S", time.localtime(outcome.snapshot.revision.time))
+            if outcome.error:
+                self.error(tr("El proyecto está guardado, pero no se pudo crear la versión Git del guardado de las {time}: {error}\n"
+                              "Versiones pendientes: {count}. Se reintentará mientras Studio siga abierto.",
+                              time=saved, error=outcome.error, count=outcome.waiting))
+            elif outcome.revision:
+                self.log.appendPlainText(tr("Versión {revision} · guardado de las {time}", revision=outcome.revision, time=saved))
+                self.statusBar().showMessage(tr("Proyecto guardado · versión ") + outcome.revision, 5000)
+            if outcome.notice:
+                self.log.appendPlainText(tr("Versión del guardado de las {time}: {notice}", time=saved, notice=outcome.notice))
+
     def wait_for_version(self):
-        """Before closing or saving again: an interrupted git commit leaves the repository locked."""
-        self.check_version(wait=True)
+        """Before closing: finish the pending versions, telling what the window is waiting for."""
+        if not hasattr(self, "versions"):
+            return
+        self.versions.retry()
+        if self.versions.busy:
+            progress = QProgressDialog(tr("Creando en Git las versiones de los últimos guardados…"), tr("No esperar"), 0, 0, self)
+            progress.setWindowTitle(tr("Versiones del proyecto"))
+            progress.setWindowModality(Qt.WindowModality.WindowModal)
+            progress.setMinimumDuration(400)
+            loop, poll = QEventLoop(), QTimer()
+            poll.timeout.connect(lambda: loop.quit() if progress.wasCanceled() or not self.versions.busy else progress.setValue(0))
+            poll.start(20)
+            loop.exec()
+            poll.stop()
+            progress.close()
+        self.check_version()
 
     def maybe_save(self):
-        if not self.dirty:
+        """Before closing or replacing the project: save, discard or cancel. True to go on.
+
+        «Discard» loses nothing here: the changes and the typed text go when the project is really
+        replaced or the window closed, and the user can still cancel what comes next."""
+        drafts = self.drafts.pending()
+        if not self.dirty and not drafts:
             return True
-        choice = QMessageBox.question(self, tr("Cambios pendientes"), tr("¿Guardar los cambios del proyecto?"),
+        question = tr("¿Guardar los cambios del proyecto?")
+        if drafts:
+            question = tr("Hay texto sin confirmar en: {places}.", places=", ".join(draft.title for draft in drafts)) + "\n\n" + question
+        choice = QMessageBox.question(self, tr("Cambios pendientes"), question,
                                       QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel)
         if choice == QMessageBox.StandardButton.Cancel:
             return False
         if choice == QMessageBox.StandardButton.Save:
-            self.save_project()
-            return not self.dirty
+            return self.drafts.confirm_all() and self.save_project() and not self.dirty
         return True
 
     def replace_project(self, path):
@@ -126,22 +148,23 @@ class ProjectActions:
                 return
             from .start_dialog import remember_project
             remember_project(project.manifest_path)
+            self.drafts.discard()
             self.project = project
+            self.index = ProjectIndex(project)
+            self.history.reset(project)
             from .project_languages import default_language
             self.editing_language = default_language(project)
             self.fill_language_field()
             self.document_kind, self.document_name = "screens", project.manifest["startup_screen"]
-            self.dirty = False
-            self.saved_project = copy.deepcopy(project)
-            self.undo_stack.clear()
-            self.redo_stack.clear()
+            self.table.forget()
+            self.pending_variable_index, self.pending_variable_folder = None, ""
+            self.mark_saved()
             self.update_history_actions()
             self.refresh_catalogs()
-            self.project_label.setText(project.manifest["name"])
             self.populate_navigation()
             self.refresh_variables()
             self.render_scene()
-            self.setWindowTitle("abSCADA Studio · " + project.manifest["name"])
+            self.first_steps.start()
         except Exception as exc:
             self.error(exc)
 

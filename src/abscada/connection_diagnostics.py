@@ -1,13 +1,26 @@
 """Explicit read-only engineering probes, separate from acquisition workers."""
 import copy
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QLabel, QPushButton
 from .connectors import REGISTRY, create, definition, binding_summary  # noqa: F401  (REGISTRY: tests patch it here)
+from .protocol_definition import NotYet
 from .i18n import tr
+from .local_time import local_time
 
 PROBES=ThreadPoolExecutor(max_workers=2,thread_name_prefix='abscada-probe')
+
+
+def read_once(adapter,binding,kind,patience):
+    """One value; a line that has just been opened may need a while before its answers are certain."""
+    deadline=time.monotonic()+patience
+    while True:
+        try: return adapter.read(binding['address'],kind)
+        except NotYet:
+            if time.monotonic()>=deadline: raise
+            time.sleep(0.05)
 
 
 def probe(config,binding,kind,writable,project_root=None):
@@ -20,7 +33,7 @@ def probe(config,binding,kind,writable,project_root=None):
         try: adapter.connect()
         except Exception as exc: return tr("Equipo inaccesible o conexión rechazada. Detalle: {exc}", exc=exc)
         if not binding: return tr('Conexión establecida. No se han enviado escrituras.')
-        try: value=adapter.read(binding['address'],kind)
+        try: value=read_once(adapter,binding,kind,15*config.get('timeout_ms',1000)/1000)
         except Exception as exc: return tr("Conexión establecida; no se pudo leer la dirección. Detalle: {exc}", exc=exc)
         access = tr('Lectura y escritura') if writable else tr('Solo lectura')
         return tr("Valor: {value} · Calidad: buena · {time:%H:%M:%S}\n{access} · {location}", value=value, time=datetime.now(),
@@ -53,5 +66,5 @@ def add_diagnostic(dialog,layout,configuration,studio,tag_name=None):
         sample=studio.runtime.snapshot().get(tag_name)
         if sample:
             quality={'good':'buena','bad':'mala','uncertain':'incierta'}.get(sample.quality,sample.quality)
-            live=QLabel(tr("Runtime activo: {value} · Calidad {quality} · {fromtimestamp:%H:%M:%S}", value=sample.value, quality=quality, fromtimestamp=datetime.fromtimestamp(sample.timestamp)))
+            live=QLabel(tr("Runtime activo: {value} · Calidad {quality} · {fromtimestamp:%H:%M:%S}", value=sample.value, quality=quality, fromtimestamp=local_time(sample.timestamp)))
             live.setWordWrap(True); layout.addWidget(live)

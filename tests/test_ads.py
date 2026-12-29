@@ -54,7 +54,11 @@ def test_codec_and_helpers():
     with pytest.raises(ValueError, match="no cabe"):
         encode(a, "int", 70000)
     s = {"symbol": "x", "encoding": "STRING", "length": 4}
-    assert encode(s, "string", "abcdef") == b"abcd\x00" and decode(s, b"ab\x00zz") == "ab"
+    assert encode(s, "string", "abcd") == b"abcd\x00" and decode(s, b"ab\x00zz") == "ab"
+    # An order is sent as it is or not at all: never cut, never with other characters.
+    for text in ("abcdef", "→"):
+        with pytest.raises(ValueError):
+            encode(s, "string", text)
     assert raw_address("0xF030:4") == (0xF030, 4) and raw_address("MAIN.x") is None
     assert net_id_bytes("5.80.201.232.1.1") == bytes([5, 80, 201, 232, 1, 1])
     with pytest.raises(ValueError):

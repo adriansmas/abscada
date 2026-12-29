@@ -1,12 +1,12 @@
 """Engineering surface for Python sources, startup hooks and cyclic tasks."""
-import copy
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QSplitter,QPlainTextEdit,QAbstractItemView,
-    QPushButton,QDialog,QTabWidget,QLabel,QLineEdit,QMenu,QTreeWidget,QTreeWidgetItem,QStyle,QInputDialog,QMessageBox)
+    QPushButton,QDialog,QTabWidget,QLabel,QMenu,QTreeWidget,QTreeWidgetItem,QStyle,QInputDialog,QMessageBox)
 from .engineering import RecordsPage, RecordDialog
 from .scripting import validate_scripts, ScriptSyntaxError
 from . import script_tree
+from .drafts import NameEntry
 from .i18n import tr
 
 ROLE = Qt.ItemDataRole.UserRole
@@ -52,9 +52,8 @@ class AutomationEditor(QTabWidget):
         split=QSplitter(); self.tree=ScriptTree(self)
         self.tree.customContextMenuRequested.connect(self.menu)
         # The last line of the list: type the name of a new script and press Enter.
-        self.new_name=QLineEdit(); self.new_name.setObjectName('newScriptName'); self.new_name.setClearButtonEnabled(True)
+        self.new_name=NameEntry(host.drafts,tr('Nuevo script'),self.create); self.new_name.setObjectName('newScriptName'); self.new_name.setClearButtonEnabled(True)
         self.new_name.setPlaceholderText(tr('+ Nuevo script: escribe el nombre y pulsa Intro'))
-        self.new_name.returnPressed.connect(self.create_from_field)
         side=QWidget(); side_layout=QVBoxLayout(side); side_layout.setContentsMargins(0,0,0,0); side_layout.setSpacing(2)
         side_layout.addWidget(self.tree,1); side_layout.addWidget(self.new_name)
         side.setMaximumWidth(260)
@@ -129,28 +128,29 @@ class AutomationEditor(QTabWidget):
 
     def changed(self):
         if self.loading or not self.current: return
-        if not self.edit_group:
-            self.host.record_history(copy.deepcopy(self.host.project))
-            self.edit_group=True
+        self.edit_group=True
         self.host.project.scripts[self.current]=self.code.toPlainText()
-        self.host.mark_dirty(); self.edit_timer.start(600)
+        self.host.mark_dirty(); self.host.update_history_actions(); self.edit_timer.start(600)
 
     def end_edit_group(self):
-        self.edit_group=False; self.edit_timer.stop()
+        """What was typed since the last pause is one undo step."""
+        self.edit_timer.stop()
+        if self.edit_group:
+            self.edit_group=False
+            self.host.record_live_edit()
 
     TEMPLATE='# API: ctx.read, ctx.quality, ctx.write, ctx.state, ctx.commit, ctx.sleep\nprint(ctx.event)\n'
 
     def add(self):
         self.new_name.setFocus()
 
-    def create_from_field(self):
-        name=self.new_name.text().strip()
-        if not name: return
-        try: script_tree.check_new_name(self.host.project,name)
-        except ValueError as exc: self.host.error(exc); return
-        folder=self.selected_folder()
-        if self.host.mutate(lambda:script_tree.add_script(self.host.project,name,self.TEMPLATE,folder)):
-            self.current=name; self.new_name.clear(); self.refresh(); self.code.setFocus()
+    def create(self,name):
+        """From the last line of the list. The new script opens; with Enter, ready to write it."""
+        script_tree.check_new_name(self.host.project,name)
+        folder=self.selected_folder(); typing=self.new_name.hasFocus()
+        self.host.change(lambda:script_tree.add_script(self.host.project,name,self.TEMPLATE,folder))
+        self.current=name; self.refresh()
+        if typing: self.code.setFocus()
 
     def duplicate(self):
         if not self.current: return
@@ -281,7 +281,7 @@ class AutomationEditor(QTabWidget):
     def refresh_diagnostics(self):
         runtime=self.host.runtime
         if runtime:
-            import datetime
-            text='\n'.join(f"{datetime.datetime.fromtimestamp(row['time']).strftime('%H:%M:%S')}  {row['script']}  {row['status']}\n{row['message']}"
+            from .local_time import local_time
+            text='\n'.join(f"{local_time(row['time']).strftime('%H:%M:%S')}  {row['script']}  {row['status']}\n{row['message']}"
                            for row in runtime.scripts.diagnostics())
             if self.diagnostics.toPlainText()!=text: self.diagnostics.setPlainText(text)

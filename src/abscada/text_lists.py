@@ -41,8 +41,10 @@ def validate_text_list(element, kind=None):
 
 
 def display_text(element, sample=None, *, design=False, language='es', default_language='es'):
-    if design:
-        return tr('Lista de textos')
+    if design:      # what it will look like: one of its texts, if it has any
+        texts = [row['text'] for row in element.get('texts', [])] + [element.get('default_text', '')]
+        shown = [resolve(text, language, default_language) for text in texts]
+        return next((text for text in shown if text.strip()), tr('Lista de textos'))
     if sample is None or sample.quality != 'good':
         return '—'
     value = sample.value

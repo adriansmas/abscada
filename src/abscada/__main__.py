@@ -26,13 +26,13 @@ def main(argv=None):
         SIMULATORS[argv[1]].run(argv[2:])
         return
 
-    parser = argparse.ArgumentParser(prog="abscada", description="abSCADA: Studio, Runtime y herramientas")
-    parser.add_argument("project", nargs="?", help="Archivo .abscada (o carpeta del proyecto). Sin él se muestra la pantalla de inicio")
-    parser.add_argument("--validate", action="store_true", help="Validar el proyecto y salir")
-    parser.add_argument("--headless", action="store_true", help="Adquirir sin interfaz y mostrar valores")
-    parser.add_argument("--runtime", action="store_true", help="Abrir solo la ventana de operación")
+    parser = argparse.ArgumentParser(prog="abscada", description=tr("abSCADA: Studio, Runtime y herramientas"))
+    parser.add_argument("project", nargs="?", help=tr("Archivo .abscada (o carpeta del proyecto). Sin él se muestra la pantalla de inicio"))
+    parser.add_argument("--validate", action="store_true", help=tr("Validar el proyecto y salir"))
+    parser.add_argument("--headless", action="store_true", help=tr("Adquirir sin interfaz y mostrar valores"))
+    parser.add_argument("--runtime", action="store_true", help=tr("Abrir solo la ventana de operación"))
     parser.add_argument("--seconds", type=float, default=5)
-    parser.add_argument("--simulador", metavar="ID", help="Arrancar un PLC simulado (hydro, cerveceria, ads, laboratorio, s7)")
+    parser.add_argument("--simulador", metavar="ID", help=tr("Arrancar un PLC simulado (hydro, cerveceria, ads, laboratorio, s7)"))
     parser.add_argument("--version", action="version", version=f"abSCADA {__version__}")
     args = parser.parse_args(argv)
 
@@ -46,12 +46,12 @@ def main(argv=None):
         try:
             project = Project.load(Path(args.project))
         except (ValueError, KeyError, TypeError, OSError) as exc:
-            parser.exit(2, f"Proyecto inválido: {exc}\n")
+            parser.exit(2, tr("Proyecto inválido: {exc}", exc=exc) + "\n")
     elif args.validate or args.headless or args.runtime:
         parser.error(tr("indica el archivo .abscada del proyecto"))
 
     if args.validate:
-        print(f"Proyecto válido: {project.manifest['name']} · {len(project.tags())} variables")
+        print(tr("Proyecto válido: {name} · {count} variables", name=project.manifest['name'], count=len(project.tags())))
         return
     if args.headless:
         from .runtime import Runtime
@@ -71,6 +71,10 @@ def main(argv=None):
     app.setApplicationName("abSCADA")
     app.setApplicationVersion(__version__)
     _set_icon(app)
+    from .theme import prepare_application
+    prepare_application()
+    from .qt_memory import InterfaceCollector
+    InterfaceCollector(app)
     if args.runtime:
         from .runtime_window import RuntimeWindow
         window = RuntimeWindow(project)

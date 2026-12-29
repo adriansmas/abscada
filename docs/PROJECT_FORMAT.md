@@ -20,7 +20,9 @@ mi-proyecto/
   runtime/                históricos y auditoría (no se versiona)
 ```
 
-Los documentos opcionales que faltan se cargan vacíos. Los nombres de pantallas, faceplates y scripts son los de sus archivos sin extensión; usa letras, números, `-` y `_`. Abrir un proyecto no modifica nada hasta guardar.
+Son obligatorios el manifiesto, `types.json`, `variables.json` y `connections.json`. Los demás documentos, si faltan, toman su valor por defecto; `libraries.json`, `security.json` y `opcua_server.json` solo existen mientras difieren de él. Los archivos van en UTF-8 (se admite BOM al leer). Los nombres de pantallas, faceplates y scripts son los de sus archivos sin extensión; usa letras, números, `-` y `_`. Los nombres reservados de Windows (`CON`, `NUL`, `COM1`…, también con extensión) no se admiten en ningún documento, proyecto ni fichero de registro. Abrir un proyecto no modifica nada hasta guardar, salvo para terminar un guardado interrumpido.
+
+`.abscada-save-*` y `.abscada-save.lock` son archivos de trabajo de un guardado: no forman parte del proyecto ni de sus versiones. No los borres si el proyecto no se abre; véase [Recuperar un guardado interrumpido](STUDIO.md#recuperar-un-guardado-interrumpido).
 
 ## Manifiesto
 
@@ -71,8 +73,8 @@ Los documentos opcionales que faltan se cargan vacíos. Los nombres de pantallas
 - `"folder": "PLC/Valvulas"` coloca la variable en una carpeta del Studio; las carpetas vacías se guardan en `variable_folders` del manifiesto. Son solo organización: no cambian el nombre de la variable.
 - En una estructura, `initial` contiene exactamente los campos del tipo; `bindings` usa nombres completos y `overrides` rutas relativas (`temps[2]`, o `[1].running` en un array).
 - Cada elemento de un array es una hoja con su propio enlace: los protocolos leen y escriben elemento a elemento.
-- `writable` es `false` por defecto y los campos lo heredan salvo override. Un campo sin enlace es una variable interna.
-- No se admiten NaN, infinitos ni enteros con decimales.
+- `writable` es `false` por defecto y los campos lo heredan salvo override. Una variable o un campo sin enlace es local.
+- No se admiten NaN, infinitos ni enteros con decimales. Los enteros van de −2^63 a 2^64−1 y los textos tienen como máximo 65.536 caracteres.
 
 ## Conexiones y enlaces
 
@@ -106,6 +108,15 @@ Un enlace guarda la conexión, la versión del formato de enlace y una direcció
 
 Un enlace sin `version` es versión 1; las versiones desconocidas se rechazan.
 
+Dónde se escribe un enlace:
+
+| Variable | Clave | Contenido |
+| --- | --- | --- |
+| Simple (`bool`, `int`, `float`, `string`) | `binding` | El enlace |
+| Estructura o array | `bindings` | Un enlace por hoja, con su nombre completo |
+
+Para que una variable sea local, no pongas la clave. Un enlace presente necesita `connection` y `address`: uno vacío (`{}`) o incompleto, `bindings` en una variable simple, `binding` en una estructura y un nombre parecido mal escrito (`bindng`) se rechazan indicando la variable. Una dirección tampoco puede omitir el símbolo ADS ni el NodeId, ni estar vacía si el protocolo necesita datos; `serial_ascii` sí admite `{}`, que recibe la trama completa.
+
 ## Pantallas
 
 ```json
@@ -126,7 +137,7 @@ El orden de `elements` es el orden de dibujo. Cada elemento tiene `id` único en
 | `button` | `text` y acción; véase [Botones y acciones](#botones-y-acciones) |
 | `input` | `text`, `tag`, `unit`; doble clic para escribir en Runtime |
 | `bar` | `tag` numérico, `min`, `max` |
-| `gauge` | `tag`, `min`, `max`, `gauge_style` (dial, semi, thermometer), `warning`, `alarm` ≥ `warning` |
+| `gauge` | `tag`, `min`, `max`, `gauge_style` (dial, semi, thermometer), `warning`, `alarm` ≥ `warning`, `limits` |
 | `text_list` | `tag`, `texts`, `default_text`; véase [Listas de textos](#listas-de-textos) |
 | `image` | `source`: ruta relativa dentro del proyecto |
 | `line`, `polyline`, `pipe` | `points`, `stroke_color`, `stroke_width` (1–100), `stroke_style` (solid, dash, dot), `arrows` (none, start, end, both) |
@@ -134,6 +145,8 @@ El orden de `elements` es el orden de dibujo. Cada elemento tiene `id` único en
 | `faceplate` | `template`, `bindings` |
 | `trend`, `alarm_view` | `view`; mínimo 400 × 280, solo en pantallas |
 | `screen_container` | `screen`; véase [Layouts](#layouts) |
+
+Una imagen (PNG, JPEG, BMP o SVG) no se dibuja, y en su lugar se explica el motivo, si pasa de 20 MB o si es un SVG que supera 20 000 elementos, 1 000 000 de caracteres de trazado o 100 niveles, contando cada parte tantas veces como se repita (`use`, patrones, máscaras y marcadores). Una máscara cuenta como 50 elementos y un filtro como 500. Una biblioteca con una imagen así no se puede publicar ni vincular.
 
 `points` son pares normalizados entre 0 y 1 dentro de la caja del elemento: una línea tiene 2 y los demás trazados, de 2 a 1000.
 
@@ -147,6 +160,8 @@ El orden de `elements` es el orden de dibujo. Cada elemento tiene `id` único en
 **Solo diseño**: `editor_hidden`, `editor_locked`, `group` y `description` afectan solo a Studio. `visible: false` oculta el elemento en Runtime.
 
 Las imágenes deben estar dentro de la carpeta del proyecto; no se incrustan en el JSON ni se cargan de la red.
+
+Los límites de un `gauge` son números propios (`warning`, `alarm`) o los umbrales de alarmas, con `limits`: `{"warning": "nivel_aviso", "alarm": "nivel_alto"}`, uno o los dos. Un límite vinculado sigue al umbral de la alarma y no puede llevar además su número. La alarma debe existir, tener condición `high` y ser de la misma variable que el indicador; en un objeto de librería no se puede vincular. Sin `limits`, los límites son independientes de las alarmas.
 
 ## Botones y acciones
 
@@ -338,7 +353,7 @@ Con `enabled: false` (por defecto) todo está permitido.
 - `secrets.json`: contraseñas de conexión (`connection:<id>:password`, valor `plain:<base64>`), **codificadas, no cifradas**.
 - `pki/own`, `pki/trusted`, `pki/rejected`: certificados OPC UA.
 
-Todo esto viaja y se versiona con el proyecto. Protégelo como información confidencial ([HARDENING.md](HARDENING.md)).
+Todo esto viaja con la carpeta del proyecto. Las versiones Git incluyen `users.json` y `pki/trusted`, pero no `secrets.json`, `pki/own` ni `pki/rejected`. Protégelo como información confidencial ([HARDENING.md](HARDENING.md)).
 
 ## Servidor OPC UA
 
@@ -350,7 +365,31 @@ Todo esto viaja y se versiona con el proyecto. Protégelo como información conf
 
 Publica `opc.tcp://<equipo>:<port>/abscada`, namespace `urn:abscada:<proyecto>`, con un nodo `ns=<índice>;s=<variable>` por variable dentro de `Objects/abSCADA` y la calidad como StatusCode.
 
-- Los clientes inician sesión con cuentas de abSCADA con permiso `opcua`; para escribir necesitan también `operate`. Sus escrituras son órdenes auditadas.
+**Lo que se lee es siempre lo que comunicó el origen.** Escribir en un nodo envía una orden; el valor publicado solo cambia cuando Runtime lee el nuevo valor en el equipo, también para quien lo escribió y para los suscriptores.
+
+| Calidad | StatusCode | Valor |
+| --- | --- | --- |
+| Buena | `Good` | El leído |
+| Incierta | `Uncertain`; en una variable interna sin motivo indicado, `UncertainInitialValue` | El último |
+| Antigua: el equipo ha dejado de contestar | `UncertainLastUsableValue` | El último |
+| Sin leer todavía del equipo | `BadWaitingForInitialData` | Nulo |
+| Mala | `BadCommunicationError` | Nulo: OPC UA no admite valor con un código malo (parte 4, 7.7.1) |
+| Entero que no cabe en Int64 | `BadOutOfRange` | Nulo |
+| Texto que no se puede codificar en UTF-8 | `BadEncodingError` | Nulo; los demás nodos siguen publicándose |
+
+Una petición Write se comprueba entera antes de enviar nada: si se rechaza un nodo, no se envía ninguno. Cada nodo recibe su código:
+
+| Código | Significado |
+| --- | --- |
+| `Good` | El equipo aceptó la orden (o la variable interna ya tiene el valor). No dice que la aplique: eso lo dice la lectura |
+| `GoodCompletesAsynchronously` | Orden admitida; el equipo no ha contestado en 1 s |
+| `BadOperationAbandoned` | No enviada porque se rechazó otro nodo de la misma petición |
+| `BadNodeIdUnknown`, `BadNotWritable`, `BadUserAccessDenied` | El nodo no existe, es de solo lectura o la cuenta no tiene permiso |
+| `BadTypeMismatch`, `BadOutOfRange` | El tipo no es el del nodo (Boolean, Int64, Double, String) o el valor no cabe |
+| `BadWriteNotSupported`, `BadIndexRangeNoData` | Se intenta escribir la calidad, otro atributo o parte del valor |
+| `BadNoCommunication`, `BadCommunicationError`, `BadDeviceFailure` | La conexión no acepta órdenes, falló al enviar o el equipo la rechazó |
+
+- Los clientes inician sesión con cuentas de abSCADA con permiso `opcua`; para escribir necesitan también `operate`. Sus escrituras son órdenes auditadas. La sesión no caduca por inactividad, pero se cierra si la cuenta se borra, se desactiva, cambia de contraseña o pierde `opcua`.
 - El acceso anónimo, si `allow_anonymous` es true, es siempre de solo lectura.
 - Políticas: `Basic256Sha256_SignAndEncrypt`, `Aes256_Sha256_RsaPss_SignAndEncrypt`, `Aes128_Sha256_RsaOaep_SignAndEncrypt`, `Basic256Sha256_Sign` y `None` (solo pruebas).
 
@@ -399,6 +438,6 @@ consumer.save()
 
 ## Compatibilidad
 
-Se cargan sin cambios en disco y se guardan en el formato actual: el manifiesto `project.json`, los enlaces S7 de texto y sin `version`, las paletas `@nombre` (se convierten a HEX y se retira `palette`), la marca antigua `layout`, los registros por variable (pasan a `files`; sus históricos se siguen leyendo) y las cuentas, secretos y certificados de 0.5.0b2 en `runtime/` (se mueven a la raíz del proyecto la primera vez).
+Se cargan sin cambios en disco y se guardan en el formato actual: el manifiesto `project.json`, los enlaces S7 de texto y sin `version`, las paletas `@nombre` (se convierten a HEX y se retira `palette`), la marca antigua `layout`, `"binding": null` (variable local), el enlace de una variable simple escrito en `bindings` con su propio nombre (pasa a `binding`; si hay otro distinto en `binding` el proyecto no se abre hasta elegir uno), los registros por variable (pasan a `files`; sus históricos se siguen leyendo) y las cuentas, secretos y certificados de 0.5.0b2 en `runtime/` (se mueven a la raíz del proyecto la primera vez).
 
 Antes de cambiar el formato, lee [DEVELOPMENT.md](DEVELOPMENT.md#cambiar-el-formato).

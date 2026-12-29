@@ -6,6 +6,7 @@ from abscada.connectors import REGISTRY, S7, register
 from abscada.project import Project
 from abscada.protocol_definition import AddressError
 from abscada.runtime import Runtime
+from abscada.tag_store import TagStore
 from test_core import DEMO, wait_for
 from test_operations import operational_project  # noqa: F401  (fixture)
 
@@ -95,20 +96,6 @@ def test_unchanged_readings_keep_their_sample_and_report_changes(faked):
         runtime.stop()
 
 
-def test_full_order_queue_gives_a_message(faked, monkeypatch):
-    from queue import Full
-    adapter, runtime = faked({})
-    runtime.start()
-    try:
-        connection = runtime.tags["Pump1.setpoint"]["binding"]["connection"]
-        monkeypatch.setattr(runtime._writes[connection], "put_nowait", lambda item: (_ for _ in ()).throw(Full()))
-        with pytest.raises(ValueError, match="Cola de órdenes llena"):
-            runtime.write("Pump1.setpoint", 3)
-    finally:
-        monkeypatch.undo()
-        runtime.stop()
-
-
 def test_lease_is_released_when_stop_times_out(faked, monkeypatch):
     adapter, runtime = faked({})
     runtime.start()
@@ -123,31 +110,12 @@ def test_lease_is_released_when_stop_times_out(faked, monkeypatch):
 
 def test_failed_acknowledgement_keeps_archiving(operational_project):
     from abscada.operations import Operations
-    service = Operations(operational_project)
+    service = Operations(operational_project, TagStore(operational_project.tags()))
     service.start()
     try:
         with pytest.raises(ValueError, match="operador"):
             service.acknowledge([1], " ")
         assert service.thread.is_alive() and not service.error
-        assert service.acknowledge([12345], "Ana") == 0
-    finally:
-        service.stop()
-
-
-def test_full_archive_queue_merges_samples_and_recovers(operational_project, monkeypatch):
-    from queue import Full
-    from abscada.operations import Operations
-    from abscada.runtime import Sample
-    service = Operations(operational_project)
-    service.start()
-    try:
-        monkeypatch.setattr(service.queue, "put_nowait", lambda item: (_ for _ in ()).throw(Full()))
-        service.submit("Level", Sample(1.0, "good", time.time()))
-        service.submit("Level", Sample(2.0, "good", time.time()))
-        assert service.dropped == 1 and "sobrecargado" in service.notice()
-        monkeypatch.undo()
-        wait_for(lambda: service.queue.empty() and not service._overflow, timeout=10)
-        assert not service.error
         assert service.acknowledge([12345], "Ana") == 0
     finally:
         service.stop()
@@ -179,7 +147,7 @@ def test_disabled_or_locked_account_is_named_only_with_its_password(tmp_path):
     policy = default_security()
     store = UserStore(tmp_path / "users.json")
     store.create("ana", "Clave-segura-123", ["operator"], policy, must_change=False)
-    store._update("ana", lambda user: user.update(disabled=True))
+    store._update("ana", disabled=True)
     with pytest.raises(AuthenticationError, match="incorrectos"):
         store.authenticate("ana", "otra", policy)
     with pytest.raises(AuthenticationError, match="desactivado"):

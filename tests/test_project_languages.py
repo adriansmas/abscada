@@ -106,7 +106,7 @@ def test_runtime_action_script_context_and_shared_windows(bilingual):
     other = RuntimeWindow(bilingual, owner=window)
     try:
         window.actuate(bilingual.screens['main']['elements'][1])
-        window.refresh(); other.refresh()
+        window.refresh(); other.refresh_view(None)
         assert window.runtime.language == other.runtime.language == 'en'
         assert window.windowTitle().endswith('Room')
         assert other.windowTitle() == 'Room'
@@ -133,9 +133,9 @@ def test_studio_preserves_other_translations_and_undo(bilingual, monkeypatch):
         window.editing_language_field.setCurrentText('en')
         window.render_scene(['text'])
         window.show_properties()
-        assert window.text_field.text() == 'Pump'
-        window.text_field.setText('Feed pump')
-        window.apply_fields()
+        assert window.inspector.element["text"].text() == 'Pump'
+        window.inspector.element["text"].setText('Feed pump')
+        window.inspector.element.apply_now()
         assert window.project.screens['main']['elements'][0]['text'] == {'es': 'Bomba', 'en': 'Feed pump'}
         window.undo()
         assert window.project.screens['main']['elements'][0]['text']['en'] == 'Pump'
@@ -153,15 +153,22 @@ def test_historic_messages_and_trends_follow_language(bilingual):
     runtime = Runtime(bilingual)
     alarm = AlarmViewer(bilingual, runtime)
     trend = TrendViewer(bilingual, bilingual.trends['trend'], runtime)
+    def stored(**fields):   # a row as the archive returns it
+        return dict(dict(id=1, category='process', priority=500, tag='Level', entered_at=1.0, returned_at=None, ack_at=None,
+                         ack_by=None, ack_required=1, value='90'), **fields)
     try:
-        alarm.rows = [dict(alarm_id='high', message='Old saved Spanish text')]
+        alarm.rows = [stored(alarm_id='high', message='Old saved Spanish text')]
         runtime.set_language('en')
-        assert alarm.translated_rows()[0]['message'] == 'High temperature'
-        alarm.rows = [dict(alarm_id='removed', message='{"es":"Retirada","en":"Removed"}')]
-        assert alarm.translated_rows()[0]['message'] == 'Removed'
+        alarm.poll()
+        assert alarm.model.index(0, alarm.model.KEYS.index('message')).data() == 'High temperature'
+        assert alarm.search.placeholderText() == i18n.load_catalog('en')['Mensaje, variable o ID…']
+        assert alarm.priority.prefix() == 'Priority ≥ ' and alarm.filters_button.toolTip() == 'Category and lowest priority'
+        alarm.rows = [stored(alarm_id='removed', message='{"es":"Retirada","en":"Removed"}')]
+        alarm.populate()
+        assert alarm.model.index(0, alarm.model.KEYS.index('message')).data() == 'Removed'
         trend.poll()
-        assert trend.chart.title() == 'Temperatures'
-        assert trend.axes['y'].titleText() == 'Temperature'
+        assert trend.plot.title == 'Temperatures'
+        assert trend.axes['y'].title == 'Temperature'
         assert trend.curve_visible['t'].text() == 'Tank'
         assert trend.source.itemText(0) == 'Real time'
         assert i18n.tr('Guardar') == 'Guardar'

@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from abscada import app_paths, project_files
 from abscada.project import Project
-from abscada.project_storage import disk_state
+from abscada.project_documents import on_disk
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -28,7 +28,7 @@ def test_save_and_open_by_abscada_file_or_folder(tmp_path):
     for path in (tmp_path / "Planta" / "Planta.abscada", tmp_path / "Planta"):
         loaded = Project.load(path)
         assert loaded.manifest_file == "Planta.abscada" and loaded.manifest["name"] == "Planta"
-    assert "Planta.abscada" in disk_state(tmp_path / "Planta")
+    assert "Planta.abscada" in on_disk(tmp_path / "Planta", "Planta.abscada")
 
 
 def test_legacy_project_json_still_opens(tmp_path):
@@ -80,7 +80,7 @@ def test_every_shipped_example_has_an_abscada_file(example):
 
 def test_child_commands_for_source_and_frozen(monkeypatch):
     assert app_paths.script_runner_command()[-1].endswith("script_runner.py")
-    assert app_paths.simulator_command("hydro")[1:] == ["-m", "abscada", "--simulador", "hydro"]
+    assert app_paths.simulator_command("hydro")[1:] == ["-P", "-m", "abscada", "--simulador", "hydro"]
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "executable", r"C:\abSCADA\abscada.exe")
     assert app_paths.script_runner_command() == [r"C:\abSCADA\abscada.exe", "--script-runner"]

@@ -14,8 +14,10 @@ from __future__ import annotations
 import re
 import socket
 import struct
+import time
 
-from .protocol_definition import AddressError, Field, ProtocolDefinition
+from .block_reads import describe_chunks
+from .protocol_definition import AddressError, AddressNotation, Extent, Field, ProtocolDefinition, ValueRangeError, pack
 from .i18n import tr
 
 AMS_TCP_PORT = 48898
@@ -26,6 +28,14 @@ STATE_REQUEST, STATE_RESPONSE = 0x0004, 0x0005
 IG_SYM_HANDLE_BY_NAME, IG_SYM_VALUE_BY_HANDLE, IG_SYM_RELEASE_HANDLE = 0xF003, 0xF005, 0xF006
 # Sum read: many (group, offset, length) reads in one request; TwinCAT accepts up to 500.
 IG_SUM_READ, SUM_READ_MAX = 0xF080, 500
+# Symbols resolved, or variables read one by one, before letting the orders in.
+SLICE = 25
+# A symbol that does not exist is looked up again after this time, not every cycle.
+MISSING_RETRY = 10
+# Handles are given back on close for this long at most; the PLC keeps the rest until it restarts.
+RELEASE_SECONDS = 1.0
+# Longest answer accepted: 500 STRING(255) are 130 kB. A longer length is a corrupt frame.
+MAX_FRAME = 4 * 1024 * 1024
 
 # PLC type -> (struct format, size, SCADA kind). Little endian, like the PLC.
 TYPES = {
@@ -74,26 +84,26 @@ def size_of(address):
 
 
 def encode(address, kind, value):
-    if address["encoding"] == "STRING":
-        data = str(value).encode("cp1252", errors="replace")[: address.get("length", 80)]
+    encoding = address["encoding"]
+    if encoding == "STRING":
+        length = address.get("length", 80)
+        try:
+            data = str(value).encode("cp1252")
+        except UnicodeEncodeError:
+            raise ValueRangeError(tr("El PLC no admite estos caracteres: {value}", value=value)) from None
+        if len(data) > length:
+            raise ValueRangeError(tr("{value} no cabe en {encoding}", value=value, encoding=f"STRING({length})"))
         return data + b"\x00" * (size_of(address) - len(data))
-    fmt = TYPES[address["encoding"]][0]
-    if kind == "int":
-        low, high = _int_range(fmt)
-        if not low <= int(value) <= high:
-            raise ValueError(tr("{value} no cabe en {encoding}", value=value, encoding=address['encoding']))
-    return struct.pack("<" + fmt, value)
+    return pack("<" + TYPES[encoding][0], value, encoding)
 
 
 def decode(address, data):
     if address["encoding"] == "STRING":
         return data.split(b"\x00", 1)[0].decode("cp1252", errors="replace")
-    return struct.unpack("<" + TYPES[address["encoding"]][0], data[: size_of(address)])[0]
-
-
-def _int_range(fmt):
-    bits = struct.calcsize(fmt) * 8
-    return (0, 2 ** bits - 1) if fmt.isupper() else (-(2 ** (bits - 1)), 2 ** (bits - 1) - 1)
+    size = size_of(address)
+    if len(data) < size:
+        raise AddressError(tr("Respuesta incompleta: {got} de {size} bytes", got=len(data), size=size))
+    return struct.unpack("<" + TYPES[address["encoding"]][0], data[:size])[0]
 
 
 def raw_address(symbol):
@@ -126,6 +136,23 @@ def describe(address, kind):
     return f"{a.get('symbol', '?')} · {detail}"
 
 
+def extent(address, kind):
+    """Bytes of a group:offset; a symbol has no position."""
+    raw = raw_address(address["symbol"].strip())
+    if raw is None:
+        return None
+    group, start = raw
+    return Extent((group,), start, start + size_of(address), f"0x{group:X} · {start}…{start + size_of(address) - 1}")
+
+
+def place(address, kind, position):
+    """The next address written like this one, group in the same base."""
+    group = address["symbol"].partition(":")[0].strip()
+    align = 1 if address["encoding"] == "STRING" else size_of(address)
+    return {**address, "symbol": f"{group}:{-(-position // align) * align}"}
+
+
+SYMBOL = Field("symbol", tr("Símbolo o grupo:offset"), "MAIN.variable")
 DEFINITION = ProtocolDefinition(
     tr("Beckhoff TwinCAT ADS"),
     (Field("host", tr("IP del PLC"), "192.168.1.100"),
@@ -134,10 +161,10 @@ DEFINITION = ProtocolDefinition(
      Field("ams_port", tr("Puerto ADS (851 TC3 · 801 TC2)"), 851, 1, 65535),
      Field("local_ams_net_id", tr("AMS Net ID local (auto = IP + .1.1)"), "auto"),
      Field("timeout_ms", tr("Timeout (ms)"), 1000, 100, 10000)),
-    (Field("symbol", tr("Símbolo o grupo:offset"), "MAIN.variable"),
+    (SYMBOL,
      Field("encoding", tr("Tipo PLC"), "REAL", choices=tuple((name, name, (spec[2],)) for name, spec in TYPES.items())),
      Field("length", tr("Longitud STRING"), 80, 1, 255, kinds=("string",))),
-    normalize, check_binding, describe)
+    normalize, check_binding, describe, notation=AddressNotation.of(SYMBOL), extent=extent, place=place)
 
 
 # --------------------------------------------------------------------------
@@ -154,6 +181,7 @@ class AdsClient:
         self.source = None
         self.sock = None
         self.invoke = 0
+        self.requests = 0
 
     def open(self):
         self.sock = socket.create_connection((self.host, self.tcp_port), timeout=self.timeout)
@@ -170,9 +198,10 @@ class AdsClient:
             finally:
                 self.sock = None
 
-    def _recv(self, count):
+    def _recv(self, count, deadline):
         chunks = bytearray()
         while len(chunks) < count:
+            self.sock.settimeout(max(0.001, deadline - time.monotonic()))
             chunk = self.sock.recv(count - len(chunks))
             if not chunk:
                 raise ConnectionError(tr("El PLC cerró la conexión ADS"))
@@ -183,18 +212,34 @@ class AdsClient:
         if not self.sock:
             raise ConnectionError(tr("Conexión ADS no abierta"))
         self.invoke = (self.invoke + 1) & 0xFFFFFFFF
+        self.requests += 1
         header = struct.pack("<6sH6sHHHIII", self.target, self.target_port, self.source, SOURCE_PORT,
                              command, STATE_REQUEST, len(payload), 0, self.invoke)
-        self.sock.sendall(struct.pack("<HI", 0, len(header) + len(payload)) + header + payload)
+        try:
+            self.sock.settimeout(self.timeout)
+            self.sock.sendall(struct.pack("<HI", 0, len(header) + len(payload)) + header + payload)
+            error, data = self._answer(command, time.monotonic() + self.timeout)
+        except OSError:
+            # Half an answer may be left in the stream: what follows cannot be trusted.
+            self.close()
+            raise
+        if error:
+            raise AdsError(error)
+        return data
+
+    def _answer(self, command, deadline):
         while True:
-            _, length = struct.unpack("<HI", self._recv(6))
-            frame = self._recv(length)
-            (_, _, _, _, cmd, state, data_length, error, invoke) = struct.unpack("<6sH6sHHHIII", frame[:32])
+            _, length = struct.unpack("<HI", self._recv(6, deadline))
+            if not 32 <= length <= MAX_FRAME:
+                raise ConnectionError(tr("Respuesta ADS no válida: trama de {length} bytes", length=length))
+            frame = self._recv(length, deadline)
+            (_, _, _, _, cmd, _, data_length, error, invoke) = struct.unpack("<6sH6sHHHIII", frame[:32])
             if invoke != self.invoke or cmd != command:
-                continue  # stale answer from a timed-out request
-            if error:
-                raise AdsError(error)
-            return frame[32:32 + data_length]
+                continue  # stale answer to an earlier request
+            data = frame[32:]
+            if len(data) != data_length or (not error and len(data) < 4):
+                raise ConnectionError(tr("Respuesta ADS incompleta"))
+            return error, data
 
     @staticmethod
     def _result(data, context=""):
@@ -202,11 +247,17 @@ class AdsClient:
         if code:
             raise AdsError(code, context)
 
+    @staticmethod
+    def _content(data):
+        """The bytes of a read: length and data after the result code."""
+        if len(data) < 8 or len(data) < 8 + struct.unpack_from("<I", data, 4)[0]:
+            raise ConnectionError(tr("Respuesta ADS incompleta"))
+        return data[8:8 + struct.unpack_from("<I", data, 4)[0]]
+
     def read(self, group, offset, size, context=""):
         data = self.request(CMD_READ, struct.pack("<III", group, offset, size))
         self._result(data, context)
-        length = struct.unpack_from("<I", data, 4)[0]
-        return data[8:8 + length]
+        return self._content(data)
 
     def write(self, group, offset, payload, context=""):
         data = self.request(CMD_WRITE, struct.pack("<III", group, offset, len(payload)) + payload)
@@ -215,17 +266,20 @@ class AdsClient:
     def read_write(self, group, offset, read_size, payload, context=""):
         data = self.request(CMD_READ_WRITE, struct.pack("<IIII", group, offset, read_size, len(payload)) + payload)
         self._result(data, context)
-        length = struct.unpack_from("<I", data, 4)[0]
-        return data[8:8 + length]
+        return self._content(data)
 
     def read_state(self):
         data = self.request(CMD_READ_STATE)
         self._result(data)
+        if len(data) < 8:
+            raise ConnectionError(tr("Respuesta ADS incompleta"))
         return struct.unpack_from("<HH", data, 4)  # (ADS state, device state); 5 = RUN
 
     def handle(self, symbol):
         data = self.read_write(IG_SYM_HANDLE_BY_NAME, 0, 4, symbol.encode("cp1252") + b"\x00", symbol)
-        return struct.unpack("<I", data[:4])[0]
+        if len(data) < 4:
+            raise ConnectionError(tr("Respuesta ADS incompleta"))
+        return struct.unpack_from("<I", data)[0]
 
     def release(self, handle):
         self.write(IG_SYM_RELEASE_HANDLE, 0, struct.pack("<I", handle))
@@ -239,6 +293,11 @@ class TwinCatADS:
         self.config = config
         self.client = None
         self.handles = {}
+        self.missing = {}   # symbol -> (monotonic time of the next look-up, error)
+
+    @property
+    def transport_requests(self):
+        return self.client.requests if self.client else 0
 
     def connect(self):
         c = self.config
@@ -249,112 +308,141 @@ class TwinCatADS:
         if ads_state != 5:
             raise ConnectionError(tr("El PLC no está en RUN (estado ADS {ads_state})", ads_state=ads_state))
 
-    def _access(self, address, operation):
-        """Run operation(group, offset) on a symbol handle, re-resolving it once if stale."""
-        symbol = address["symbol"].strip()
-        raw = raw_address(symbol)
-        if raw:
-            return operation(*raw)
-        key = symbol.lower()  # TwinCAT symbol names are case-insensitive
-        for attempt in (0, 1):
-            if key not in self.handles:
-                self.handles[key] = self.client.handle(symbol)
-            try:
-                return operation(IG_SYM_VALUE_BY_HANDLE, self.handles[key])
-            except AdsError as error:
-                self.handles.pop(key, None)
-                if attempt or error.code not in STALE_HANDLE:
-                    raise
-
-    def read(self, address, kind):
-        a = self.definition.validate_binding(address, kind, False)
-        try:
-            data = self._access(a, lambda group, offset: self.client.read(group, offset, size_of(a), a["symbol"]))
-        except AdsError as error:
-            if error.code in ADDRESS_ERRORS:
-                raise AddressError(str(error)) from None
-            raise
-        return decode(a, data)
-
-    def prepare_reads(self, requests):
-        """Sum reads of up to 500 variables per request; one request per variable if the PLC
-        does not support them. A missing symbol only fails its own variable."""
-        addresses = [self.definition.validate_binding(address, kind, False) for address, kind in requests]
-        indices = list(range(len(addresses)))
-        return [lambda chunk=indices[start:start + SUM_READ_MAX]: self._sum_read(addresses, chunk)
-                for start in range(0, len(indices), SUM_READ_MAX)]
-
+    # -- where a variable is ----------------------------------------------
     def _location(self, a):
+        """Index group and offset of a variable. A symbol that does not exist is an AddressError."""
         symbol = a["symbol"].strip()
         raw = raw_address(symbol)
         if raw:
             return raw
-        key = symbol.lower()
+        key = symbol.lower()  # TwinCAT symbol names are case-insensitive
         if key not in self.handles:
-            self.handles[key] = self.client.handle(symbol)
+            missing = self.missing.get(key)
+            if missing and time.monotonic() < missing[0]:
+                raise AddressError(missing[1])
+            try:
+                self.handles[key] = self.client.handle(symbol)
+            except AdsError as error:
+                if error.code not in ADDRESS_ERRORS:
+                    raise
+                self.missing[key] = (time.monotonic() + MISSING_RETRY, str(error))
+                raise AddressError(str(error)) from None
+            self.missing.pop(key, None)
         return IG_SYM_VALUE_BY_HANDLE, self.handles[key]
 
-    def _single(self, a):
+    def _access(self, a, operation):
+        """Run operation(group, offset) on a variable, resolving its symbol once more if the
+        handle is stale (the PLC program changed)."""
+        for attempt in (0, 1):
+            location = self._location(a)
+            try:
+                return operation(*location)
+            except AdsError as error:
+                stale = self.handles.pop(a["symbol"].strip().lower(), None) is not None and error.code in STALE_HANDLE
+                if stale and not attempt:
+                    continue
+                if error.code in ADDRESS_ERRORS:
+                    raise AddressError(str(error)) from None
+                raise
+
+    # -- reads -------------------------------------------------------------
+    def _read(self, a):
+        return decode(a, self._access(a, lambda group, offset: self.client.read(group, offset, size_of(a), a["symbol"])))
+
+    def read(self, address, kind):
+        return self._read(self.definition.validate_binding(address, kind, False))
+
+    def prepare_reads(self, requests):
+        """Sum reads of up to 500 variables per request, after resolving their symbols in slices;
+        a PLC without sum reads gets one request per variable, in slices too. Orders enter
+        between slices. A missing symbol only fails its own variable."""
+        addresses = [self.definition.validate_binding(address, kind, False) for address, kind in requests]
+        everything = range(len(addresses))
+        if len(addresses) < 2 or not self._sums_reads():
+            return [lambda chunk=everything[start:start + SLICE]: self._read_each(addresses, chunk)
+                    for start in range(0, len(addresses), SLICE)]
+        symbols = list({a["symbol"].strip().lower(): a for a in addresses if not raw_address(a["symbol"].strip())}.values())
+        return ([lambda chunk=symbols[start:start + SLICE]: self._resolve(chunk) for start in range(0, len(symbols), SLICE)]
+                + [lambda chunk=everything[start:start + SUM_READ_MAX]: self._sum_read(addresses, chunk)
+                   for start in range(0, len(addresses), SUM_READ_MAX)])
+
+    @classmethod
+    def plan_reads(cls, config, requests):
+        for address, kind in requests:
+            cls.definition.validate_binding(address, kind, False)
+        return describe_chunks(len(requests), SUM_READ_MAX, tr("lectura agrupada ADS")), \
+            [tr("Un PLC sin lecturas agrupadas (sum commands) recibe una petición por variable")]
+
+    def _sums_reads(self):
+        """Ask for one byte with a sum read: the runtime answers it or does not know the service."""
         try:
-            return decode(a, self._access(a, lambda group, offset: self.client.read(group, offset, size_of(a), a["symbol"])))
+            self.client.read_write(IG_SUM_READ, 1, 5, struct.pack("<III", 0x4020, 0, 1))
         except AdsError as error:
-            if error.code in ADDRESS_ERRORS:
-                return AddressError(str(error))
-            raise
+            if error.code not in ADDRESS_ERRORS | {0x701}:
+                raise
+            return False
+        return True
+
+    def _resolve(self, addresses):
+        """Get the handles still unknown. It reads no variable; no request once all are known."""
+        for a in addresses:
+            try:
+                self._location(a)
+            except AddressError:
+                pass   # reported by the read of its variables
+        return {}
+
+    def _read_each(self, addresses, chunk):
+        result = {}
+        for index in chunk:
+            try:
+                result[index] = self._read(addresses[index])
+            except AddressError as error:
+                result[index] = error
+        return result
 
     def _sum_read(self, addresses, chunk):
         result, items = {}, []
         for index in chunk:
             try:
-                items.append((index,) + self._location(addresses[index]))
-            except AdsError as error:
-                if error.code not in ADDRESS_ERRORS:
-                    raise
-                result[index] = AddressError(str(error))
-        if not getattr(self, "sum_read", True) or len(items) < 2:
-            result.update({index: self._single(addresses[index]) for index, _, _ in items})
+                items.append((index, self._location(addresses[index]), size_of(addresses[index])))
+            except AddressError as error:
+                result[index] = error
+        if not items:
             return result
-        sizes = [size_of(addresses[index]) for index, _, _ in items]
-        payload = b"".join(struct.pack("<III", group, offset, size) for (_, group, offset), size in zip(items, sizes))
-        try:
-            data = self.client.read_write(IG_SUM_READ, len(items), 4 * len(items) + sum(sizes), payload)
-        except AdsError as error:
-            if error.code not in {0x701, 0x702}:
-                raise
-            self.sum_read = False   # an old runtime without sum reads: one request per variable
-            result.update({index: self._single(addresses[index]) for index, _, _ in items})
-            return result
+        payload = b"".join(struct.pack("<III", *location, size) for _, location, size in items)
+        expected = 4 * len(items) + sum(size for _, _, size in items)
+        data = self.client.read_write(IG_SUM_READ, len(items), expected, payload)
+        if len(data) != expected:
+            raise ConnectionError(tr("Respuesta ADS incompleta"))
         position = 4 * len(items)
-        for number, ((index, _, _), size) in enumerate(zip(items, sizes)):
-            code = struct.unpack_from("<I", data, 4 * number)[0]
+        for number, (index, _, size) in enumerate(items):
+            code, a = struct.unpack_from("<I", data, 4 * number)[0], addresses[index]
             if code:
-                a = addresses[index]
                 if code in STALE_HANDLE:
                     self.handles.pop(a["symbol"].strip().lower(), None)  # resolved again next cycle
                 result[index] = AddressError(str(AdsError(code, a["symbol"])))
             else:
-                result[index] = decode(addresses[index], data[position:position + size])
+                result[index] = decode(a, data[position:position + size])
             position += size
         return result
 
     def write(self, address, kind, value):
         a = self.definition.validate_binding(address, kind, True)
         payload = encode(a, kind, value)
-        try:
-            self._access(a, lambda group, offset: self.client.write(group, offset, payload, a["symbol"]))
-        except AdsError as error:
-            if error.code in ADDRESS_ERRORS:
-                raise AddressError(str(error)) from None
-            raise
+        self._access(a, lambda group, offset: self.client.write(group, offset, payload, a["symbol"]))
 
     def close(self):
         if not self.client:
             return
         try:
+            deadline = time.monotonic() + RELEASE_SECONDS
             for handle in self.handles.values():
+                if time.monotonic() >= deadline:
+                    break
                 try:
                     self.client.release(handle)
-                except (OSError, AdsError):
+                except OSError:
                     break
         finally:
             self.handles.clear()

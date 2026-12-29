@@ -38,6 +38,7 @@ def configure(project):
 @pytest.fixture
 def studio(operational_studio):
     configure(operational_studio.project)
+    operational_studio.history.reset(operational_studio.project)
     operational_studio.render_scene()
     return operational_studio
 
@@ -155,15 +156,15 @@ def test_inspector_configures_faceplate_popup_and_saves(studio):
     studio.scene.clearSelection()
     item = next(i for i in studio.scene.items() if getattr(i, "element", {}).get("id") == "open1")
     item.setSelected(True)
-    assert studio.action_field.currentData() == "faceplate_popup"
-    assert studio.popup_template_field.currentText() == "detail"
-    assert set(studio.popup_binding_fields) == {"level", "fault"}
-    studio.popup_binding_fields["level"].setCurrentText("Level2")
-    studio.popup_monitor.setCurrentIndex(studio.popup_monitor.findData(2))
-    studio.popup_on_top.setChecked(True)
-    studio.popup_mode.setCurrentIndex(studio.popup_mode.findData("maximized"))
-    studio.popup_title_field.setText("Bomba 2")
-    studio.apply_fields()
+    assert studio.inspector.element["action"].currentData() == "faceplate_popup"
+    assert studio.inspector.element["template"].currentText() == "detail"
+    assert set(studio.inspector.element.properties["bindings"].lines) == {"level", "fault"}
+    studio.inspector.element.properties["bindings"].lines["level"].setText("Level2")
+    studio.inspector.element["monitor"].setCurrentIndex(studio.inspector.element["monitor"].findData(2))
+    studio.inspector.element["on_top"].setChecked(True)
+    studio.inspector.element["mode"].setCurrentIndex(studio.inspector.element["mode"].findData("maximized"))
+    studio.inspector.element["title"].setText("Bomba 2")
+    studio.inspector.element.apply_now()
     element = studio.project.screens["main"]["elements"][0]
     assert element["bindings"] == dict(level="Level2", fault="Fault")
     assert element["window"] == dict(monitor=2, mode="maximized", on_top=True) and element["title"] == "Bomba 2"
@@ -171,8 +172,8 @@ def test_inspector_configures_faceplate_popup_and_saves(studio):
     assert Project.load(studio.project.root).screens["main"]["elements"][0]["window"]["monitor"] == 2
     item = next(i for i in studio.scene.items() if getattr(i, "element", {}).get("id") == "open1")
     item.setSelected(True)
-    studio.action_field.setCurrentIndex(studio.action_field.findData("toggle"))
-    studio.apply_fields()
+    studio.inspector.element["action"].setCurrentIndex(studio.inspector.element["action"].findData("toggle"))
+    studio.inspector.element.apply_now()
     element = studio.project.screens["main"]["elements"][0]
     assert not {"template", "bindings", "title", "window", "modal"} & set(element)
 
@@ -181,8 +182,8 @@ def test_inspector_inside_faceplate_offers_own_parameters(studio):
     studio.open_faceplate_template("icon")
     item = next(i for i in studio.scene.items() if getattr(i, "element", {}).get("id") == "open")
     item.setSelected(True)
-    options = [studio.popup_binding_fields["level"].itemText(i) for i in range(studio.popup_binding_fields["level"].count())]
-    assert options[:2] == ["(sin asignar)", "$level"] and "Level2" in options
+    options = studio.inspector.element.properties["bindings"].lines["level"].options()
+    assert options[0] == "$level" and "Level2" in options
 
 
 def test_project_settings_edit_operation_windows_with_undo(studio):

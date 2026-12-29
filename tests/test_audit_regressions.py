@@ -2,19 +2,23 @@
 import copy
 import os
 import time
+from pathlib import Path
 from concurrent.futures import Future
 import pytest
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
-from abscada.project import coerce
+from abscada.project import Project
+from abscada.values import coerce
 from abscada.runtime import Runtime, Sample
+from abscada.tag_store import TagStore
 from abscada.storage import Repository, ProjectSampleReader, database_path, ArchiveReader
 from abscada.alarms import AlarmEngine
 from abscada.script_runner import TailOutput
 from abscada.versioning import ProjectGit
+from git_user import call
 from test_core import wait_for
-from test_operations import operational_project
+from test_operations import enter_alarm, operational_project
 from test_operational_ui import operational_studio, pump_until
 
 
@@ -23,7 +27,7 @@ def test_failed_start_releases_all_services_and_lease(operational_project,monkey
     def fail(): raise RuntimeError('script worker could not start')
     monkeypatch.setattr(r.scripts,'start',fail)
     with pytest.raises(RuntimeError,match='script worker'):r.start()
-    assert not r._thread.is_alive() and not r.operations.thread.is_alive()
+    assert not r._threads()
     other=Runtime(operational_project);other.start();other.stop()
 
 
@@ -67,9 +71,10 @@ def test_script_output_is_bounded_while_writing():
 def test_removed_alarm_retired_without_losing_pending_ack(operational_project,tmp_path):
     repo=Repository(tmp_path/'retired.sqlite3')
     try:
-        identifier=repo.enter(operational_project.alarms['items'][0],90,time.time())
-        AlarmEngine([],repo);repo.connection.commit()
-        assert repo.active()==[]
+        identifier=enter_alarm(repo,operational_project.alarms['items'][0],90,time.time())
+        repo.retire(set(),time.time());repo.connection.commit()
+        engine=AlarmEngine([],None,repo.open_occurrences())
+        assert engine.summary()==dict(active=0,unacknowledged=1)
         row=ArchiveReader(repo.path).alarms()[0]
         assert row['ack_at'] is None and row['returned_at'] is not None
         assert repo.connection.execute('SELECT event FROM alarm_events ORDER BY id DESC').fetchone()[0]=='disabled'
@@ -102,7 +107,7 @@ def test_git_literal_asset_names(operational_project):
     p=operational_project;(p.root/'assets').mkdir()
     (p.root/'assets/[a].txt').write_text('literal')
     p.save();git=ProjectGit(p);git.initialize()
-    assert 'assets/[a].txt' in git.run('ls-tree','-r','--name-only','HEAD')
+    assert 'assets/[a].txt' in call(p.root,'ls-tree','-r','--name-only','HEAD')
 
 
 def test_failed_rollback_keeps_recovery_copy(operational_project,monkeypatch):
@@ -110,13 +115,16 @@ def test_failed_rollback_keeps_recovery_copy(operational_project,monkeypatch):
     p.manifest['name']='changed';p.scripts={'new':'print(1)'}
     replace=os.replace
     def fail(source,target):
-        if str(target).endswith('new.py') or 'backup' in str(source):raise OSError('injected failure')
+        if str(target).endswith('new.py') or 'old' in Path(source).parts:raise OSError('injected failure')
         return replace(source,target)
     monkeypatch.setattr(os,'replace',fail)
     with pytest.raises(OSError,match='Copias recuperables'):p.save()
-    recovery=list(p.root.glob('.abscada-recovery-*'))
+    recovery=list(p.root.glob('.abscada-save-*/'))
     assert len(recovery)==1
-    assert (recovery[0]/'backup'/p.manifest_file).read_bytes()==before
+    assert (recovery[0]/'old'/p.manifest_file).read_bytes()==before
+    monkeypatch.setattr(os,'replace',replace)
+    assert Project.load(p.root).scripts=={} and p.manifest_path.read_bytes()==before
+    assert not list(p.root.glob('.abscada-save-*'))
 
 
 def test_releasing_outside_runtime_button_cancels_command(operational_studio):
@@ -144,11 +152,13 @@ def test_ack_does_not_wait_on_the_gui_thread(operational_studio,monkeypatch):
 
 
 def test_python_typing_coalesces_project_snapshots(operational_studio):
-    w=operational_studio;w.project.scripts={'sample':''};w.automation_editor.refresh()
-    before=len(w.undo_stack)
+    w=operational_studio;w.project.scripts={'sample':''};w.history.reset(w.project);w.automation_editor.refresh()
+    before=len(w.history.past)
     for part in ['p','r','i','n','t','(','1',')']:
         w.automation_editor.code.insertPlainText(part)
-    assert len(w.undo_stack)==before+1
+    assert w.undo_action.isEnabled()
+    w.automation_editor.end_edit_group()      # the pause after typing
+    assert len(w.history.past)==before+1
     w.undo();assert w.project.scripts['sample']==''
 
 
@@ -185,7 +195,7 @@ def test_archive_close_failure_releases_lease(operational_project,monkeypatch):
     def fail(repository):
         close(repository)
         raise OSError('close failed')
-    service=Operations(operational_project);service.start()
+    service=Operations(operational_project,TagStore(operational_project.tags()));service.start()
     monkeypatch.setattr(Repository,'close',fail)
     service.stop()
     assert 'close failed' in service.error
@@ -195,7 +205,7 @@ def test_archive_close_failure_releases_lease(operational_project,monkeypatch):
 
 def test_archive_rejects_commands_during_shutdown(operational_project):
     from abscada.operations import Operations
-    service=Operations(operational_project);service.start()
+    service=Operations(operational_project,TagStore(operational_project.tags()));service.start()
     try:
         service.stopping.set()
         with pytest.raises(RuntimeError):service.acknowledge([1],'operator')

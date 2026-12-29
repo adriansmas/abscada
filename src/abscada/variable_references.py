@@ -74,8 +74,9 @@ def _element_slots(element):
     return slots
 
 
-def slots(project):
-    """Every stored variable path as (where, container, key); ``$`` references are not paths."""
+def slots(project, names=None):
+    """Every stored variable path as (where, container, key); ``$`` references are not paths.
+    With ``names``, only the paths where one of those texts appears."""
     from .faceplate_libraries import owner
     result = []
     for collection, prefix in (("screens", tr("Pantalla")), ("faceplates", tr("Objeto"))):
@@ -88,20 +89,20 @@ def slots(project):
     for alarm in project.alarms.get("items", []):
         result.append((tr("Alarma {id}", id=alarm.get("id", "")), alarm, "tag"))
     for file in project.historian.get("files", []):
-        variables = file.get("variables", [])
-        result.extend((tr("Registro {name}", name=file.get("name", file.get("id", ""))), variables, index) for index in range(len(variables)))
-    for log in project.historian.get("tags", []):
-        result.append((tr("Registro"), log, "tag"))
+        variables, where = file.get("variables", []), tr("Registro {name}", name=file.get("name", file.get("id", "")))
+        result.extend((where, variables, index) for index, path in enumerate(variables)
+                      if names is None or any(name in str(path) for name in names))     # thousands, and few are looked for
     for name, trend in project.trends.items():
         for curve in trend.get("curves", []):
             result.append((tr("Tendencia {name}", name=trend.get("title", name) if isinstance(trend.get("title"), str) else name), curve, "tag"))
     return [(where, container, key) for where, container, key in result
-            if isinstance(container[key], str) and container[key] and not container[key].startswith("$")]
+            if isinstance(container[key], str) and container[key] and not container[key].startswith("$")
+            and (names is None or any(name in container[key] for name in names))]
 
 
 def usages(project, path):
     """Places that use ``path`` or something inside it: [(where, the stored path)]."""
-    return [(where, container[key]) for where, container, key in slots(project) if mentions(container[key], path)]
+    return [(where, container[key]) for where, container, key in slots(project, {structures.root(path)}) if mentions(container[key], path)]
 
 
 def used_paths(project, paths):
@@ -138,7 +139,7 @@ def replace_in_scripts(project, old, new):
 
 def _apply(project, renames):
     """Move every reference, PLC link and history alias from each old prefix to its new one."""
-    for _, container, key in slots(project):
+    for _, container, key in slots(project, {structures.root(old) for old, _ in renames}):
         for old, new in renames:
             container[key] = moved_any_index(moved(container[key], old, new), old, new)
     for variable in project.variables:

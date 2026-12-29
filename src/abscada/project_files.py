@@ -4,14 +4,18 @@ A project is opened through one file, `<Name>.abscada` (the manifest), stored in
 the project folder next to screens/, faceplates/, scripts/... Older projects
 whose manifest is `project.json` keep working unchanged.
 """
-import re
 from pathlib import Path
 from .i18n import tr
+from .validation import INVALID, is_reserved
 
 SUFFIX = ".abscada"
 LEGACY_MANIFEST = "project.json"
-_INVALID = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
-_RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
+# Working files of a save (see project_storage). They belong to nobody else: Git, copies and
+# listings of a project leave out every name in WORKING_FILES.
+LOCK_FILE = ".abscada-save.lock"
+SAVE_PREFIX = ".abscada-save-"
+WORKING_FILES = (SAVE_PREFIX + "*", LOCK_FILE, ".abscada-recovery-*", ".users.lock", ".users-*",
+                 ".secrets.lock", ".secrets-*")
 
 
 def locate(path):
@@ -47,8 +51,8 @@ def manifest_path(project):
 
 def safe_stem(name):
     """File name for a project title: portable on Windows and Linux."""
-    stem = _INVALID.sub("_", name).strip().rstrip(".")
-    if not stem or stem.lower() in _RESERVED:
+    stem = INVALID.sub("_", name).strip().rstrip(". ")
+    if not stem or is_reserved(stem):
         raise ValueError(tr("Nombre de proyecto no válido para un archivo"))
     return stem
 

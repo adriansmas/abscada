@@ -1,3 +1,6 @@
+import os
+import subprocess
+import sys
 import time
 import pytest
 from abscada.security import (SecurityService, UserStore, AuthenticationError, default_security, hash_password,
@@ -192,3 +195,116 @@ def test_opcua_certificates_travel_with_the_project(tmp_path):
     first = certificate.read_bytes()
     renamed = pki.ensure_own_certificate(project, "urn:abscada:otra:client", "abSCADA client")[0]
     assert pki.certificate_uri(renamed.read_bytes()) == "urn:abscada:otra:client" and renamed.read_bytes() != first
+
+
+def test_open_sessions_follow_their_account(operational_project):
+    """What another program (Studio) does to an account reaches the sessions already open."""
+    studio = secured(operational_project)
+    service = SecurityService(operational_project)
+    ana = service.login("ana", "operar-la-planta")
+    assert service.permits(ana, "operate") and not service.ended(ana)
+    studio.set_roles("ana", ["viewer"], operational_project.security)
+    assert not service.permits(ana, "operate") and not service.ended(ana)
+    studio.set_roles("ana", ["operator"], operational_project.security)
+    assert service.permits(ana, "operate")
+    studio.set_disabled("ana", True)
+    assert not service.permits(ana, "operate") and service.ended(ana) == "session_revoked"
+    studio.set_disabled("ana", False)
+    assert service.permits(ana, "operate")
+    studio.set_password("ana", "otra-de-la-planta", operational_project.security)
+    assert not service.permits(ana, "operate") and service.ended(ana) == "session_revoked"
+    ana = service.login("ana", "otra-de-la-planta")
+    studio.delete("ana")
+    assert service.ended(ana) == "session_revoked"
+    studio.create("ana", "operar-la-planta", ["operator"], operational_project.security, must_change=False)
+    assert service.ended(ana) == "session_revoked"      # it is another account with the same name
+
+
+def test_changing_the_own_password_ends_the_other_sessions_only(operational_project):
+    secured(operational_project)
+    service = SecurityService(operational_project)
+    here, there = (service.login("ana", "operar-la-planta") for _ in range(2))
+    service.change_password(here, "nueva-de-la-planta")
+    assert service.permits(here, "operate") and service.ended(there) == "session_revoked"
+
+
+def test_accounts_are_read_only_when_their_file_changes(operational_project, monkeypatch):
+    studio = secured(operational_project)
+    path = users_path(operational_project.root)
+
+    def age():     # as if it had been written an hour ago
+        os.utime(path, (time.time() - 3600,) * 2)
+    age()
+    service = SecurityService(operational_project)
+    ana = service.login("ana", "operar-la-planta")
+    reads, load = [], service.store.load
+    monkeypatch.setattr(service.store, "load", lambda: reads.append(1) or load())
+    assert all(service.permits(ana, "operate") for _ in range(100)) and len(reads) == 1
+    studio.set_roles("vera", ["operator"], operational_project.security)
+    age()
+    assert all(service.permits(ana, "operate") for _ in range(100)) and len(reads) == 2
+
+
+def test_two_changes_in_the_same_instant_are_both_seen(operational_project):
+    """Same date, size and inode: a fast change after another on a file system with a coarse clock."""
+    secured(operational_project)
+    path = users_path(operational_project.root)
+    service = SecurityService(operational_project)
+    ana = service.login("ana", "operar-la-planta")
+    before, stat = path.read_text(encoding="utf-8"), path.stat()
+    assert service.permits(ana, "operate")
+    after = before.replace('"operator"', '"viewer"  ')
+    assert len(after) == len(before)
+    with path.open("r+", encoding="utf-8", newline="\n") as stream:
+        stream.write(after)
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    same = path.stat()
+    assert (same.st_ino, same.st_size, same.st_mtime_ns) == (stat.st_ino, stat.st_size, stat.st_mtime_ns)
+    assert not service.permits(ana, "operate")
+
+
+def test_every_change_of_another_process_is_seen_at_once(operational_project):
+    secured(operational_project)
+    service = SecurityService(operational_project)
+    ana = service.login("ana", "operar-la-planta")
+    code = """
+import sys
+from abscada.security import UserStore
+store = UserStore(sys.argv[1])
+for order in sys.stdin:
+    store.set_disabled("ana", order.strip() == "off")
+    print("done", flush=True)
+"""
+    with subprocess.Popen([sys.executable, "-c", code, str(users_path(operational_project.root))],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as studio:
+        try:
+            for _ in range(25):      # many changes in the same second, back and forth
+                for order in ("off", "on"):
+                    studio.stdin.write(order + "\n")
+                    studio.stdin.flush()
+                    assert studio.stdout.readline() == "done\n"
+                    assert service.permits(ana, "operate") is (order == "on")
+        finally:
+            studio.stdin.close()
+
+
+def test_nobody_has_permissions_while_the_accounts_cannot_be_read(operational_project):
+    secured(operational_project)
+    service = SecurityService(operational_project)
+    ana, path = service.login("ana", "operar-la-planta"), users_path(operational_project.root)
+    whole = path.read_text(encoding="utf-8")
+    for broken in ("{", '{"version": 1, "users": [{}]}', '{"version": 9}'):
+        path.write_text(broken, encoding="utf-8")
+        assert not service.permits(ana, "operate") and not service.ended(ana)     # refused, not closed
+    path.write_text(whole, encoding="utf-8")
+    assert service.permits(ana, "operate")
+
+
+def test_a_machine_session_does_not_end_for_inactivity(operational_project):
+    secured(operational_project, session_timeout_minutes=1)
+    service = SecurityService(operational_project)
+    person, machine = service.login("ana", "operar-la-planta"), service.login("ana", "operar-la-planta", machine=True)
+    for session in (person, machine):
+        session.last_activity -= 3600
+    assert service.ended(person) == "session_timeout" and not service.permits(person, "operate")
+    assert not service.ended(machine) and service.permits(machine, "operate")

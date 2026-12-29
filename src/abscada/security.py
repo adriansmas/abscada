@@ -18,12 +18,13 @@ import json
 import os
 import re
 import secrets
-import tempfile
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from .i18n import tr
+from .locked_json import LockedJson
 
 PERMISSIONS = {
     "operate": tr("Mandos y consignas"),
@@ -48,6 +49,15 @@ def default_security():
 _NAME = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 # scrypt cost: ~50 ms on a small ARM computer, negligible for an interactive login.
 _SCRYPT = dict(n=2 ** 14, r=8, p=1, dklen=32)
+
+
+# The coarsest clock of a file system in use (FAT) counts by twos.
+RECENT_SECONDS = 3
+
+
+def is_account_name(text):
+    """Whether an account may have this name: nothing else is worth looking up or writing down."""
+    return isinstance(text, str) and _NAME.match(text) is not None
 
 
 def _integer(config, key, low, high):
@@ -120,12 +130,32 @@ def verify_password(password, record):
     return hmac.compare_digest(digest, base64.b64decode(record["hash"]))
 
 
+def check_user_name(name):
+    if not _NAME.match(name or ""):
+        raise ValueError(tr("Nombre de usuario inválido: letras, números, punto, guion y guion bajo"))
+
+
+# What anybody would try first, alone or with figures and signs around it.
+_OBVIOUS = {"password", "passwort", "contraseña", "contrasena", "clave", "secret", "secreto", "admin", "administrador", "administrator",
+            "operador", "operator", "supervisor", "usuario", "user", "qwerty", "qwertyuiop", "abcdef", "abcdefgh", "abcdefghij",
+            "scada", "abscada", "welcome", "bienvenido"}
+
+
+def _is_obvious(name, password):
+    text = password.strip().lower()
+    word = re.sub(r"^[\W\d_]+|[\W\d_]+$", "", text)
+    if word in _OBVIOUS or (word and word == re.sub(r"^[\W\d_]+|[\W\d_]+$", "", name.lower())):
+        return True
+    steps = {(int(b) - int(a)) % 10 for a, b in zip(text, text[1:])} if text.isascii() and text.isdigit() else ()
+    return steps in ({1}, {9})      # 1234567890, 9876543210
+
+
 def check_password_policy(name, password, policy):
     if not isinstance(password, str) or len(password) < policy["password_min_length"]:
         raise ValueError(tr("La contraseña necesita al menos {password_min_length} caracteres", password_min_length=policy['password_min_length']))
     if password.strip().lower() == name.lower():
         raise ValueError(tr("La contraseña no puede ser el nombre de usuario"))
-    if len(set(password)) < 4:
+    if len(set(password)) < 4 or _is_obvious(name, password):
         raise ValueError(tr("La contraseña es demasiado simple"))
 
 
@@ -149,46 +179,30 @@ class UserStore:
         self.path = Path(path)
         self.attempts = {}   # lower-case name -> [failed count, locked until]
         self._lock = threading.Lock()
+        legacy = legacy_users_path(self.path.parent) if self.path.name == USERS_FILE else None
+        self._file = LockedJson(self.path, lambda: dict(version=1, users=[]), legacy, self._without_state)
 
-    def load(self):
-        if not self.path.exists():
-            self._migrate()
-        if not self.path.exists():
-            return dict(version=1, users=[])
-        data = json.loads(self.path.read_text(encoding="utf-8"))
+    @staticmethod
+    def _without_state(data):
+        for user in data.get("users", []):
+            for key in _RUNTIME_STATE:
+                user.pop(key, None)
+        return data, None
+
+    @staticmethod
+    def _checked(data):
         if data.get("version") != 1 or not isinstance(data.get("users"), list):
             raise ValueError(tr("Archivo de usuarios con formato desconocido"))
         return data
 
-    def _migrate(self):
-        legacy = legacy_users_path(self.path.parent)
-        if self.path.name != USERS_FILE or not legacy.exists():
-            return
-        data = json.loads(legacy.read_text(encoding="utf-8"))
-        for user in data.get("users", []):
-            for key in _RUNTIME_STATE:
-                user.pop(key, None)
-        self.save(data)
-        legacy.unlink()
+    def load(self):
+        return self._checked(self._file.read())
 
-    def save(self, data):
-        from .durable import sync, sync_directory
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        descriptor, temporary = tempfile.mkstemp(prefix=".users-", dir=self.path.parent)
-        try:
-            with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as stream:
-                json.dump(data, stream, indent=2, ensure_ascii=False)
-                stream.write("\n")
-                sync(stream)
-            os.replace(temporary, self.path)
-            sync_directory(self.path.parent)
-        except BaseException:
-            Path(temporary).unlink(missing_ok=True)
-            raise
-        try:
-            os.chmod(self.path, 0o600)
-        except OSError:
-            pass
+    @contextmanager
+    def _change(self):
+        """The accounts, to change them: Studio and the Runtime may both be doing it."""
+        with self._file.change() as data:
+            yield self._checked(data)
 
     def users(self):
         return self.load()["users"]
@@ -197,50 +211,52 @@ class UserStore:
         data = data or self.load()
         return next((u for u in data["users"] if u["name"].lower() == name.lower()), None)
 
-    def _update(self, name, change):
-        # Studio and the Runtime may both change accounts: one read-modify-write at a time.
-        from .durable import file_lock
-        with file_lock(self.path.with_name(".users.lock")):
-            data = self.load()
-            user = self.find(name, data)
-            if user is None:
-                raise KeyError(tr("Usuario inexistente: {name}", name=name))
-            change(user)
-            self.save(data)
-            return user
+    def _existing(self, name, data):
+        user = self.find(name, data)
+        if user is None:
+            raise KeyError(tr("Usuario inexistente: {name}", name=name))
+        return user
+
+    def _update(self, name, **values):
+        with self._change() as data:
+            self._existing(name, data).update(values)
 
     def create(self, name, password, roles, policy, full_name="", must_change=True):
-        if not _NAME.match(name or ""):
-            raise ValueError(tr("Nombre de usuario inválido: letras, números, punto, guion y guion bajo"))
-        check_password_policy(name, password, policy)
-        self._check_roles(roles, policy)
-        data = self.load()
-        if self.find(name, data):
-            raise ValueError(tr("El usuario ya existe: {name}", name=name))
-        now = time.time()
-        data["users"].append(dict(name=name, full_name=full_name, roles=list(roles), password=hash_password(password),
-                                  must_change=must_change, disabled=False, created=now, password_changed=now))
-        self.save(data)
+        self.create_all([dict(name=name, password=password, roles=roles, full_name=full_name, must_change=must_change)], policy)
+
+    def create_all(self, accounts, policy):
+        """All the accounts, or none of them if something fails."""
+        users = []
+        for account in accounts:
+            name, password, roles = account["name"], account["password"], account["roles"]
+            check_user_name(name)
+            check_password_policy(name, password, policy)
+            self._check_roles(roles, policy)
+            now = time.time()
+            users.append(dict(name=name, full_name=account.get("full_name", ""), roles=list(roles), password=hash_password(password),
+                              must_change=account.get("must_change", True), disabled=False, created=now, password_changed=now))
+        with self._change() as data:
+            for user in users:
+                if self.find(user["name"], data):
+                    raise ValueError(tr("El usuario ya existe: {name}", name=user["name"]))
+                data["users"].append(user)
 
     def set_language(self, name, code, languages):
         if code and code not in languages:
-            raise ValueError('Idioma de usuario no declarado en el proyecto')
-        self._update(name, lambda user: user.update(language=code))
+            raise ValueError(tr('Idioma de usuario no declarado en el proyecto'))
+        self._update(name, language=code)
 
     def set_password(self, name, password, policy, must_change=False):
         check_password_policy(name, password, policy)
-
-        def change(user):
-            user.update(password=hash_password(password), must_change=must_change, password_changed=time.time())
-        self._update(name, change)
+        self._update(name, password=hash_password(password), must_change=must_change, password_changed=time.time())
         self.unlock(name)
 
     def set_roles(self, name, roles, policy):
         self._check_roles(roles, policy)
-        self._update(name, lambda user: user.update(roles=list(roles)))
+        self._update(name, roles=list(roles))
 
     def set_disabled(self, name, disabled):
-        self._update(name, lambda user: user.update(disabled=bool(disabled)))
+        self._update(name, disabled=bool(disabled))
         self.unlock(name)
 
     def unlock(self, name):
@@ -248,12 +264,8 @@ class UserStore:
             self.attempts.pop(name.lower(), None)
 
     def delete(self, name):
-        data = self.load()
-        user = self.find(name, data)
-        if user is None:
-            raise KeyError(tr("Usuario inexistente: {name}", name=name))
-        data["users"].remove(user)
-        self.save(data)
+        with self._change() as data:
+            data["users"].remove(self._existing(name, data))
 
     @staticmethod
     def _check_roles(roles, policy):
@@ -301,11 +313,16 @@ _DUMMY = hash_password(secrets.token_hex(8))
 # ---------------------------------------------------------------------------
 @dataclass
 class Session:
+    """Who signed in. ``roles``, ``permissions`` and ``must_change`` follow the account: read
+    them through ``SecurityService``, which keeps them up to date. ``machine``: a program (OPC UA
+    client), not a person who may have left the post; it does not end for inactivity."""
     user: str
     full_name: str
     roles: tuple
     permissions: frozenset
     must_change: bool = False
+    password_changed: float = 0
+    machine: bool = False
     started: float = field(default_factory=time.monotonic)
     last_activity: float = field(default_factory=time.monotonic)
 
@@ -315,12 +332,18 @@ class Session:
 
 
 class SecurityService:
-    """Policy + accounts of a project. Thread-safe enough for the GUI and the OPC UA server:
-    every authentication re-reads the account file, so changes made in Studio apply at once."""
+    """Policy + accounts of a project, for the GUI and the OPC UA server (thread-safe).
+
+    A session is worth what its account is worth *now*: every check looks whether the account file
+    has changed, and reads it only then. So disabling or deleting an account, giving it another
+    password or changing its roles in Studio reaches the sessions already open. While the file
+    cannot be read nobody has permissions."""
 
     def __init__(self, project):
         self.policy = project.security
         self.store = UserStore(users_path(project.root))
+        self._accounts, self._seen = {}, None   # as they were in the file with that signature
+        self._reading = threading.Lock()
 
     @property
     def enabled(self):
@@ -333,22 +356,76 @@ class SecurityService:
                 granted.update(role["permissions"])
         return frozenset(granted)
 
-    def login(self, name, password):
+    def login(self, name, password, machine=False):
         user = self.store.authenticate(name, password, self.policy)
         return Session(user["name"], user.get("full_name", ""), tuple(user["roles"]),
-                       self.permissions_of(user["roles"]), user.get("must_change", False))
+                       self.permissions_of(user["roles"]), user.get("must_change", False),
+                       user.get("password_changed", 0), machine)
+
+    def change_password(self, session, password):
+        """The user of ``session`` changes its own password: this session goes on, the others end."""
+        self.store.set_password(session.user, password, self.policy)
+        account = self.store.find(session.user)
+        session.password_changed, session.must_change = account.get("password_changed", 0), False
+
+    def _current(self):
+        """{lower-case name: account} as the file is now, or None if it cannot be read."""
+        with self._reading:
+            try:
+                stat = os.stat(self.store.path)
+                seen = stat.st_mtime_ns, stat.st_size, stat.st_ino
+                # Two changes within a tick of the file system's clock may leave the same signature
+                # (the inode of a replaced file is reused): a recent file is read every time.
+                if abs(time.time() - stat.st_mtime) < RECENT_SECONDS:
+                    seen = None
+            except FileNotFoundError:
+                seen = "missing"
+            except OSError:
+                return None
+            if seen is None or seen != self._seen:
+                try:
+                    self._accounts = {user["name"].lower(): user for user in self.store.users()}
+                except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                    return None   # read again next time
+                self._seen = seen
+            return self._accounts
+
+    def _update(self, session):
+        """Bring a session up to date with its account: whether the account still backs it, or
+        None if that cannot be known now."""
+        accounts = self._current()
+        if accounts is None:
+            return None
+        account = accounts.get(session.user.lower())
+        if account is None or account.get("disabled") or account.get("password_changed", 0) != session.password_changed:
+            return False
+        roles = tuple(account.get("roles", ()))
+        if roles != session.roles:
+            session.roles, session.permissions = roles, self.permissions_of(roles)
+        session.must_change = account.get("must_change", False)
+        return True
+
+    def ended(self, session):
+        """Why the session has to be closed ("session_revoked", "session_timeout"), or ""."""
+        if not self.enabled or session is None:
+            return ""
+        if self._update(session) is False:
+            return "session_revoked"
+        return "session_timeout" if self.expired(session) else ""
 
     def expired(self, session, now=None):
+        """Left without activity for too long. Never a machine: a client that only listens to its
+        subscriptions is working, and OPC UA has its own timeout for those that disappear."""
         timeout = self.policy.get("session_timeout_minutes", 0)
-        if not timeout or session is None:
+        if not timeout or session is None or session.machine:
             return False
         return (time.monotonic() if now is None else now) - session.last_activity > timeout * 60
 
     def permits(self, session, permission):
         if not self.enabled or permission is None:
             return True
-        return session is not None and not session.must_change and not self.expired(session) \
-            and permission in session.permissions
+        return session is not None and self._update(session) is True and not session.must_change \
+            and not self.expired(session) and permission in session.permissions
 
     @staticmethod
     def touch(session):

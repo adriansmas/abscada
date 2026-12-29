@@ -1,19 +1,33 @@
 """Contextual inspectors for documents and editable vector drawings."""
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QFormLayout, QHBoxLayout,
-    QGroupBox, QLineEdit, QSpinBox, QDoubleSpinBox, QCheckBox, QPushButton,
-    QComboBox, QColorDialog, QTableWidget, QTableWidgetItem, QHeaderView, QLabel, QMessageBox)
-from .drawing import PATH_KINDS, SHAPE_KINDS, world_points, set_points
+    QGroupBox, QLineEdit, QSpinBox, QCheckBox, QPushButton,
+    QColorDialog, QTableWidget, QTableWidgetItem, QHeaderView, QLabel, QMessageBox)
+from .drawing import PATH_KINDS, world_points, set_points
+from .drafts import CellDraft, Draft
+from .geometry import MAX_COORDINATE
 from .i18n import tr
+from .value_editor import engineering_value
+
+
+def panel_form(parent):
+    """The rows of a section of the panel, which is narrow."""
+    form = QFormLayout(parent)
+    form.setContentsMargins(8, 8, 8, 8)
+    return form
 
 
 class ColorField(QWidget):
-    def __init__(self, callback):
+    """A colour typed or picked. ``callback`` applies it; with ``draft`` (see drafts.py) the typed
+    text is confirmed through it under ``key``."""
+    def __init__(self, callback, draft=None, key=None):
         super().__init__()
         row = QHBoxLayout(self); row.setContentsMargins(0,0,0,0)
-        self.input = QLineEdit(); self.input.editingFinished.connect(callback)
+        self.input = QLineEdit()
+        draft.watch(key, self.input) if draft else self.input.editingFinished.connect(callback)
         self.input.textChanged.connect(self.update_swatch)
-        self.input.setPlaceholderText('#RRGGBB / #AARRGGBB')
+        self.input.setPlaceholderText('#RRGGBB')
+        self.input.setToolTip(tr('Color #RRGGBB, o #AARRGGBB con transparencia'))
         self.swatch = QPushButton(); self.swatch.setFixedWidth(28)
         row.addWidget(self.input); row.addWidget(self.swatch)
         def choose():
@@ -42,25 +56,27 @@ class ColorField(QWidget):
 
 class ScreenProperties(QWidget):
     def __init__(self, host):
-        super().__init__(); self.host = host; self.syncing = False
+        super().__init__(); self.host = host
+        self.draft = Draft(host.drafts, tr("Propiedades de la pantalla"), self.apply_fields)
         layout = QVBoxLayout(self); layout.setContentsMargins(0,0,0,0)
-        general = QGroupBox(tr("Pantalla")); form = QFormLayout(general)
+        general = QGroupBox(tr("Pantalla")); form = panel_form(general)
         self.name = QLineEdit(); self.name.setReadOnly(True)
         from .project_text_editor import ProjectTextField
-        self.title = ProjectTextField(host); self.title.editingFinished.connect(self.apply)
+        self.title = ProjectTextField(host); self.draft.watch("title", self.title)
         form.addRow(tr("Documento"), self.name); form.addRow(tr("Título"), self.title)
         # The start screen is chosen in the project tree (right click) or in «Ajustes del proyecto».
         self.startup = QLabel(tr("▶ Pantalla de inicio del runtime")); self.startup.setObjectName("muted"); form.addRow(self.startup)
         layout.addWidget(general)
-        size = QGroupBox(tr("Lienzo")); form = QFormLayout(size)
+        size = QGroupBox(tr("Lienzo")); form = panel_form(size)
         self.width, self.height = QSpinBox(), QSpinBox()
-        for label, field in ((tr("Ancho (px)"), self.width), (tr("Alto (px)"), self.height)):
-            field.setRange(1,10000); field.editingFinished.connect(self.apply); form.addRow(label,field)
-        self.background = ColorField(self.apply); form.addRow(tr("Fondo"), self.background)
+        for key, label, field in (("width", tr("Ancho (px)"), self.width), ("height", tr("Alto (px)"), self.height)):
+            field.setRange(1,MAX_COORDINATE); field.setCorrectionMode(QSpinBox.CorrectionMode.CorrectToNearestValue)
+            self.draft.watch(key, field); form.addRow(label,field)
+        self.background = ColorField(self.apply, self.draft, "background"); form.addRow(tr("Fondo"), self.background)
         layout.addWidget(size)
-        grid = QGroupBox(tr("Cuadrícula")); form = QFormLayout(grid)
+        grid = QGroupBox(tr("Cuadrícula")); form = panel_form(grid)
         self.grid_size = QSpinBox(); self.grid_size.setRange(1,200)
-        self.grid_size.editingFinished.connect(self.apply)
+        self.draft.watch("grid_size", self.grid_size)
         self.show_grid = QCheckBox(tr("Mostrar cuadrícula")); self.show_grid.clicked.connect(self.apply)
         # «Ajustar a cuadrícula» is in the bar above the canvas.
         form.addRow(tr("Paso (px)"), self.grid_size); form.addRow(self.show_grid)
@@ -98,7 +114,9 @@ class ScreenProperties(QWidget):
             self.host.mutate(lambda: self.host.document().update(dialog.data()))
 
     def refresh(self):
-        self.syncing = True
+        self.draft.reload((self.host.document_kind, self.host.document_name, self.host.editing_language), self.load)
+
+    def load(self):
         doc = self.host.document()
         self.name.setText(self.host.document_name); self.title.set_value(doc.get("title", ""))
         self.width.setValue(int(doc["width"])); self.height.setValue(int(doc["height"]))
@@ -110,82 +128,75 @@ class ScreenProperties(QWidget):
         count = len(doc.get("on_open", []))
         self.events_button.setText(tr("Scripts al abrir la pantalla ({count})…", count=count) if count else tr("Scripts al abrir la pantalla…"))
         self.startup.setVisible(is_screen and self.host.project.manifest["startup_screen"] == self.host.document_name)
-        self.syncing = False
 
     def apply(self):
-        if self.syncing:
-            return
+        if not self.host.drafts.finish(self.draft, explain=True, force=True):
+            self.refresh()
+
+    def apply_fields(self):
         update = dict(title=self.title.translated_value(), width=self.width.value(), height=self.height.value(),
             background=self.background.text(), grid_size=self.grid_size.value(),
             show_grid=self.show_grid.isChecked())
         if any(self.host.document().get(k) != v for k,v in update.items()):
-            self.host.mutate(lambda: self.host.document().update(update), selected_ids=[])
+            self.host.change(lambda: self.host.document().update(update), selected_ids=[])
 
 
-class DrawingProperties(QGroupBox):
+class PathPoints(QGroupBox):
+    """The points of a line, a polyline or a pipe, one row each."""
     def __init__(self, host):
-        super().__init__(tr("Trazo")); self.host = host; self.syncing = False
-        layout = QVBoxLayout(self); form = QFormLayout(); self.form=form
-        self.color = ColorField(self.apply)
-        self.width = QDoubleSpinBox(); self.width.setRange(1,100); self.width.setDecimals(1); self.width.editingFinished.connect(self.apply)
-        self.style = QComboBox()
-        for title, key in ((tr("Continuo"),"solid"),(tr("Discontinuo"),"dash"),(tr("Punteado"),"dot")):
-            self.style.addItem(title,key)
-        self.style.activated.connect(self.apply)
-        self.arrows = QComboBox()
-        for title, key in ((tr("Sin flechas"),"none"),(tr("Al inicio"),"start"),(tr("Al final"),"end"),(tr("Ambos"),"both")):
-            self.arrows.addItem(title,key)
-        self.arrows.activated.connect(self.apply)
-        self.filled = QCheckBox(tr("Relleno")); self.filled.clicked.connect(self.apply)
-        for title, field in ((tr("Color"), self.color),(tr("Grosor"),self.width),(tr("Estilo"),self.style),(tr("Extremos"),self.arrows)):
-            form.addRow(title,field)
-        form.addRow(self.filled); layout.addLayout(form)
+        super().__init__(tr("Puntos del trazado")); self.host = host
+        self.draft = Draft(host.drafts, tr("Puntos del trazado"), self.apply_point)
+        layout = QVBoxLayout(self)
         self.points = QTableWidget(0,2); self.points.setHorizontalHeaderLabels([tr("X"), tr("Y")])
         self.points.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        self.points.setMaximumHeight(160); self.points.itemChanged.connect(self.apply_points)
+        self.points.setMinimumHeight(110); self.points.setMaximumHeight(160)      # two rows at least
+        self.cell_editor = CellDraft(self.points, self.draft)
         layout.addWidget(self.points)
-        self.point_buttons = QWidget(); row = QHBoxLayout(self.point_buttons); row.setContentsMargins(0,0,0,0)
-        for text, callback in ((tr("+ Punto"),self.add_point),("− Punto",self.remove_point),(tr("Invertir"),self.reverse)):
+        row = QHBoxLayout(); layout.addLayout(row)
+        for text, callback in ((tr("+ Punto"),self.add_point),(tr("− Punto"),self.remove_point),(tr("Invertir"),self.reverse)):
             button = QPushButton(text); button.clicked.connect(callback); row.addWidget(button)
-        layout.addWidget(self.point_buttons)
 
     def selected(self):
         items = self.host.scene.selectedItems()
         return items[0].element if len(items)==1 else None
 
+    def close(self):
+        self.draft.close()
+        self.cell_editor.close()
+
     def refresh(self, element):
-        self.syncing = True
-        self.color.setText(element.get("stroke_color", "#75879a" if element["kind"] == "pipe" else "#334155"))
-        self.width.setValue(element.get("stroke_width",12 if element["kind"]=="pipe" else 2))
-        self.style.setCurrentIndex(self.style.findData(element.get("stroke_style","solid")))
-        self.arrows.setCurrentIndex(self.arrows.findData(element.get("arrows","none")))
-        self.filled.setChecked(element.get("filled", True)); self.filled.setVisible(element["kind"] in SHAPE_KINDS)
-        path = element["kind"] in PATH_KINDS
-        self.form.setRowVisible(self.arrows,path)
-        self.points.setVisible(path); self.point_buttons.setVisible(path)
-        self.points.setRowCount(len(element.get("points", [])))
-        if path:
-            for row, point in enumerate(world_points(element)):
-                for col, val in enumerate(point):
-                    self.points.setItem(row,col,QTableWidgetItem(f"{val:.1f}"))
-        self.syncing = False
-
-    def apply(self, *args):
-        element = self.selected()
-        if self.syncing or not element:
+        self.setVisible(element["kind"] in PATH_KINDS)
+        if element["kind"] not in PATH_KINDS:
+            self.close()
             return
-        self.host.mutate(lambda: element.update(stroke_color=self.color.text(), stroke_width=self.width.value(),
-            stroke_style=self.style.currentData(), arrows=self.arrows.currentData(), filled=self.filled.isChecked()))
+        identity = (self.host.document_kind, self.host.document_name, element["id"])
+        if identity != self.draft.identity and not self.draft.pending:
+            self.cell_editor.close()
+        self.draft.reload(identity, lambda: self.load_points(element))
 
-    def apply_points(self, *args):
-        element = self.selected()
-        if self.syncing or not element or element["kind"] not in PATH_KINDS:
+    def load_points(self, element):
+        points = world_points(element)
+        self.points.setRowCount(len(points))
+        for row, point in enumerate(points):
+            for col, val in enumerate(point):
+                text = f"{val:.1f}"
+                item = self.points.item(row, col)      # kept: a cell may be open on it
+                if item is None:
+                    self.points.setItem(row, col, QTableWidgetItem(text))
+                elif item.text() != text:
+                    item.setText(text)
+
+    def apply_point(self):
+        """The cell being typed, with the other coordinates as they are in the drawing."""
+        element, cell = self.selected(), self.cell_editor.cell
+        if not element or cell is None or element["kind"] not in PATH_KINDS:
             return
         try:
-            points = [[float(self.points.item(r,c).text()) for c in range(2)] for r in range(self.points.rowCount())]
-            self.host.mutate(lambda: set_points(element, points))
-        except (ValueError, AttributeError) as exc:
-            self.host.error(tr("Coordenadas inválidas")); self.refresh(element)
+            value = engineering_value(self.cell_editor.text, "float")
+        except ValueError:
+            raise ValueError(tr("Coordenadas inválidas")) from None
+        points = world_points(element); points[cell[0]][cell[1]] = value
+        self.host.change(lambda: set_points(element, points))
 
     def add_point(self):
         element = self.selected()

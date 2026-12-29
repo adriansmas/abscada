@@ -34,13 +34,15 @@ class ScriptSyntaxError(ValueError):
 
 
 def validate_scripts(project):
+    from .validation import located
     for name, source in project.scripts.items():
-        if not re.fullmatch(r'[A-Za-z0-9_-]+', name) or not isinstance(source, str):
-            raise ValueError(tr('Nombre o contenido de script inválido'))
-        try:
-            compile(source, f'scripts/{name}.py', 'exec')
-        except SyntaxError as exc:
-            raise ScriptSyntaxError(name, exc.lineno, exc.msg) from exc
+        with located(f'scripts/{name}.py'):
+            if not re.fullmatch(r'[A-Za-z0-9_-]+', name) or not isinstance(source, str):
+                raise ValueError(tr('Nombre o contenido de script inválido'))
+            try:
+                compile(source, f'scripts/{name}.py', 'exec')
+            except SyntaxError as exc:
+                raise ScriptSyntaxError(name, exc.lineno, exc.msg) from exc
     def references(items):
         if not isinstance(items, list) or any(not isinstance(n, str) or n not in project.scripts for n in items):
             raise ValueError(tr('Referencia a script inexistente'))
@@ -85,6 +87,15 @@ def _pump(stream, lines):
     for line in stream:
         lines.put(line)
     lines.put(None)
+
+
+def runner_texts():
+    """The messages of ``script_runner`` (its ``TEXTS``) in the language of the application."""
+    return dict(
+        language=tr('Idioma desconocido: {code}'), not_good=tr('{name}: calidad {quality}'),
+        too_many=tr('Máximo de 1000 operaciones por ejecución; usa ctx.commit() para aplicarlas antes'),
+        quality=tr('Calidad desconocida: usa "good", "uncertain" o "bad"'), sleep=tr('ctx.sleep: de 0 a 86400 segundos'),
+        outside=tr('ctx.commit y ctx.sleep solo funcionan dentro del Runtime'))
 
 
 class Runner:
@@ -286,7 +297,7 @@ class ScriptService:
 
     def apply(self, name, actions, change, state):
         """Validate every requested write before applying any of them."""
-        from .project import coerce
+        from .values import coerce
         for tag, value, *quality in actions:
             definition = self.runtime.tags.get(tag)
             if definition is None:
@@ -300,10 +311,11 @@ class ScriptService:
                     raise ValueError(tr("{tag}: calidad desconocida", tag=tag))
                 continue
             coerce(value, definition['type'])
-            if definition.get('binding') and self.runtime.snapshot()[tag].quality != 'good':
-                raise ValueError(tr("{tag}: lectura no válida", tag=tag))
+            refusal = self.runtime.refusal(tag)
+            if refusal:
+                raise ValueError(f'{tag}: {refusal}')
         if change is not None and change not in self.project.manifest.get('languages', ['es']):
-            raise ValueError('Idioma de proyecto desconocido')
+            raise ValueError(tr('Idioma de proyecto desconocido: {code}', code=change))
         for tag, value, *quality in actions:
             if quality:
                 self.runtime.set_quality(tag, *quality)
@@ -313,25 +325,16 @@ class ScriptService:
             self.runtime.set_language(change)
         self.state[name] = state
 
-    def samples(self):
-        return {n: dict(value=s.value, quality=s.quality) for n, s in self.runtime.snapshot().items()}
-
     def changes(self, runner):
         """What ``runner`` does not know yet: {'samples': all} or {'changes': changed only}."""
-        revision, names = self.runtime.changes(runner.revision)
-        runner.revision = revision
-        if names is None:
-            return dict(samples=self.samples())
-        result = {}
-        for name in names:
-            sample = self.runtime.sample(name)
-            result[name] = dict(value=sample.value, quality=sample.quality)
-        return dict(changes=result)
+        runner.revision, samples, complete = self.runtime.updates(runner.revision)
+        known = {name: dict(value=sample.value, quality=sample.quality) for name, sample in samples.items()}
+        return dict(samples=known) if complete else dict(changes=known)
 
     def execute(self, name, event, screen):
         request = dict(source=self.project.scripts[name], filename=f'scripts/{name}.py', event=event,
                        language=self.runtime.language, languages=self.project.manifest.get('languages', ['es']),
-                       screen=screen, state=self.state.get(name, {}))
+                       screen=screen, state=self.state.get(name, {}), texts=runner_texts())
         limit = script_timeout(self.project, name)
         deadline = None if limit is None else time.monotonic() + limit
         runner, finished = None, False

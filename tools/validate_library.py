@@ -2,19 +2,20 @@
 import argparse
 import json
 from pathlib import Path
-from abscada.faceplate_libraries import validate_package
+from abscada.faceplate_libraries import check_images, validate_package
 from abscada.dynamics import KNOWN_PROPERTIES as PROPERTIES
 
 
 def validate(package):
     validate_package(package)
+    check_images(package)
     for name, document in package['faceplates'].items():
         for element in document['elements']:
             unknown = set(element) - PROPERTIES
             if unknown:
                 raise ValueError(f'{name}/{element["id"]}: propiedades desconocidas: {", ".join(sorted(unknown))}')
             if element['kind'] == 'button':
-                from abscada.project import coerce
+                from abscada.values import coerce
                 tag = element.get('tag', '')
                 if tag.startswith('$'):
                     from abscada.structures import parameter_references

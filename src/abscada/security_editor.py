@@ -1,11 +1,12 @@
 """Studio dialogs: users and roles, OPC UA server, certificates and connection passwords.
 
-Policy and roles are project data (undo, save, versions). Accounts, certificates and
-passwords belong to this installation (``runtime/``): they change immediately and never
-travel with the project.
+Policy and roles are project data (undo, save, versions). Accounts, certificates and passwords
+are files of the project folder too, but not documents of the model: they change immediately,
+without saving, and cannot be undone.
 """
 import copy
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QHeaderView, QInputDialog,
                                QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QSpinBox,
                                QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
@@ -231,16 +232,16 @@ class AccountDialog(QDialog):
 
 
 def edit_opcua_server(studio):
-    from .opcua_server import SECURITY, endpoint
+    from .opcua_server import SECURITY, default_server, endpoint
     project = studio.project
-    config = copy.deepcopy(project.opcua_server)
+    config = dict(default_server(), **copy.deepcopy(project.opcua_server))      # it may say only what changes
     dialog = EditorDialog(studio); dialog.setWindowTitle(tr("Servidor OPC UA")); dialog.resize(560, 480)
     layout = QVBoxLayout(dialog); form = QFormLayout(); layout.addLayout(form)
     enabled = QCheckBox(tr("Publicar las variables por OPC UA mientras corre el runtime")); enabled.setChecked(config["enabled"])
     enabled.setObjectName("opcua_enabled")
     port = _spin(config["port"], 1, 65535); port.setObjectName("opcua_port")
     policies = QListWidget(); policies.setObjectName("opcua_policies")
-    titles = {"None": tr("Sin seguridad (solo pruebas)"), "Basic256Sha256_Sign": "Basic256Sha256 · solo firma"}
+    titles = {"None": tr("Sin seguridad (solo pruebas)"), "Basic256Sha256_Sign": "Basic256Sha256" + tr(" · solo firma")}
     for key in SECURITY:
         item = QListWidgetItem(titles.get(key, key.rsplit("_", 1)[0].replace("_", "-") + tr(" · firma y cifrado")))
         item.setData(Qt.ItemDataRole.UserRole, key)
@@ -249,7 +250,7 @@ def edit_opcua_server(studio):
         policies.addItem(item)
     anonymous = QCheckBox(tr("Permitir lectura anónima (nunca escritura)")); anonymous.setChecked(config["allow_anonymous"])
     form.addRow(enabled); form.addRow(tr("Puerto TCP"), port); form.addRow(tr("Políticas"), policies); form.addRow(anonymous)
-    help_text = QLabel(tr("Endpoint: {replace}. Los clientes inician sesión con cuentas de abSCADA cuyo rol tenga «Acceso por OPC UA»; para escribir también necesitan «Mandos y consignas». El certificado de cada cliente debe aceptarse en Certificados.", replace=endpoint(config).replace('0.0.0.0', '<IP de este equipo>')))
+    help_text = QLabel(tr("Endpoint: {replace}. Los clientes inician sesión con cuentas de abSCADA cuyo rol tenga «Acceso por OPC UA»; para escribir también necesitan «Mandos y consignas». El certificado de cada cliente debe aceptarse en Certificados.", replace=endpoint(config).replace('0.0.0.0', tr('<IP de este equipo>'))))  # nosec B104  # text of the screen
     help_text.setWordWrap(True); layout.addWidget(help_text)
     certificates = QPushButton(tr("Certificados…")); certificates.clicked.connect(lambda: certificates_dialog(studio))
     layout.addWidget(certificates)
@@ -273,8 +274,53 @@ def edit_opcua_server(studio):
 def certificates_dialog(studio):
     from . import pki
     root = studio.project.root
-    dialog = QDialog(studio); dialog.setWindowTitle(tr("Certificados OPC UA de este equipo")); dialog.resize(760, 460)
+    dialog = QDialog(studio); dialog.setWindowTitle(tr("Certificados OPC UA de este equipo")); dialog.resize(760, 600)
     layout = QVBoxLayout(dialog)
+    layout.addWidget(QLabel(tr("Propios de este proyecto")))
+    own = QListWidget(); own.setObjectName("certificates_own"); layout.addWidget(own)
+    renew_row = QHBoxLayout(); layout.addLayout(renew_row)
+    renew = QPushButton(tr("Renovar el seleccionado…")); renew.setObjectName("renew_certificate"); renew_row.addWidget(renew)
+    running = QLabel(tr("Detén el runtime para renovar un certificado")); running.setObjectName("muted"); renew_row.addWidget(running); renew_row.addStretch()
+    running.setVisible(studio.runtime_window is not None)
+
+    def show_own():
+        own.clear()
+        for info in pki.own_certificates(root):
+            role = tr("Cliente (conexiones a PLC)") if info["role"] == "client" else tr("Servidor OPC UA")
+            text = tr("{role} · válido hasta {date}\nHuella {fingerprint}", role=role, fingerprint=info["fingerprint"], date=info["valid_until"][:10])
+            message = pki.expiry_message(info)
+            item = QListWidgetItem("⚠ " + text + "\n" + message if message else text)
+            item.setData(Qt.ItemDataRole.UserRole, info["role"])
+            item.setToolTip(tr("{subject} · {uri}", subject=info["subject"], uri=info["uri"]))
+            if message:
+                item.setForeground(QColor("#ad3030"))
+            own.addItem(item)
+        if not own.count():
+            item = QListWidgetItem(tr("Todavía no hay ninguno: se crea en la primera conexión OPC UA segura o al arrancar el servidor"))
+            item.setFlags(Qt.ItemFlag.NoItemFlags); own.addItem(item)
+
+    def show_renew():
+        item = own.currentItem()
+        renew.setEnabled(studio.runtime_window is None and item is not None and bool(item.data(Qt.ItemDataRole.UserRole)))
+
+    def renew_selected():
+        role = own.currentItem().data(Qt.ItemDataRole.UserRole)
+        consequence = tr("Los PLC y servidores OPC UA a los que se conecta el proyecto dejarán de aceptarlo") if role == "client" else \
+            tr("Los clientes que leen o escriben por el servidor OPC UA de abSCADA dejarán de aceptarlo")
+        answer = QMessageBox.question(dialog, tr("Renovar certificado"),
+            tr("{consequence} hasta que en cada uno de ellos se confíe en el certificado nuevo. Hazlo en una parada planificada.\n\n"
+               "El certificado actual se guarda en pki/own/previous.\n\n¿Renovarlo ahora?", consequence=consequence),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Cancel)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            pki.renew_own_certificate(root, role)
+        except (OSError, ValueError) as exc:
+            studio.error(exc)
+        show_own(); show_renew()
+    own.currentItemChanged.connect(lambda *_: show_renew())
+    renew.clicked.connect(renew_selected)
+    show_own(); show_renew()
     note = QLabel(tr("Rechazados: servidores o clientes que intentaron conectar y aún no son de confianza. Comprueba la "
                   "huella con el otro equipo antes de aceptar."))
     note.setWordWrap(True); layout.addWidget(note)

@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QVBoxLayout, QHBoxLayout, QFormLayout, QPlainText
 from PySide6.QtCore import Qt
 from .dialogs import EditorDialog
 from .i18n import tr
-from . import tia_import
+from . import table_text, tia_import
 
 
 class TiaImportDialog(EditorDialog):
@@ -30,6 +30,7 @@ class TiaImportDialog(EditorDialog):
         self.source = QPlainTextEdit()
         self.source.setObjectName("tiaSource")
         self.source.setPlaceholderText('TYPE "MD012_VALVE"\n   STRUCT\n      Abierta : Bool;\n   …\nDATA_BLOCK "DB_Valvulas"\n   …\nEND_DATA_BLOCK')
+        self.source.setMinimumHeight(60)
         self.source.setFont(QFont("Consolas", 10))
         self.source.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         top_layout.addWidget(self.source, 1)
@@ -63,6 +64,7 @@ class TiaImportDialog(EditorDialog):
         bottom_layout.addWidget(self.summary)
         self.preview = QTreeWidget(); self.preview.setObjectName("tiaPreview")
         self.preview.setHeaderLabels([tr("Variable"), tr("Tipo PLC"), tr("Tipo"), tr("Dirección"), tr("Valor inicial")])
+        self.preview.setMinimumHeight(60)
         self.preview.setRootIsDecorated(False); self.preview.setAlternatingRowColors(True)
         self.preview.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         bottom_layout.addWidget(self.preview, 1)
@@ -87,12 +89,7 @@ class TiaImportDialog(EditorDialog):
     def load_file(self):
         path, _ = QFileDialog.getOpenFileName(self, tr("Fuente de TIA Portal"), "", tr("Fuentes de TIA Portal (*.db *.udt *.scl *.txt);;Todos los archivos (*)"))
         if path:
-            data = Path(path).read_bytes()
-            for encoding in ("utf-8-sig", "cp1252"):
-                try:
-                    self.source.setPlainText(data.decode(encoding)); break
-                except UnicodeDecodeError:
-                    continue
+            self.source.setPlainText(table_text.decode(Path(path).read_bytes()))
 
     def source_changed(self):
         # A DB called DB10 (or …_DB10) gives its number, unless the user already chose one.

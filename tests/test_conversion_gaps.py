@@ -158,13 +158,13 @@ def test_dialog_edits_and_conditions_unit_and_motion(tmp_path, monkeypatch):
         window.show(); app.processEvents()
         text = window.project.screens["main"]["elements"][-1]
         dialog = DynamicDialog(window, text)
-        dialog.format["unit"].setCurrentText("U"); dialog.format["decimals"].setCurrentText("D")
+        dialog.format["unit"].setText("U"); dialog.format["decimals"].setText("D")
         dialog.visible.active.setChecked(True)
-        dialog.visible.rows[0][1].tag.setCurrentText("B1.marcha")
+        dialog.visible.rows[0][1].tag.setText("B1.marcha")
         dialog.visible.add(None)
-        dialog.visible.rows[1][1].tag.setCurrentText("Niveles[0]")
+        dialog.visible.rows[1][1].tag.setText("Niveles[0]")
         dialog.motion.move[0].setChecked(True)
-        dialog.motion.move[1]["tag"].setCurrentText("B1.velocidad"); dialog.motion.move[1]["x"].setValue(30)
+        dialog.motion.move[1]["tag"].setText("B1.velocidad"); dialog.motion.move[1]["x"].setValue(30)
         data = dialog.data()["dynamics"]
         assert data["unit"] == {"tag": "U"} and data["decimals"] == {"tag": "D"}
         assert [c["tag"] for c in data["visible"]] == ["B1.marcha", "Niveles[0]"]

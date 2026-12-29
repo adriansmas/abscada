@@ -1,4 +1,4 @@
-"""Build the Windows beta: dist/abSCADA/abscada.exe and dist/abSCADA-<version>-windows.zip.
+"""Build the Windows package: dist/abSCADA/abscada.exe and dist/abSCADA-<version>-windows.zip.
 
     .venv\\Scripts\\python -m pip install -e ".[s7,modbus,opcua,serial]" pyinstaller
     .venv\\Scripts\\python packaging/build_exe.py
@@ -68,7 +68,7 @@ def main():
     finally:
         BUILD_INFO.unlink(missing_ok=True)
     folder = ROOT / "dist" / "abSCADA"
-    shutil.copyfile(ROOT / "docs" / "BETA.md", folder / "LEEME-BETA.md")
+    shutil.copyfile(ROOT / "docs" / "PRUEBAS.md", folder / "LEEME.md")
     archive = shutil.make_archive(str(ROOT / "dist" / f"abSCADA-{ver}-windows"), "zip", folder.parent, folder.name)
     size = sum(p.stat().st_size for p in folder.rglob("*") if p.is_file()) / 1e6
     print(f"Ejecutable: {folder / 'abscada.exe'} ({size:.0f} MB en la carpeta)\nZIP: {archive}")

@@ -3,7 +3,8 @@ import socket
 import struct
 import time
 import pytest
-from abscada.connectors import S7, parse_address, plan_s7_reads, read_groups
+from abscada.block_reads import Span, plan_blocks
+from abscada.connectors import S7, parse_address, read_groups
 from abscada.project import Project
 from abscada.runtime import Runtime
 from test_core import DEMO, wait_for
@@ -85,21 +86,26 @@ def test_values_match_individual_reads_for_every_type_and_notation():
 def test_blocks_split_by_db_gaps_overlaps_and_size_limit():
     a = [parse_address(text, "float" if "D" in text else "int") for text in
          ("%DB2.DBW0", "%DB1.DBD0", "%DB1.DBW2", "%DB1.DBD4", "%DB1.DBW10", "%DB1.DBD12", "%DB1.DBD16")]
-    plan = plan_s7_reads(a, max_block=8)
-    assert [(db, start, size) for db, start, size, _ in plan] == [(1, 0, 8), (1, 10, 6), (1, 16, 4), (2, 0, 2)]
-    assert [sorted(i for i, _ in members) for *_, members in plan] == [[1, 2, 3], [4, 5], [6], [0]]
+    plan = lambda addresses: plan_blocks([Span(x.db, x.offset, x.offset + x.size, i) for i, x in enumerate(addresses)], lambda db: 8)
+    assert [(block.area, block.start, block.size) for block in plan(a)] == [(1, 0, 8), (1, 10, 6), (1, 16, 4), (2, 0, 2)]
+    assert [sorted(block.indices) for block in plan(a)] == [[1, 2, 3], [4, 5], [6], [0]]
     # Duplicated addresses share their block.
-    assert plan_s7_reads([a[1], a[1]], 8) == [(1, 0, 4, [(0, a[1]), (1, a[1])])]
+    assert [(block.start, block.size, block.indices) for block in plan([a[1], a[1]])] == [(0, 4, [0, 1])]
 
 
 def test_block_limit_follows_negotiated_pdu():
     s7 = adapter(pdu_length=240, size=300)
-    assert s7.max_block() == 222
     # 60 REAL = 240 bytes: 55 fit in 222 bytes without splitting one, the other 5 go in a second read.
     values = read_all(read_groups(s7, [(f"%DB1.DBD{4 * i}", "float") for i in range(60)]))
     assert len(values) == 60
     assert s7.client.calls == [(1, 0, 220), (1, 220, 20)]
-    assert adapter(pdu_length=480).max_block() == 462
+    # With a PDU of 480 the limit is 462 bytes: everything in one read.
+    s7 = adapter(pdu_length=480, size=500)
+    assert len(read_all(read_groups(s7, [(f"%DB1.DBD{4 * i}", "float") for i in range(115)]))) == 115
+    assert s7.client.calls == [(1, 0, 460)]
+    s7.client.calls.clear()
+    read_all(read_groups(s7, [(f"%DB1.DBD{4 * i}", "float") for i in range(116)]))
+    assert s7.client.calls == [(1, 0, 460), (1, 460, 4)]
 
 
 def test_incomplete_response_raises_instead_of_publishing():
@@ -129,7 +135,7 @@ def free_port():
         return probe.getsockname()[1]
 
 
-def test_runtime_reads_s7_blocks_over_tcp(monkeypatch):
+def test_runtime_reads_s7_blocks_over_tcp(monkeypatch, tmp_path):
     pytest.importorskip("snap7")
     from plc_simulators.s7 import create_server
     port = free_port()
@@ -139,7 +145,7 @@ def test_runtime_reads_s7_blocks_over_tcp(monkeypatch):
     calls = []
     original = S7._db_read
     monkeypatch.setattr(S7, "_db_read", lambda self, db, start, size: calls.append((db, start, size)) or original(self, db, start, size))
-    project = Project.load(DEMO)
+    project = Project.load(DEMO); project.root = tmp_path      # its lock and files are not those of another run
     project.connections = [dict(id="plc", protocol="s7", host="127.0.0.1", rack=0, slot=1, port=port, poll_ms=50)]
     project.variables = ([dict(name=f"Bit{b}", type="bool", initial=False, writable=True,
                                binding=dict(connection="plc", address=f"%DB1.DBX0.{b}")) for b in range(8)]

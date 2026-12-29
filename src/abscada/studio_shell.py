@@ -1,7 +1,7 @@
 """Studio frame: menu bar, short tool bar and the section bar on the left."""
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QAction, QColor, QFont, QIcon, QKeySequence, QPainter, QPen, QPixmap, QPolygonF
-from PySide6.QtWidgets import QListWidget, QListWidgetItem
+from PySide6.QtWidgets import QListWidget, QListWidgetItem, QToolButton
 from .i18n import N_, tr
 
 # key, title shown under the icon. «faceplates» and «types» live inside «screens» and «variables».
@@ -53,7 +53,6 @@ class SectionRail(QListWidget):
         self.setMovement(QListWidget.Movement.Static)
         self.setWrapping(False)
         self.setIconSize(QSize(26, 26))
-        self.setGridSize(QSize(84, 62))
         self.setFixedWidth(88)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
@@ -61,10 +60,19 @@ class SectionRail(QListWidget):
             item = QListWidgetItem(section_icon(key), title)
             item.setData(Qt.ItemDataRole.UserRole, key)
             item.setTextAlignment(Qt.AlignmentFlag.AlignHCenter)
-            item.setSizeHint(QSize(84, 62))
             self.addItem(item)
         self.currentItemChanged.connect(lambda item, previous: item and host.active_rail() != item.data(Qt.ItemDataRole.UserRole)
                                         and host.navigate(item.data(Qt.ItemDataRole.UserRole)))
+
+    def resizeEvent(self, event):
+        """The sections share the height, so that all are in sight in a low window."""
+        height = max(38, min(62, (event.size().height() - 6) // self.count()))
+        if self.gridSize().height() != height:
+            self.setIconSize(QSize(26, 26) if height >= 52 else QSize(18, 18))
+            self.setGridSize(QSize(84, height))
+            for row in range(self.count()):
+                self.item(row).setSizeHint(self.gridSize())
+        super().resizeEvent(event)
 
     def show_section(self, key):
         key = RAIL_OF.get(key, key)
@@ -82,9 +90,10 @@ def build_menus(studio):
     from .project_dialogs import VersionDialog
     from .project_settings import edit_project_settings
 
-    def action(menu, title, callback, shortcut=None):
+    def action(menu, title, callback, shortcut=None, guarded=True):
+        """``guarded``: text being typed is confirmed first; the others deal with it themselves."""
         item = QAction(title, studio)
-        item.triggered.connect(lambda checked=False: callback())
+        item.triggered.connect(studio.guarded(callback) if guarded else lambda checked=False: callback())
         if shortcut:
             item.setShortcut(shortcut)
         menu.addAction(item)
@@ -92,26 +101,47 @@ def build_menus(studio):
 
     bar = studio.menuBar()
     file = bar.addMenu(tr("&Archivo"))
-    studio.new_action = action(file, tr("Nuevo proyecto…"), studio.new_project, "Ctrl+N")
-    studio.open_action = action(file, tr("Abrir proyecto…"), lambda: studio.open_project(), "Ctrl+O")
+    studio.new_action = action(file, tr("Nuevo proyecto…"), studio.new_project, "Ctrl+N", guarded=False)
+    studio.open_action = action(file, tr("Abrir proyecto…"), lambda: studio.open_project(), "Ctrl+O", guarded=False)
     recent = file.addMenu(tr("Proyectos recientes"))
     recent.aboutToShow.connect(lambda: studio.fill_recent_menu(recent))
     file.addSeparator()
-    studio.save_action = action(file, tr("Guardar"), studio.save_project, "Ctrl+S")
-    action(file, tr("Recargar desde disco"), studio.reload_project)
+    studio.save_action = action(file, tr("Guardar"), studio.save_project, "Ctrl+S", guarded=False)
+    action(file, tr("Recargar desde disco"), studio.reload_project, guarded=False)
     action(file, tr("Versiones del proyecto…"), lambda: VersionDialog(studio).exec())
     file.addSeparator()
-    action(file, tr("Salir"), studio.close)
+    action(file, tr("Salir"), studio.close, guarded=False)
 
     edit = bar.addMenu(tr("&Edición"))
-    studio.undo_action = action(edit, tr("Deshacer"), studio.undo)
+    studio.undo_action = action(edit, tr("Deshacer"), studio.undo, guarded=False)
     studio.undo_action.setShortcut(QKeySequence.StandardKey.Undo)
-    studio.redo_action = action(edit, tr("Rehacer"), studio.redo)
+    studio.redo_action = action(edit, tr("Rehacer"), studio.redo, guarded=False)
     studio.redo_action.setShortcuts([QKeySequence("Ctrl+Shift+Z"), QKeySequence("Ctrl+Y")])
     edit.addSeparator()
     # Canvas actions keep their canvas-only shortcuts, so Ctrl+C still copies text in the fields.
     for canvas_action in studio.canvas_actions:
         edit.addAction(canvas_action)
+
+    view = bar.addMenu(tr("&Ver"))
+    def panel(title, shortcut, changed, on):
+        item = QAction(title, studio, checkable=True, checked=on)
+        item.setShortcut(shortcut)
+        # A panel does not go away with text of the user in it.
+        item.triggered.connect(lambda checked: changed(checked) if studio.drafts.resolve() else item.setChecked(not checked))
+        view.addAction(item)
+        return item
+    studio.resources_action = panel(tr("Panel del proyecto y herramientas"), "Ctrl+Shift+P", studio.show_side_panels, True)
+    studio.inspector_action = panel(tr("Panel de propiedades"), "Ctrl+Shift+I", studio.show_side_panels, True)
+    studio.wide_action = panel(tr("Ampliar el lienzo"), "F11", studio.widen_canvas, False)
+
+    wide = QToolButton()
+    wide.setDefaultAction(studio.wide_action)
+    studio.canvas_bar.layout().addWidget(wide)
+    # All of them are in the menus too.
+    studio.canvas_bar.shorten(studio.snap_action, tr("Cuadrícula"))
+    studio.canvas_bar.shorten(wide)
+    for item in studio.canvas_buttons[::-1]:
+        studio.canvas_bar.shorten(item)
 
     project = bar.addMenu(tr("&Proyecto"))
     from .project_text_editor import ProjectTextsDialog

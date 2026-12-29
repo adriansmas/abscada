@@ -4,9 +4,11 @@ import struct
 import threading
 import time
 import pytest
-from abscada.modbus_rtu import DEFINITION as RTU, ModbusRTU, crc16, frame, plan_reads
+from abscada.connection_diagnostics import read_once
+from abscada.modbus import plan
+from abscada.modbus_rtu import DEFINITION as RTU, ModbusRTU, crc16, frame
 from abscada.project import Project
-from abscada.protocol_definition import AddressError, GroupError
+from abscada.protocol_definition import AddressError, DeviceError, GroupError
 from abscada.runtime import Runtime
 from abscada.serial_ascii import DEFINITION as RAW, SerialAscii
 from abscada.serial_link import Framer, decode, encode, unescape
@@ -23,7 +25,8 @@ class Device:
         self.server.listen()
         self.port = self.server.getsockname()[1]
         self.stopped = threading.Event()
-        threading.Thread(target=self.accept, daemon=True).start()
+        self.accepting = threading.Thread(target=self.accept, daemon=True)
+        self.accepting.start()
 
     def accept(self):
         while not self.stopped.is_set():
@@ -52,16 +55,23 @@ class Device:
 
     def stop(self):
         self.stopped.set()
-        for sock in [self.server] + self.clients:
-            # On Linux close() alone does not drop a connection another thread is blocked reading.
-            try:
-                sock.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
-            try:
-                sock.close()
-            except OSError:
-                pass
+        self.drop(self.server)
+        # A connection being accepted right now is in the list only when that thread ends.
+        self.accepting.join(5)
+        for client in self.clients:
+            self.drop(client)
+
+    @staticmethod
+    def drop(sock):
+        # On Linux close() alone does not drop a connection another thread is blocked reading.
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        try:
+            sock.close()
+        except OSError:
+            pass
 
 
 def tcp(port, **extra):
@@ -153,11 +163,13 @@ def test_raw_request_response(scale):
     adapter.connect()
     try:
         request = dict(function="request", command="O8")
-        assert adapter.read(request, "string") == "+0012.34 G S"
+        # The first answer of a line just opened may be somebody else's: it is dropped.
+        assert read_once(adapter, dict(address=request), "string", 5) == "+0012.34 G S"
+        count = adapter.read(dict(function="count"), "int")
         weight[0] = "-0001.00 G U"
         assert adapter.read(request, "string") == "-0001.00 G U"
         assert adapter.read(dict(function="rx"), "string") == "-0001.00 G U"
-        assert adapter.read(dict(function="count"), "int") == 2
+        assert adapter.read(dict(function="count"), "int") == count + 1
         assert adapter.read(dict(function="request", command="T"), "string") == "A00"
         with pytest.raises(AddressError, match="SIN"):
             adapter.read(dict(function="request", command="SIN"), "string")
@@ -214,7 +226,7 @@ def test_raw_over_a_serial_port_url():
     try:
         adapter.write(dict(function="send"), "string", "\\x02hola\\x03")
         wait_for(lambda: adapter.read(dict(function="rx"), "string") == "hola")
-        assert adapter.read(dict(function="request", command="\\x02eco\\x03"), "string") == "eco"
+        assert read_once(adapter, dict(address=dict(function="request", command="\\x02eco\\x03")), "string", 5) == "eco"
     finally:
         adapter.close()
 
@@ -295,14 +307,13 @@ def slaves():
 
 
 def test_rtu_plan_groups_contiguous_data_of_one_slave():
-    binding = lambda **a: RTU.validate_binding(a, "float" if a.get("encoding") == "float32" else "int", False)
-    addresses = [(binding(unit_id=1, offset=0, encoding="float32"), "float"),
-                 (binding(unit_id=1, offset=2, encoding="int16"), "int"),
-                 (binding(unit_id=1, offset=10, encoding="int16"), "int"),
-                 (binding(unit_id=2, offset=3, encoding="int16"), "int")]
-    plan = [(unit, area, start, count, [m[0] for m in members]) for unit, area, start, count, members in plan_reads(addresses)]
-    assert plan == [(1, "holding_registers", 0, 3, [0, 1]), (1, "holding_registers", 10, 1, [2]),
-                    (2, "holding_registers", 3, 1, [3])]
+    addresses = [(dict(unit_id=1, offset=0, encoding="float32"), "float"),
+                 (dict(unit_id=1, offset=2, encoding="int16"), "int"),
+                 (dict(unit_id=1, offset=10, encoding="int16"), "int"),
+                 (dict(unit_id=2, offset=3, encoding="int16"), "int")]
+    _, blocks = plan(RTU, {}, addresses)
+    assert [(*block.area, block.start, block.size, block.indices) for block in blocks] == [
+        (1, "holding_registers", 0, 3, [0, 1]), (1, "holding_registers", 10, 1, [2]), (2, "holding_registers", 3, 1, [3])]
 
 
 def test_rtu_reads_writes_and_reports_slave_errors(slaves):
@@ -318,10 +329,10 @@ def test_rtu_reads_writes_and_reports_slave_errors(slaves):
         coil = dict(unit_id=1, area="coils", offset=11, encoding="bool")
         adapter.write(coil, "bool", True)
         assert adapter.read(coil, "bool") is True and slaves.coils[1][11]
-        with pytest.raises(ConnectionError, match="no responde"):
+        with pytest.raises(DeviceError, match="no responde"):
             adapter.read(dict(unit_id=2, offset=0, encoding="int16"), "int")
-        with pytest.raises(ConnectionError, match="excepción Modbus 2"):
-            adapter.read(dict(unit_id=3, offset=0, encoding="int16"), "int")
+        with pytest.raises(AddressError, match="excepción Modbus 2"):
+            read_once(adapter, dict(address=dict(unit_id=3, offset=0, encoding="int16")), "int", 5)
         groups = adapter.prepare_reads([(level, "float"), (dict(unit_id=2, offset=0, encoding="int16"), "int")])
         assert groups[0]() == {0: 12.5}
         with pytest.raises(GroupError) as failed:

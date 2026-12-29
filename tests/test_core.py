@@ -2,7 +2,8 @@ import copy
 import time
 from pathlib import Path
 import pytest
-from abscada.project import Project, coerce
+from abscada.project import Project
+from abscada.values import coerce
 from abscada.runtime import Runtime
 from abscada.connectors import parse_address, S7, register, REGISTRY
 
@@ -62,7 +63,7 @@ def test_s7_write_read_and_readonly(plc_project):
         runtime.stop()
 
 
-def test_fault_marks_all_connection_tags_bad_and_reconnects():
+def test_fault_marks_all_connection_tags_bad_and_reconnects(tmp_path):
     class Broken:
         definition = S7.definition
         instances = 0
@@ -76,16 +77,15 @@ def test_fault_marks_all_connection_tags_bad_and_reconnects():
         def close(self):
             pass
     register("test_broken", Broken)
-    project = Project.load(DEMO)
+    project = Project.load(DEMO); project.root = tmp_path      # its lock and files are not those of another run
     project.connections[0]["protocol"] = "test_broken"
     runtime = Runtime(project)
     runtime.start()
     try:
         wait_for(lambda: runtime.snapshot()["TankLevel"].quality == "bad")
         assert runtime.snapshot()["TankLevel"].error == "offline"
-        runtime.write("Pump1.setpoint", 99)
-        wait_for(lambda: bool(runtime._results))
-        assert runtime.write_results()[0][1] is False
+        with pytest.raises(ValueError, match="Conexión no disponible"):
+            runtime.write("Pump1.setpoint", 99)
         wait_for(lambda: runtime.snapshot()["TankLevel"].quality == "good")
         assert runtime.snapshot()["TankLevel"].value == 12
     finally:

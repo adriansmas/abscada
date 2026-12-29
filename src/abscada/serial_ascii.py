@@ -3,8 +3,9 @@ interprets them. Parsing a device's frames belongs to the project (a script)."""
 import threading
 import time
 from collections import deque
-from .protocol_definition import AddressError, Field, ProtocolDefinition
-from .serial_link import Framer, Link, decode, encode, transport_fields, unescape
+from .block_reads import PlannedRead
+from .protocol_definition import AddressError, DeviceError, Field, NotYet, ProtocolDefinition
+from .serial_link import Answer, Framer, LineError, Link, NoAnswer, Request, Rests, Turns, decode, encode, transport_fields, unescape
 from .i18n import tr
 
 FUNCTIONS = (("rx", tr("Última trama recibida"), ("string",)),
@@ -46,6 +47,8 @@ DEFINITION = ProtocolDefinition(
         Field("encoding", tr("Codificación"), "ascii", choices=(
             ("ascii", "ASCII", ()), ("latin-1", "Latin-1", ()), ("utf-8", "UTF-8", ()), ("hex", tr("Hexadecimal"), ()))),
         Field("suffix", tr("Añadir a cada envío"), "", optional=True),
+        Field("sent_answer", tr("Respuesta a los textos enviados"), "maybe", choices=(
+            ("maybe", tr("El equipo puede contestar"), ()), ("never", tr("El equipo nunca contesta"), ()))),
         Field("on_connect", tr("Enviar al conectar"), "", optional=True),
         Field("on_close", tr("Enviar al desconectar"), "", optional=True),
         Field("stale_ms", tr("Error si no llegan tramas en (ms, 0 = nunca)"), 0, 0, 3600000)),
@@ -55,7 +58,10 @@ DEFINITION = ProtocolDefinition(
 
 
 class SerialAscii:
-    """A reader thread cuts frames continuously; reads and writes come from the runtime worker."""
+    """A reader thread cuts frames continuously; reads and writes come from the runtime worker.
+
+    A frame does not say what it answers: ``serial_link.Turns`` decides when to ask and whether to
+    believe the answer. This class is the line it uses (``clear``, ``send``, ``receive``)."""
     definition = DEFINITION
 
     def __init__(self, config):
@@ -66,6 +72,16 @@ class SerialAscii:
         self.frames = deque(maxlen=64)
         self.last, self.count, self.sent, self.error = "", 0, "", None
         self.received_at = 0.0
+        self.timeout = config.get("timeout_ms", 1000) / 1000
+        self.turns, self.rests = Turns(self, self.timeout), Rests()
+        self.answers_due = []     # until when each text sent may be answered: it is not the next one's
+        self.transport_requests = 0
+
+    @classmethod
+    def plan_reads(cls, config, requests):
+        """Only «request» sends something every cycle; the rest is what the line already delivered."""
+        addresses = [cls.definition.validate_binding(address, kind, False) for address, kind in requests]
+        return [PlannedRead((index,), describe(a, None)) for index, a in enumerate(addresses) if a["function"] == "request"], ()
 
     def _bytes(self, text):
         return encode(text, self.encoding) + self.suffix
@@ -79,12 +95,15 @@ class SerialAscii:
                              c.get("frame_length", 16), c.get("silence_ms", 50) / 1000)
         self.link = Link(c)
         self.link.open()
+        self.frames.clear()
+        self.answers_due.clear()
+        self.turns.opened()
         self.stop.clear()
         self.error, self.received_at = None, time.monotonic()
         self.thread = threading.Thread(target=self._receive, name="abscada-serial-rx", daemon=True)
         self.thread.start()
         if c.get("on_connect"):
-            self.link.write(self._bytes(c["on_connect"]))
+            self._tell(self._bytes(c["on_connect"]))
 
     def _receive(self):
         try:
@@ -124,24 +143,66 @@ class SerialAscii:
             return self.count
         if function == "send":
             return self.sent
-        command = self._bytes(a["command"])
+        return self._request(a["command"])
+
+    def _request(self, command):
+        self.rests.check(command)
+        try:
+            text = self.turns.ask(Request(self._bytes(command)))
+        except NoAnswer:
+            error = AddressError(tr("Sin respuesta a «{command}»", command=command))
+            self.rests.silent(command, error)
+            raise error from None
+        except LineError as exc:
+            self.rests.answered(command)
+            raise (NotYet if isinstance(exc, NotYet) else DeviceError)(f"«{command}»: {exc}") from None
+        self.rests.answered(command)
+        return text
+
+    # -- the line ----------------------------------------------------------
+    def clear(self):
+        while self.answers_due:
+            try:
+                self.receive(self.answers_due[0])
+                missing = self.turns.doubt() is not None   # it may be the one owed, and this one still to come
+            except TimeoutError:
+                missing = True
+            if missing:
+                self.turns.owe()
+            del self.answers_due[0]
         with self.lock:
+            arrived = bool(self.frames)
             self.frames.clear()
-        self.link.write(command)
-        deadline = time.monotonic() + self.config.get("timeout_ms", 1000) / 1000
+        return arrived
+
+    def send(self, data):
+        self.transport_requests += 1
+        self.link.write(data)
+
+    def receive(self, deadline):
         with self.lock:
             while not self.frames:
                 remaining = deadline - time.monotonic()
-                if self.error is not None or remaining <= 0:
+                if self.error is not None:
                     self._check()
-                    raise AddressError(tr("Sin respuesta a «{command}»", command=a["command"]))
+                if remaining <= 0:
+                    raise TimeoutError
                 self.lock.wait(remaining)
-            return self.frames.popleft()
+            return Answer(self.frames.popleft())
+
+    def _tell(self, data):
+        """Send something that may have an answer or not: the next request waits for it. If it does not
+        come it may be late, and only the user knows that this device never answers."""
+        if not self.answers_due and self.clear() and self.turns.doubt():
+            self.turns.owe()
+        self.send(data)
+        if self.config.get("sent_answer", "maybe") == "maybe":
+            self.answers_due.append(time.monotonic() + 2 * self.timeout)
 
     def write(self, address, kind, value):
         self.definition.validate_binding(address, kind, True)
         self._check()
-        self.link.write(self._bytes(str(value)))
+        self._tell(self._bytes(str(value)))
         self.sent = str(value)
 
     def close(self):

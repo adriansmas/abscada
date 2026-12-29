@@ -80,14 +80,16 @@ class VersionDialog(EditorDialog):
         try:
             git=ProjectGit(self.host.project); self.enable.setEnabled(not git.enabled())
             self.history.setPlainText(git.history())
-            self.changes.setPlainText(git.run('show','--format=medium','HEAD')[:200000] if git.enabled() else '')
+            self.changes.setPlainText(git.last_changes()[:200000] if git.enabled() else '')
         except Exception as exc: self.history.setPlainText(str(exc))
 
     def initialize(self):
         try:
             if not self.host.save_project(): return
-            ProjectGit(self.host.project).initialize(); self.refresh()
+            ProjectGit(self.host.project).prepare(); self.host.commit_version(tr('Proyecto inicial'))
+            self.host.wait_for_version(); self.refresh()
         except Exception as exc: self.host.error(exc)
 
     def save(self):
-        self.host.save_project(); self.refresh()
+        if self.host.save_project(): self.host.wait_for_version()
+        self.refresh()

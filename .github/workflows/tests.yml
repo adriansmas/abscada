@@ -5,6 +5,7 @@ permissions:
 jobs:
   test:
     strategy:
+      fail-fast: false   # a failure in one system does not hide those of the others
       matrix:
         os: [ubuntu-latest, windows-latest]
         python: ['3.11', '3.14']
@@ -21,6 +22,17 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libegl1 libopengl0
       - run: python -m pip install -e '.[dev,s7,modbus,opcua,serial]'
       - run: python -m pytest -q
+
+  # IEC 62443-4-1 SI-1/SVV-3: a line it may ignore says so with «nosec», the rule and the reason.
+  static-analysis:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+      - run: python -m pip install 'bandit>=1.9,<2'
+      - run: bandit -r src tools packaging -ll
 
   # IEC 62443-4-1 SM-9/SI-2 and CRA Annex I: know the components and their known vulnerabilities.
   supply-chain:

@@ -3,12 +3,14 @@ from __future__ import annotations
 import copy
 import time
 from PySide6.QtCore import QTimer, Signal, Qt, QEvent, QPoint, QSettings
-from PySide6.QtGui import QGuiApplication, QColor
-from PySide6.QtWidgets import QMainWindow, QInputDialog, QMessageBox, QLabel
-from .theme import STYLE, configure_fonts
+from PySide6.QtGui import QGuiApplication, QColor, QKeySequence, QShortcut
+from PySide6.QtWidgets import QMainWindow, QInputDialog, QMessageBox, QLabel, QPushButton, QSizePolicy, QWidget
+from .theme import STYLE, prepare_application
 from .graphics import CanvasScene, CanvasView, ElementItem, index_items
 from .runtime import Runtime
-from .viewers import AlarmViewer, TrendViewer
+from .viewer_tools import Viewer
+from .dynamics import index_values, resolve_indices
+from .communications_window import CommunicationsWindow, is_mute, signals_by_connection
 from .operation_windows import MAIN_MODE, popup_key, popup_title, settings_key
 from .i18n import tr, tr_existing
 from . import button_actions
@@ -20,6 +22,10 @@ from .runtime_language_ui import runtime_ui
 LETTERBOX = "#1b232d"
 NOTICE_STYLE = ("QLabel { background: rgba(27, 35, 45, 225); color: white; border-radius: 4px;"
                 " padding: 6px 10px; }")
+# Buttons of the status bar: they read as text, but the mouse and the keyboard can use them.
+BAND_STYLE = ("QPushButton { background: transparent; border: 1px solid transparent; border-radius: 3px; padding: 1px 6px; %s }"
+              "QPushButton:hover { background: #edf3fa; border-color: #c4d0dd; } QPushButton:focus { border-color: #147d75; }")
+ATTENTION = "color: #c0392b; font-weight: bold;"
 
 
 def refresh_period(project):
@@ -49,9 +55,12 @@ class RuntimeWindow(QMainWindow):
         self.settings_key = None
         self.project = owner.project if owner else copy.deepcopy(project)
         self.runtime = owner.runtime if owner else Runtime(self.project)
-        self.samples = self.runtime.snapshot()
-        # Revision of the variables this window shows (see Runtime.changes); None = refresh all.
-        self.seen_revision = None
+        if not owner:
+            # The values that every window of this Runtime draws, and up to which revision they
+            # are (see Runtime.updates). The clock of the main window brings them up to date.
+            self.seen_revision, self.values, _ = self.runtime.updates(None)
+        self.behind = False       # it was minimized while things changed: it owes a full refresh
+        self.index_state = {}
         self.shown_document = None
         self.dependents, self.animated, self.items_shown = {}, [], []
         # A faceplate pop-up shows one template instance instead of a project screen.
@@ -59,7 +68,7 @@ class RuntimeWindow(QMainWindow):
         self.document_name = "" if faceplate else screen or project.manifest["startup_screen"]
         self.running = False
         self.last_script_log = 0
-        self.setFont(configure_fonts())
+        self.setFont(prepare_application())
         self.setStyleSheet(STYLE)
         self.setWindowTitle("abSCADA Runtime · " + self.project.manifest["name"])
         self.resize(1180, 820)
@@ -75,6 +84,12 @@ class RuntimeWindow(QMainWindow):
         self.notice.setWordWrap(True)
         self.notice.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.notice.hide()
+        self.lasting = {}   # source -> text of the conditions that last (see show_lasting)
+        self.conditions_label = QLabel(); self.conditions_label.setObjectName("conditions")
+        self.conditions_label.setStyleSheet(ATTENTION)
+        self.conditions_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.conditions_label.hide()
+        self.statusBar().addPermanentWidget(self.conditions_label, 1)
         self.statusBar().messageChanged.connect(self.show_notice)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)
@@ -90,15 +105,26 @@ class RuntimeWindow(QMainWindow):
             self.statusBar().addPermanentWidget(self.language_selector)
         self.session_label = self.session_button = None
         # Main window: communications and alarms at a glance, always visible.
-        self.comms_label = self.alarms_label = None
+        self.comms_button = self.signals_button = self.alarms_label = None
+        self.communications = None
+        self.diagnosis = QShortcut(QKeySequence(Qt.Key.Key_F9), self)
+        self.diagnosis.activated.connect(self.open_communications)
         if not owner:
             self.alarms_label = QLabel(); self.alarms_label.setObjectName("alarmBand")
-            self.comms_label = QLabel(); self.comms_label.setObjectName("commsState")
+            self.comms_button = QPushButton(); self.comms_button.setObjectName("commsState")
+            self.comms_button.setToolTip(tr("Ver el estado de cada conexión (F9)"))
+            self.comms_button.clicked.connect(lambda: self.open_communications("connections"))
+            self.signals_button = QPushButton(); self.signals_button.setObjectName("invalidSignals")
+            self.signals_button.setToolTip(tr("Ver qué señales son y por qué no tienen dato válido (F9)"))
+            self.signals_button.clicked.connect(lambda: self.open_communications("signals"))
             self.statusBar().addPermanentWidget(self.alarms_label)
-            self.statusBar().addPermanentWidget(self.comms_label)
+            for button in (self.comms_button, self.signals_button):
+                button.setFlat(True)
+                button.hide()
+                self.statusBar().addPermanentWidget(button)
             self.next_band = 0.0
+            self.signal_totals = signals_by_connection(self.runtime)
         if not owner and self.runtime.security.enabled:
-            from PySide6.QtWidgets import QPushButton
             self.session_label = QLabel(); self.session_label.setObjectName("session_label")
             self.session_button = QPushButton(); self.session_button.setObjectName("session_button")
             self.session_button.clicked.connect(self.toggle_session)
@@ -107,6 +133,10 @@ class RuntimeWindow(QMainWindow):
             self.update_session_widgets()
         self.render_scene()
         self.displayed_language = self.runtime.language
+
+    @property
+    def samples(self):
+        return (self.owner or self).values
 
     # -- operator session (root window only; pop-ups share it) --------------
     def update_session_widgets(self):
@@ -139,7 +169,7 @@ class RuntimeWindow(QMainWindow):
         security = self.runtime.security
         if security.permits(self.runtime.session, permission):
             return True
-        if self.runtime.session and not security.expired(self.runtime.session):
+        if self.runtime.session and not security.ended(self.runtime.session):
             raise PermissionError(tr("El usuario {user} no tiene el permiso «{permissions_permissi}»", user=self.runtime.session.user, permissions_permissi=tr_existing(PERMISSIONS[permission])))
         if not self.request_login(tr("Esta orden necesita el permiso «{permissions_permissi}».", permissions_permissi=tr_existing(PERMISSIONS[permission]))):
             return False
@@ -191,6 +221,7 @@ class RuntimeWindow(QMainWindow):
         self.show_notice(self.statusBar().currentMessage())
 
     def show_notice(self, text):
+        text = "\n".join(filter(None, (self.conditions_label.text(), text)))
         if not text or not self.statusBar().isHidden():
             self.notice.hide()
             return
@@ -269,6 +300,7 @@ class RuntimeWindow(QMainWindow):
         if created:
             popup = RuntimeWindow(self.project, target.get("screen"), owner=self, faceplate=target.get("faceplate"))
             self.popups[key] = popup
+            popup.show_conditions(self.conditions_label.text())
             popup.diagnostic.connect(self.diagnostic.emit)
             popup.diagnostic.connect(lambda message:self.statusBar().showMessage(message,15000))
             popup.closed.connect(lambda key=key: self.popups.pop(key, None))
@@ -337,7 +369,6 @@ class RuntimeWindow(QMainWindow):
         self.setWindowTitle(title if self.owner else "abSCADA Runtime · " + self.project.manifest["name"] + " · " + title)
         self.scene.setSceneRect(0, 0, document["width"], document["height"])
         self.shown_document = document
-        from .dynamics import resolve_indices
         elements, self.index_state = resolve_indices(self.project.expand(document["elements"]), self.samples)
         items = [ElementItem(self, element) for element in elements]
         for item in items:
@@ -351,10 +382,19 @@ class RuntimeWindow(QMainWindow):
         for name in self.project.screens[screen].get('on_open', []):
             self.runtime.scripts.submit(name, 'screen_open', screen)
 
-    def refresh_view(self):
-        """Refresh what changed since the last tick: only the items that show a changed
-        variable, plus the blinking or turning ones. Nothing is repainted when nothing changed."""
-        full = False
+    def collect(self):
+        """Bring the shared values up to date. Returns the names that changed, None if any may have."""
+        self.seen_revision, samples, complete = self.runtime.updates(self.seen_revision)
+        if complete:
+            self.values = samples
+        else:
+            self.values.update(samples)
+        return None if complete else samples.keys()
+
+    def refresh_view(self, changed):
+        """Draw again the items that show a variable of ``changed`` (None: all of them) and the
+        blinking or turning ones. Nothing is repainted when nothing changed."""
+        full = changed is None
         if self.displayed_language != self.runtime.language:
             self.displayed_language = self.runtime.language
             self.language_selector.blockSignals(True)
@@ -366,21 +406,18 @@ class RuntimeWindow(QMainWindow):
             self.setWindowTitle(title if self.owner else 'abSCADA Runtime · ' + self.project.manifest['name'] + ' · ' + title)
             full = True
         self.check_releases()
-        revision, changed = self.runtime.changes(self.seen_revision)
         if self.isMinimized():
-            return   # nothing to see: changes are picked up when it is shown again
-        self.seen_revision = revision
-        full = full or changed is None
+            self.behind = self.behind or full or bool(changed)
+            return   # nothing to see: it is all drawn again when it is shown
+        full, self.behind = full or self.behind, False
         if not full and not changed:
             for host in [self] + list(self.containers.values()):
                 for item in host.animated:
                     item.update()
             return
-        self.samples = self.runtime.snapshot()
         # A variable used as an index changed: the screen now shows other elements of the array.
-        from .dynamics import index_values
-        state = getattr(self, "index_state", {})
-        if state and (full or changed & set(state)) and index_values(state, self.samples) != state:
+        state = self.index_state
+        if state and (full or changed & state.keys()) and index_values(state, self.samples) != state:
             shown = {key: container.document_name for key, container in self.containers.items()}
             self.render_scene(opened=False)
             for key, screen in shown.items():
@@ -389,71 +426,94 @@ class RuntimeWindow(QMainWindow):
                     container.select_screen(screen, opened=False)
             full = True
         for container in list(self.containers.values()):
-            state = getattr(container, "index_state", {})
-            if state and container.document_name and (full or changed & set(state)) and index_values(state, self.samples) != state:
+            state = container.index_state
+            if state and container.document_name and (full or changed & state.keys()) and index_values(state, self.samples) != state:
                 container.select_screen(container.document_name, opened=False)
         for host in [self] + list(self.containers.values()):
             if full:
                 items = host.items_shown
             else:
-                items = {id(item): item for name in changed for item in host.dependents.get(name, ())}.values()
+                items = {id(item): item for name in changed & host.dependents.keys() for item in host.dependents[name]}.values()
             for item in items:
                 item.refresh_state()
             for item in host.animated:
                 item.update()
 
     def update_band(self):
-        """Alarm counters and the state of each connection, once a second."""
-        if self.comms_label is None or time.monotonic() < self.next_band:
+        """Alarm counters, connections and signals without a valid value, once a second."""
+        if time.monotonic() < self.next_band:
             return
         self.next_band = time.monotonic() + 1
         operations = self.runtime.operations
         if operations is not None and self.project.alarms.get("items"):
             summary = operations.alarm_summary
-            self.alarms_label.setText(tr("Alarmas: {active} activas · {unacknowledged} sin reconocer", active=summary["active"], unacknowledged=summary["unacknowledged"]))
-            self.alarms_label.setStyleSheet("color: #c0392b; font-weight: bold;" if summary["unacknowledged"] else "")
-            self.alarms_label.show()
+            self.show_band(self.alarms_label, tr("Alarmas: {active} activas · {unacknowledged} sin reconocer", active=summary["active"], unacknowledged=summary["unacknowledged"]),
+                           ATTENTION if summary["unacknowledged"] else "")
+        invalid, diagnostics = self.runtime.invalid_names(), self.runtime.diagnostics()
+        mute = [cid for cid, values in diagnostics.items() if is_mute(values, len(invalid[cid]), self.signal_totals[cid])]
+        if diagnostics:
+            good = sum(values["connected"] for values in diagnostics.values()) - len(mute)
+            self.show_band(self.comms_button, tr("Comunicaciones: {good} de {total}", good=good, total=len(diagnostics)),
+                           BAND_STYLE % ("" if good == len(diagnostics) else ATTENTION))
+        count = sum(map(len, invalid.values()))
+        if diagnostics or count:
+            text = tr("1 señal sin dato válido") if count == 1 else tr("{count} señales sin dato válido", count=count)
+            self.show_band(self.signals_button, text, BAND_STYLE % (ATTENTION if count else ""))
         else:
-            self.alarms_label.hide()
-        connections = self.project.connections
-        if not connections:
-            self.comms_label.hide()
+            self.signals_button.hide()
+        self.show_lasting("signals", tr("Conectada, pero sin ningún dato válido: {connections}", connections=", ".join(mute)) if mute else "")
+
+    @staticmethod
+    def show_band(widget, text, style):
+        # Setting a style again, even the same one, polishes the widget and repaints the bar.
+        if widget.text() != text:
+            widget.setText(text)
+        if widget.styleSheet() != style:
+            widget.setStyleSheet(style)
+        if widget.isHidden():
+            widget.show()
+
+    def open_communications(self, page=None):
+        """What is wrong with the signals and the connections. One for the whole Runtime."""
+        root = self.owner or self
+        if not root.running:
             return
-        statuses, diagnostics = self.runtime.status(), self.runtime.diagnostics()
-        good = [c["id"] for c in connections if diagnostics.get(c["id"], {}).get("connected")]
-        self.comms_label.setText(tr("Comunicaciones: {good} de {total}", good=len(good), total=len(connections)))
-        self.comms_label.setStyleSheet("" if len(good) == len(connections) else "color: #c0392b; font-weight: bold;")
-        self.comms_label.setToolTip("\n".join(
-            f"{c['id']}: {statuses.get(c['id'], tr('Conectando…'))}" + (f" · {self.runtime.cycle_text(c['id'])}" if self.runtime.cycle_text(c['id']) else "")
-            for c in connections))
-        self.comms_label.show()
+        if root.communications is None:
+            root.communications = CommunicationsWindow(root.runtime, root)
+            root.communications.destroyed.connect(root.forget_communications)
+        root.communications.open(page)
+
+    def forget_communications(self, *args):
+        self.communications = None
 
     def refresh(self):
-        self.refresh_view()
-        for popup in list(self.popups.values()):
-            popup.refresh_view()
+        """One tick of the station; only the main window has a clock."""
+        changed = self.collect()
+        for window in [self, *self.popups.values()]:
+            window.refresh_view(changed)
         self.update_band()
-        if not self.owner:
-            for result in self.runtime.scripts.diagnostics():
-                if result['time'] <= self.last_script_log:
-                    continue
-                self.last_script_log = result['time']
-                if result['status'] == 'error':
-                    detail = result['message'].strip().splitlines() or [tr('Error de ejecución')]
-                    text = tr("Script {script}: {detail}", script=result['script'], detail=detail[-1])
-                    self.diagnostic.emit(text)
-                    self.statusBar().showMessage(text, 15000)
-                    for popup in self.popups.values():
-                        popup.statusBar().showMessage(text, 15000)
+        for result in self.runtime.scripts.diagnostics():
+            if result['time'] <= self.last_script_log:
+                continue
+            self.last_script_log = result['time']
+            if result['status'] == 'error':
+                detail = result['message'].strip().splitlines() or [tr('Error de ejecución')]
+                text = tr("Script {script}: {detail}", script=result['script'], detail=detail[-1])
+                self.diagnostic.emit(text)
+                self.statusBar().showMessage(text, 15000)
+                for popup in self.popups.values():
+                    popup.statusBar().showMessage(text, 15000)
         self.show_lasting("archive", self.runtime.operations.notice() if self.runtime.operations else "")
-        if not self.owner and self.runtime.session and self.runtime.security.expired(self.runtime.session):
-            self.release_momentaries()
-            self.runtime.logout("session_timeout")
+        self.show_lasting("opcua", self.runtime.opcua.error if self.runtime.opcua else "")
+        ended = self.runtime.security.ended(self.runtime.session)
+        if ended:
+            for window in [self, *self.popups.values()]:
+                window.release_momentaries()
+            self.runtime.logout(ended)
             self.update_session_widgets()
-            self.statusBar().showMessage(tr("Sesión cerrada por inactividad"), 15000)
-        if not self.owner:
-            self.show_lasting("opcua", self.runtime.opcua.error if self.runtime.opcua else "")
-        for name, success, message in ([] if self.owner else self.runtime.write_results()):
+            self.statusBar().showMessage(tr("Sesión cerrada por inactividad") if ended == "session_timeout"
+                                         else tr("Sesión cerrada: la cuenta ha cambiado"), 15000)
+        for name, success, message in self.runtime.write_results():
             text = f"{name}: {'OK' if success else 'ERROR'} · {message}"
             self.diagnostic.emit(text)
             if not success:
@@ -462,14 +522,22 @@ class RuntimeWindow(QMainWindow):
                     popup.statusBar().showMessage(text, 10000)
 
     def show_lasting(self, source, text):
-        """A condition that lasts (archive stopped, OPC UA server error): shown when it appears
-        or changes, for 30 s; other messages are not hidden under it at every tick."""
-        shown = getattr(self, "lasting", {})
-        self.lasting = shown
-        if text and shown.get(source) != text:
-            self.statusBar().showMessage(text, 30000)
-            self.diagnostic.emit(text)
-        shown[source] = text
+        """A condition that lasts (archive failing, OPC UA server error): it has its own place in
+        every window and stays there exactly as long as the condition does. The messages of the
+        moment appear beside it and neither hides the other. ``text`` empty: it has ended."""
+        if self.lasting.get(source, "") == text:
+            return
+        if text and not self.lasting.get(source):
+            self.diagnostic.emit(text)   # once in the log, not at every new count
+        self.lasting[source] = text
+        for window in [self] + list(self.popups.values()):
+            window.show_conditions(" · ".join(filter(None, self.lasting.values())))
+
+    def show_conditions(self, text):
+        self.conditions_label.setText(text)
+        self.conditions_label.setToolTip(text)
+        self.conditions_label.setVisible(bool(text))
+        self.show_notice(self.statusBar().currentMessage())
 
     def navigate_screen(self, screen, target='', source=None):
         if target == '__window__':
@@ -497,7 +565,7 @@ class RuntimeWindow(QMainWindow):
             if not wait and not future.done():pending.append((name,future));continue
             try:future.result(timeout=max(0,deadline-time.monotonic()) if wait else 0)
             except Exception as exc:
-                message=tr("Liberación no confirmada por el transporte: {name}. {exc}", name=name, exc=exc)
+                message=tr("Liberación no confirmada por el transporte: {name}. {exc}. La orden puede seguir activa en el equipo: compruébalo", name=name, exc=exc)
                 self.diagnostic.emit(message);self.statusBar().showMessage(message,15000)
         self.release_futures=pending
 
@@ -512,8 +580,11 @@ class RuntimeWindow(QMainWindow):
         """Any click, key or wheel in a window of this Runtime keeps the operator session
         alive: an operator who only navigates or reads is not logged out for inactivity."""
         if event.type() in self.ACTIVITY and self.runtime.session is not None:
-            window = watched.window() if hasattr(watched, "window") and callable(watched.window) else None
-            if window is self or window in self.popups.values():
+            # Also the windows opened from them: diagnosis, dialogs, calendars, lists.
+            widget = watched if isinstance(watched, QWidget) else None
+            while widget is not None and widget is not self:
+                widget = widget.parentWidget()
+            if widget is self:
                 self.runtime.security.touch(self.runtime.session)
         return False
 
@@ -525,15 +596,10 @@ class RuntimeWindow(QMainWindow):
                 if id(element) in self.momentary:
                     self.momentary.pop(id(element))
                     try:
-                        tag=self.runtime.tags[element['tag']]
-                        if tag.get('binding') and self.runtime.snapshot()[element['tag']].quality!='good':
-                            raise ValueError(tr('Sin comunicación; liberación no enviada'))
-                        # Releases are never refused: a pressed command must always be able to stop.
-                        future=self.runtime.write(element['tag'],element.get('release_value',False),
-                                                  actor=self.runtime.security.actor(self.runtime.session),origin='hmi')
+                        future=self.runtime.release(element['tag'],element.get('release_value',False),self.runtime.session)
                         self.release_futures.append((element['tag'],future))
                     except Exception as exc:
-                        message=tr("No se pudo enviar la liberación de {tag}: {exc}", tag=element['tag'], exc=exc)
+                        message=tr("No se pudo enviar la liberación de {tag}: {exc}. La orden puede seguir activa en el equipo: compruébalo", tag=element['tag'], exc=exc)
                         self.diagnostic.emit(message); self.statusBar().showMessage(message,15000)
                 return
             from .dynamics import permitted
@@ -558,14 +624,18 @@ class RuntimeWindow(QMainWindow):
                 return
             if action in {'momentary', 'press_release'} and not element.get('tag'):
                 raise ValueError(tr("Este mando no tiene variable asignada"))
-            name, sample = self.command_target(element)
+            name, sample = self.command_target(element, from_value=not entry)
+            if entry and text is None:
+                # What is typed replaces the value whatever it is; if it is not valid, the box says so.
+                problem = self.runtime.value_problem(name)
+                shown = "" if sample.quality == "bad" else str(sample.value)
             if entry and text is not None:
                 value = text
             elif entry and editor is not None:
-                editor(str(sample.value), lambda typed: self.actuate(element, entry=True, source=source, text=typed))
+                editor(shown, lambda typed: self.actuate(element, entry=True, source=source, text=typed), problem)
                 return
             elif entry:
-                value, ok = QInputDialog.getText(self, tr("Escribir valor"), name, text=str(sample.value))
+                value, ok = QInputDialog.getText(self, tr("Escribir valor"), "\n".join(filter(None, (name, problem))), text=shown)
                 if not ok:
                     return
             elif action in {'momentary','press_release'}:
@@ -581,15 +651,19 @@ class RuntimeWindow(QMainWindow):
         except Exception as exc:
             QMessageBox.warning(self, tr("Operación no realizada"), str(exc))
 
-    def command_target(self, element):
-        """Variable of a control and its sample; refuses one without a valid reading."""
+    def command_target(self, element, from_value):
+        """Variable of a control and its sample; refuses one that admits no orders and, when the
+        order comes out of the present value (``from_value``), one whose value is not valid."""
         name = element.get("tag", "")
         if name not in self.runtime.tags:
             raise ValueError(tr("Este control no tiene una variable configurada"))
-        sample = self.runtime.snapshot()[name]
-        if self.runtime.tags[name].get("binding") and sample.quality != "good":
-            raise ValueError(tr("La variable no tiene una lectura válida"))
-        return name, sample
+        refusal = self.runtime.refusal(name)
+        if refusal:
+            raise ValueError(refusal)
+        problem = self.runtime.value_problem(name) if from_value else ""
+        if problem:
+            raise ValueError(f"{name}: {problem}")
+        return name, self.runtime.sample(name)
 
     def click_action(self, element, source):
         """Check a click action and return the function that performs it; nothing is sent yet."""
@@ -626,7 +700,7 @@ class RuntimeWindow(QMainWindow):
             return lambda: self.defer(lambda: self.open_faceplate(template, bindings, title, modal, window))
         if action == "close_popup":
             return lambda: self.defer(self.close) if self.owner else None
-        name, sample = self.command_target(element)
+        name, sample = self.command_target(element, from_value=action == "toggle")
         if action == "toggle":
             if self.runtime.tags[name]["type"] != "bool":
                 raise ValueError(tr("La acción alternar necesita una variable bool"))
@@ -674,12 +748,14 @@ class RuntimeWindow(QMainWindow):
             if not self.owner:
                 from PySide6.QtWidgets import QApplication
                 QApplication.instance().removeEventFilter(self)
+            if self.communications is not None:
+                self.communications.close()
             # Embedded viewers live in proxies: they are not child widgets of the window.
             for host in [self] + list(self.containers.values()):
                 for item in host.items_shown:
                     viewer = getattr(getattr(item, "proxy", None), "widget", lambda: None)()
-                    if isinstance(viewer, (AlarmViewer, TrendViewer)):
-                        viewer.timer.stop()
+                    if isinstance(viewer, Viewer):
+                        viewer.close()
             self.closed.emit()
             event.accept()
         except TimeoutError as exc:

@@ -13,7 +13,7 @@ def click_canvas(window,x,y):
 
 
 def test_screen_properties_persist_and_runtime_uses_background(studio):
-    panel = studio.screen_properties
+    panel = studio.inspector.screen
     assert panel.isVisible()
     panel.title.setText("Bombeo"); panel.width.setValue(1280); panel.height.setValue(720)
     panel.background.setText("#e4edf5"); panel.grid_size.setValue(25)
@@ -31,7 +31,7 @@ def test_screen_properties_persist_and_runtime_uses_background(studio):
 
 def test_draw_pipe_orthogonal_cancel_and_single_undo(studio):
     count = len(studio.document()["elements"])
-    history = len(studio.undo_stack)
+    history = len(studio.history.past)
     studio.add_element("pipe")
     click_canvas(studio,100,400); click_canvas(studio,300,410); click_canvas(studio,310,550)
     QTest.keyClick(studio.view,Qt.Key.Key_Return)
@@ -39,13 +39,13 @@ def test_draw_pipe_orthogonal_cancel_and_single_undo(studio):
     assert element["kind"] == "pipe"
     points = world_points(element)
     assert points[0][1] == points[1][1] and points[1][0] == points[2][0]
-    assert len(studio.undo_stack) == history+1
+    assert len(studio.history.past) == history+1
     studio.undo(); assert len(studio.document()["elements"]) == count
     studio.redo(); assert len(studio.document()["elements"]) == count+1
     studio.add_element("polyline"); click_canvas(studio,50,50)
     QTest.keyClick(studio.view,Qt.Key.Key_Escape)
     assert len(studio.document()["elements"]) == count+1
-    assert studio.screen_properties.isVisible()
+    assert studio.inspector.screen.isVisible()
 
 
 def test_line_draw_and_node_drag_preserve_selection_first_click(studio):
@@ -79,10 +79,10 @@ def test_pipe_empty_bounding_area_is_not_selectable(studio):
 def test_vector_styling_points_and_layers_survive_save(studio):
     studio.insert_path("polyline",[[100,400],[250,400],[300,550]])
     identity = studio.scene.selectedItems()[0].element["id"]
-    panel = studio.drawing_properties
-    panel.color.setText("#dd6633"); panel.width.setValue(8)
-    panel.arrows.setCurrentIndex(panel.arrows.findData("end")); panel.apply()
-    panel.add_point()
+    panel = studio.inspector.element
+    panel["stroke_color"].setText("#dd6633"); panel["stroke_width"].setValue(8)
+    panel["arrows"].setCurrentIndex(panel["arrows"].findData("end")); panel.apply_now()
+    panel.points.add_point()
     element = studio.scene.selectedItems()[0].element
     assert len(element["points"]) == 4 and element["stroke_width"] == 8
     studio.order_elements("back")
@@ -101,6 +101,8 @@ def test_alignment_and_northwest_resize_are_undoable(studio):
     studio.align_elements("top")
     assert {item.element["y"] for item in studio.scene.selectedItems()} == {400}
     studio.undo()
+    assert len(studio.scene.selectedItems()) == 2      # undoing keeps what is selected
+    studio.scene.clearSelection()
     item = next(i for i in studio.scene.items() if i.element["id"]==first)
     item.setSelected(True); original=copy.deepcopy(item.element)
     start=studio.view.mapFromScene(item.mapToScene(QPointF(0,0)))
@@ -122,12 +124,12 @@ def test_invalid_vector_geometry_is_rejected(studio, points):
 def test_delete_in_property_field_does_not_delete_element(studio):
     studio.add_element("rectangle",QPointF(100,400))
     count=len(studio.document()["elements"])
-    studio.id_field.setFocus(); studio.id_field.setCursorPosition(0)
-    original=studio.id_field.text()
-    QTest.keyClick(studio.id_field,Qt.Key.Key_Delete)
-    assert studio.id_field.text() == original[1:]
+    studio.inspector.element["id"].setFocus(); studio.inspector.element["id"].setCursorPosition(0)
+    original=studio.inspector.element["id"].text()
+    QTest.keyClick(studio.inspector.element["id"],Qt.Key.Key_Delete)
+    assert studio.inspector.element["id"].text() == original[1:]
     assert len(studio.document()["elements"]) == count
-    studio.id_field.clearFocus(); QApplication.processEvents()
+    studio.inspector.element["id"].clearFocus(); QApplication.processEvents()
 
 
 def test_faceplate_background_is_preserved_in_runtime_expansion(studio):

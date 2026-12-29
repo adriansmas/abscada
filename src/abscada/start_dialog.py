@@ -8,8 +8,10 @@ from PySide6.QtWidgets import (QCheckBox, QDialog, QFileDialog, QHBoxLayout, QIn
 
 from . import __version__
 from .app_paths import documents_root, examples_root
-from .project_files import SUFFIX, is_project, locate, new_project_location
+from .project_files import SUFFIX, WORKING_FILES, is_project, locate, new_project_location
+from .first_users import ask_first_users
 from .i18n import tr
+from .theme import STYLE, breakable, prepare_application
 
 MAX_RECENT = 10
 FILTER = f"Proyecto abSCADA (*{SUFFIX});;Proyecto antiguo (project.json)"
@@ -50,7 +52,7 @@ def example_copy(folder):
     if not is_project(target):
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copytree(source, target, dirs_exist_ok=True,
-                        ignore=shutil.ignore_patterns("runtime", "pki", "__pycache__", ".git"))
+                        ignore=shutil.ignore_patterns("runtime", "pki", "__pycache__", ".git", *WORKING_FILES))
     root, manifest = locate(target)
     return root / manifest
 
@@ -80,8 +82,28 @@ def ask_new_project(parent):
         return None
     project = Project(folder, dict(schema_version=1, name=title.strip(), startup_screen="main", languages=['es'], default_language='es'),
                       {}, [], [], {"main": dict(width=1280, height=720, elements=[])}, {}, manifest_file=manifest_file)
+    # Every alarm needs a category: with one from the start the first alarm can be made straight away.
+    project.alarms["categories"].append(dict(id="general", name=tr("General"), color="#d74c4c"))
     project.save()
+    # The accounts first: a project that demands to log in always has who can do it.
+    if ask_first_users(parent, project):
+        project.security["enabled"] = True
+        try:
+            project.save()
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(parent, tr("Nuevo proyecto"), tr("Los usuarios están creados, pero el proyecto todavía no exige iniciar sesión: actívalo en «Proyecto → Usuarios y roles…».\n{error}", error=exc))
     return project.manifest_path
+
+
+def description_list():
+    """A list whose descriptions go on in the next line instead of being cut."""
+    widget = QListWidget()
+    widget.setStyleSheet("QListWidget::item { padding: 7px 4px; }")      # with more, Qt makes the wrapped ones wider than the list
+    widget.setWordWrap(True)
+    widget.setTextElideMode(Qt.TextElideMode.ElideNone)
+    widget.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    widget.setResizeMode(QListWidget.ResizeMode.Adjust)
+    return widget
 
 
 class StartDialog(QDialog):
@@ -91,6 +113,8 @@ class StartDialog(QDialog):
         super().__init__(parent)
         self.selected = None
         self.setWindowTitle(tr("abSCADA {__version__}", __version__=__version__))
+        self.setFont(prepare_application())
+        self.setStyleSheet(STYLE)
         self.resize(820, 520)
         layout = QHBoxLayout(self)
 
@@ -104,12 +128,14 @@ class StartDialog(QDialog):
             button.clicked.connect(handler)
             side.addWidget(button)
         side.addStretch()
-        side.addWidget(QLabel(tr("Proyectos y ejemplos en:\n{documents_root}", documents_root=documents_root())))
+        where = QLabel(tr("Proyectos y ejemplos en:\n{documents_root}", documents_root=breakable(str(documents_root()))))
+        where.setWordWrap(True)
+        side.addWidget(where)
         layout.addLayout(side, 1)
 
         lists = QVBoxLayout()
         lists.addWidget(QLabel(tr("<b>Recientes</b>")))
-        self.recent = QListWidget()
+        self.recent = description_list()
         for path in recent_projects():
             item = QListWidgetItem(f"{Path(path).stem}\n{Path(path).parent}")
             item.setData(Qt.ItemDataRole.UserRole, path)
@@ -121,7 +147,7 @@ class StartDialog(QDialog):
         lists.addWidget(self.recent, 1)
 
         lists.addWidget(QLabel(tr("<b>Ejemplos</b> · se copian a Documentos para que puedas modificarlos")))
-        self.examples = QListWidget()
+        self.examples = description_list()
         for folder, name, description in EXAMPLES:
             if is_project(examples_root() / folder):
                 item = QListWidgetItem(f"{name}\n{description}")
