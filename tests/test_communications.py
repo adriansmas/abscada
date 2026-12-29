@@ -91,9 +91,9 @@ def test_a_connection_that_gives_nothing_of_use_does_not_look_normal(station, mo
     (dict(connected=True, without_data_ms=60_000, connected_ms=1_000), 2, False),       # just connected again
     (dict(connected=True, without_data_ms=60_000, connected_ms=60_000), 1, False),      # some of them are good
     (dict(connected=True, without_data_ms=60_000, connected_ms=60_000), 2, True),
-    (dict(connected=True, without_data_ms=0, connected_ms=60_000), 2, True)])           # all of them old
+    (dict(connected=True, silent=True, without_data_ms=100, connected_ms=60_000), 2, True)])   # all of them old
 def test_when_a_connection_is_mute(values, invalid, expected):
-    assert is_mute(values, invalid, 2) is expected
+    assert is_mute(dict(dict(silent=False), **values), invalid, 2) is expected
 
 
 def test_signals_window_from_the_keyboard_with_causes_search_and_csv(station, monkeypatch, tmp_path):
@@ -160,15 +160,35 @@ def test_connections_page_explains_itself(station):
 
 
 def test_assessment_says_what_to_look_at():
-    good = dict(connected=True, without_data_ms=0, connected_ms=60_000, poll_ms=250, period_p95_ms=260, cycle_p95_ms=40)
+    good = dict(connected=True, silent=False, without_data_ms=0, connected_ms=60_000, poll_ms=250, period_p95_ms=260, cycle_p95_ms=40)
     assert assessment(good, 0, 10) == (False, "Funciona con normalidad.")
     assert "Sube el periodo" in assessment(dict(good, period_p95_ms=900, cycle_p95_ms=880), 0, 10)[1]
     assert "ordenador" in assessment(dict(good, period_p95_ms=900), 0, 10)[1]
     assert "algunas" in assessment(good, 3, 10)[1]
-    assert "dejado de contestar" in assessment(good, 10, 10)[1]
+    assert "dejado de contestar" in assessment(dict(good, silent=True, without_data_ms=6_000), 10, 10)[1]
     assert "ningún dato válido" in assessment(dict(good, without_data_ms=60_000), 10, 10)[1]
     assert assessment(dict(good, without_data_ms=300, connected_ms=300), 10, 10)[0] is False
     assert [duration(s) for s in (0.25, 12.4, 600, 9000, 200_000)] == ["250 ms", "12 s", "10 min", "2 h 30 min", "2 días 7 h"]
+
+
+def test_the_state_of_the_own_opcua_server_is_seen(station, monkeypatch):
+    from types import SimpleNamespace
+    device, window, tick = station
+    window.start(); window.timer.stop()
+    window.open_communications("connections")
+    diagnosis = window.communications
+    assert diagnosis.server.isHidden()                # this project has none
+    server = SimpleNamespace(error="", restarts=0, config=dict(port=4841))
+    monkeypatch.setattr(window.runtime, "opcua", server)
+    diagnosis.refresh()
+    assert "funciona en el puerto 4841" in diagnosis.server.text() and "vuelto" not in diagnosis.server.text()
+    server.error = "Servidor OPC UA parado; se reintenta solo: cable"
+    tick(); diagnosis.refresh()
+    assert diagnosis.server.text() == server.error == window.conditions_label.text() and "c0392b" in diagnosis.server.styleSheet()
+    server.error, server.restarts = "", 1
+    tick(); diagnosis.refresh()
+    assert "1 vez" in diagnosis.server.text() and window.conditions_label.isHidden()
+    monkeypatch.undo()
 
 
 def test_diagnosis_speaks_the_language_of_the_station(station):
@@ -254,19 +274,23 @@ def silent(station, monkeypatch):
     worker = window.runtime._workers["PLC"]
     window.start(); window.timer.stop()
     def refresh():
-        window.next_old = 0.0
+        window.next_band = 0.0
         window.refresh()
+        QApplication.processEvents()   # the band takes room from the screen: laid out in every look
     pump_until(lambda: (refresh(), window.samples["Level"].quality == "good")[1])
+    refresh()
     def go_silent():
         device.hold("read")
         assert device.inside["read"].wait(10)
         worker.stale_after = 0.05
+        window.runtime._watch.wake.set()
         pump_until(lambda: window.runtime.reading("Level")["cause"] == "stale")
         refresh()
     def answer():
         worker.stale_after = 60
         device.go("read")
         pump_until(lambda: (refresh(), window.samples["Level"].quality == "good")[1])
+        refresh()
     return device, window, go_silent, answer
 
 
@@ -277,20 +301,18 @@ def test_an_old_value_does_not_look_normal_on_the_screen(silent):
         return window.view.grab(window.view.mapFromScene(item.sceneBoundingRect()).boundingRect()).toImage()
     before = painted(text), painted(gauge)
     go_silent()
-    assert window.runtime.sample("Level").quality == "good"         # nobody has changed it
     assert window.samples["Level"].quality == "uncertain" and "Sin lecturas" in window.samples["Level"].error
     assert "Incierta" in text.toolTip()
     after = painted(text), painted(gauge)
     assert before[0] != after[0] and before[1] != after[1]
-    # Nothing is worked out from it, and the pop-ups show the same.
+    # Nothing is worked out from it.
     assert "Sin lecturas" in window.runtime.value_problem("Level")
-    assert window.runtime.current(["Level", "Normal"])[0].quality == "uncertain"
     answer()                                                         # with the same value
     assert "Incierta" not in text.toolTip() and window.runtime.value_problem("Level") == ""
     assert (painted(text), painted(gauge)) == before
 
 
-def test_a_live_trend_stops_at_the_last_reading_and_goes_on_alone(silent):
+def test_a_live_trend_stops_when_the_value_gets_old_and_goes_on_alone(silent):
     from abscada.viewers import TrendViewer
     device, window, go_silent, answer = silent
     config = dict(title="N", window_seconds=60, axes=[dict(id="a", title="N", side="left", auto=True, min=0, max=1, visible=True)],
@@ -304,18 +326,18 @@ def test_a_live_trend_stops_at_the_last_reading_and_goes_on_alone(silent):
     try:
         assert not draw().invalid
         go_silent()
-        last = window.runtime.reading("Level")["last_good"]
+        since_old = window.runtime.sample("Level").timestamp
         curve = draw()
-        assert curve.segments[-1][-1][0] == pytest.approx(last, abs=0.01)
+        assert curve.segments[-1][-1][0] == pytest.approx(since_old, abs=0.001)
         (since, until), = curve.invalid
-        assert since == pytest.approx(last, abs=0.01) and until == pytest.approx(viewer.range[1], abs=0.01)
+        assert since == pytest.approx(since_old, abs=0.001) and until == pytest.approx(viewer.range[1], abs=0.01)
         viewer.cursor(until)
-        assert "Dato antiguo" in viewer.readout.text()
+        assert "Incierta" in viewer.readout.text()
         assert len(draw().invalid) == 1                             # noted once, not at every look
         answer()
         curve = draw()
         assert len(curve.segments) == 2 and curve.segments[1][-1][1] == 10 and len(curve.invalid) == 1
-        assert curve.segments[1][0][0] > last and "stale" in [row["quality"] for row in viewer.data["Level"]]
+        assert curve.segments[1][0][0] > since_old and "uncertain" in [row["quality"] for row in viewer.data["Level"]]
     finally:
         viewer.close()
 
@@ -332,26 +354,17 @@ def test_the_alarm_list_and_the_forcing_page_do_not_take_an_old_value_as_good(si
     page.resize(900, 400); page.show(); page.rebuild()
     row = next(r for r in range(page.table.rowCount()) if page.table.item(r, NAME).text() == "Level")
     def seen():
-        alarms.next_old = 0.0
         alarms.poll(); page.update_values()
         return alarms.quality(dict(tag="Level")), page.table.item(row, CURRENT).text(), "Sin lecturas" in page.table.item(row, STATE).text()
     try:
         assert seen() == ("good", "10", False)
         go_silent()
-        assert seen() == ("stale", "—", True)
+        assert seen() == ("uncertain", "—", True)
         answer()
         assert seen() == ("good", "10", False)
     finally:
         studio.runtime_window = None   # it belongs to the other window
         alarms.close(); studio.close()
-
-
-def test_what_is_recorded_of_a_silent_device_is_not_good(silent):
-    device, window, go_silent, answer = silent
-    read = window.runtime.operations.recorder.read
-    assert read(["Level"])[0].quality == "good"
-    go_silent()
-    assert read(["Level"])[0].quality == "uncertain"
 
 
 def test_an_expired_session_releases_what_a_popup_holds(operational_project, monkeypatch):

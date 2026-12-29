@@ -56,8 +56,7 @@ def is_mute(values, invalid, total):
     working. Just connected, it has MUTE_SECONDS to finish its first reading."""
     if not values["connected"] or not total or invalid < total:
         return False
-    # Without_data 0 and nothing valid: its last answers were good, and too long ago.
-    return not values["without_data_ms"] or min(values["without_data_ms"], values["connected_ms"]) >= MUTE_SECONDS * 1000
+    return values["silent"] or min(values["without_data_ms"], values["connected_ms"]) >= MUTE_SECONDS * 1000
 
 
 def assessment(values, invalid, total):
@@ -69,7 +68,7 @@ def assessment(values, invalid, total):
     if invalid == total:
         if not is_mute(values, invalid, total):
             return False, tr("Acaba de conectar y todavía no ha terminado la primera lectura.")
-        if not values["without_data_ms"]:
+        if values["silent"]:
             return True, tr("El equipo ha dejado de contestar sin cerrar la conexión: los valores son los últimos que dio.")
         return True, tr("El equipo acepta la conexión, pero no da ningún dato válido. Mira la causa de sus señales: suelen ser las direcciones, el número de esclavo o los permisos de acceso del equipo.")
     said = []
@@ -194,7 +193,12 @@ class CommunicationsWindow(QWidget):
         self.connections_table = self.table(self.connections, (100, 115, 130, 0), 3)
         self.connections_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.connections_table.selectionModel().selectionChanged.connect(self.show_detail)
-        layout.addWidget(self.connections_table, 5)
+        left = QVBoxLayout(); layout.addLayout(left, 5)
+        left.addWidget(self.connections_table, 1)
+        # What this station serves to others, which is not a connection to an equipment.
+        self.server = QLabel(); self.server.setWordWrap(True); self.server.hide()
+        self.server.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        left.addWidget(self.server)
         detail = QWidget(); form = QFormLayout(detail)
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.advice = QLabel(); self.advice.setWordWrap(True); form.addRow(self.advice)
@@ -252,6 +256,7 @@ class CommunicationsWindow(QWidget):
             if not self.connections_table.selectionModel().hasSelection() and self.connections.rows:
                 self.connections_table.selectRow(0)
             self.show_detail()
+            self.show_server()
         # With ten thousand signals it takes longer: never more than a twentieth of the interface.
         self.next_refresh = began + max(REFRESH_SECONDS, 20 * (time.monotonic() - began))
 
@@ -304,6 +309,21 @@ class CommunicationsWindow(QWidget):
         csv_export(self, rows, ["variable", "connection", "address", "cause", "detail", "last_good", "age_s"], "senales.csv")
 
     # -- connections -------------------------------------------------------
+    def show_server(self):
+        """The OPC UA server of abSCADA, if the project has one."""
+        server = self.runtime.opcua
+        self.server.setVisible(server is not None)
+        if server is None:
+            return
+        text, restarts = server.error, server.restarts
+        if not text:
+            text = tr("Servidor OPC UA de abSCADA: funciona en el puerto {port}.", port=server.config.get("port", 4840))
+        if restarts:
+            text += " " + (tr("Ha vuelto a arrancar 1 vez tras un fallo.") if restarts == 1 else
+                           tr("Ha vuelto a arrancar {count} veces tras un fallo.", count=restarts))
+        self.server.setText(text)
+        self.server.setStyleSheet("font-weight: 600; color: #c0392b;" if server.error else "")
+
     def show_detail(self, *args):
         chosen = self.connections_table.selectionModel().selectedRows()
         if not chosen:

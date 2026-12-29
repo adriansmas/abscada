@@ -62,11 +62,9 @@ class _File:
 
 
 class Recorder:
-    def __init__(self, project, store, audit, read=None):
-        """``audit(action, target, detail=...)`` leaves a line in the audit trail. ``read(names)``
-        gives the present samples; by default, those of the store as they are."""
+    def __init__(self, project, store, audit):
+        """``audit(action, target, detail=...)`` leaves a line in the audit trail."""
         self.project, self.store, self.audit = project, store, audit
-        self.read = read or store.select
         self.configs = [f for f in recording.files(project) if f["variables"]]
         self.files, self.thread, self.stopping = [], None, Event()
 
@@ -111,7 +109,7 @@ class Recorder:
         if file.previous is not None and abs((wall - file.last_at) - (started - file.last_start)) > file.period:
             file.previous = None   # the clock of the computer was changed: its times do not follow on
         try:
-            refused = file.archive.write(list(zip(file.names, self.read(file.names))), wall, file.previous)
+            refused = file.archive.write(list(zip(file.names, self.store.select(file.names))), wall, file.previous)
             self._note(file, refused)
         except Exception as exc:   # whatever it is, the other files and the next periods go on
             file.miss(1, started, str(exc))

@@ -73,7 +73,6 @@ class TrendViewer(Viewer):
         if runtime:
             self.feed = runtime.subscribe(self.tags)
             self.destroyed.connect(self.feed.close)
-        self.old = set()             # variables whose good value has not been read again for too long
         self.lost = 0                # changes that did not fit since the trend was opened
         self.data, self.range = {}, None
         self.future, self.export_future, self.generation = None, None, 0
@@ -285,24 +284,6 @@ class TrendViewer(Viewer):
         for index, (_, name, sample) in enumerate(read.items):
             self.live_rows[name].add(name, sample, read.gap is not None and index >= read.gap)
             self.changed = True
-        for tag in self.tags:
-            self.take_age(tag)
-
-    def take_age(self, tag):
-        """A device that goes silent changes nothing, so nobody tells: its last value is good only
-        until it was last read. When it answers again with the same value, nobody tells either."""
-        reading = self.runtime.reading(tag)
-        rows = self.live_rows[tag]
-        if reading["cause"] == "stale":
-            if tag not in self.old:
-                self.old.add(tag)
-                rows.add(tag, self.runtime.sample(tag)._replace(quality="stale", timestamp=reading["last_good"]), False)
-                self.changed = True
-        elif tag in self.old:
-            self.old.discard(tag)
-            if rows.rows[-1]["quality"] == "stale" and reading["quality"] == "good":
-                rows.add(tag, self.runtime.sample(tag)._replace(timestamp=reading["last_good"] or time.time()), False)
-                self.changed = True
 
     def finish_query(self):
         if self.future is None or not self.future.done():

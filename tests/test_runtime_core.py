@@ -449,6 +449,7 @@ def test_an_order_belongs_to_the_session_that_admitted_it(plc):
     worker = runtime._workers["PLC"]
     worker.closed, worker.connected, worker.session, worker.adapter = False, True, 1, device
     worker.group_of[0] = 0      # it has been read
+    worker.heard_at = time.monotonic()
     order = worker.admit("Level", 95)
     release = worker.admit("Level", 0, release=True)
     worker.session = 2       # reconnected and read again before serving the queue
@@ -670,7 +671,6 @@ def test_each_invalid_variable_tells_its_cause_and_a_connection_without_data_sin
 
 def test_a_blocked_controller_shows_as_old_readings(plc):
     device, runtime = plc
-    runtime._workers["PLC"].stale_after = 0.05
     device.hold("connect")
     runtime.start()
     assert runtime.invalid_names() == {"PLC": ["Level", "Normal"]}
@@ -680,9 +680,11 @@ def test_a_blocked_controller_shows_as_old_readings(plc):
     wait_for(lambda: runtime.accepts_writes("Normal"))
     device.hold("read")
     assert device.inside["read"].wait(10)
+    runtime._workers["PLC"].stale_after = 0.05
+    runtime._watch.wake.set()
     wait_for(lambda: len(runtime.invalid_names()["PLC"]) == 2)
     row = runtime.reading("Level")
-    assert row["cause"] == "stale" and row["quality"] == "good" and "Sin lecturas" in row["reason"]
+    assert row["cause"] == "stale" and row["quality"] == "uncertain" and "Sin lecturas" in row["reason"]
     assert runtime.diagnostics()["PLC"]["age_ms"] >= 50
     device.go("read")
 
@@ -791,9 +793,10 @@ def test_a_variable_missing_from_an_answer_keeps_everything_it_had(grouped):
     assert runtime.sample("Normal") is sample and sample.quality == "good" and sample.value == 20
     assert runtime.reading("Normal")["last_good"] == pytest.approx(read["last_good"], abs=0.02)
     assert runtime.reading("Level")["last_good"] > read["last_good"]
-    runtime._workers["PLC"].stale_after = 0
-    cycles(runtime)
-    assert runtime.reading("Normal")["cause"] == "stale"
+    runtime._workers["PLC"].stale_after = 0.05
+    runtime._watch.wake.set()
+    wait_for(lambda: runtime.reading("Normal")["cause"] == "stale")
+    runtime._workers["PLC"].stale_after = 60
     device.answers[1] = {0: 11, 1: 20}
     wait_for(lambda: runtime.reading("Normal")["last_good"] > read["last_good"] + 0.05)
 

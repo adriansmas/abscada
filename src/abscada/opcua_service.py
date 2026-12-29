@@ -60,7 +60,9 @@ class Publisher:
         if sample.quality == "bad":
             code = ua.StatusCodes.BadCommunicationError
         elif sample.quality != "good":
-            if sample.error:
+            if tag.get("binding") and self.runtime.reading(name)["cause"] == "stale":
+                code = ua.StatusCodes.UncertainLastUsableValue   # the device has gone silent
+            elif sample.error:
                 code = ua.StatusCodes.Uncertain
             elif tag.get("binding"):
                 code = ua.StatusCodes.BadWaitingForInitialData   # nothing read from the device yet

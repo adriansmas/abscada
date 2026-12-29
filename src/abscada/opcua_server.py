@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
+import time
 from .i18n import tr
 
 log = logging.getLogger("abscada.opcua_server")
@@ -24,6 +25,9 @@ log = logging.getLogger("abscada.opcua_server")
 SECURITY = ("Basic256Sha256_SignAndEncrypt", "Aes256_Sha256_RsaPss_SignAndEncrypt",
             "Aes128_Sha256_RsaOaep_SignAndEncrypt", "Basic256Sha256_Sign", "None")
 UPDATE_SECONDS = 0.2
+# A server that breaks down starts again after 2, 4, 8... and then every 60 s. Once it has served
+# for longer than that, the next breakdown begins to count from the start.
+RETRY_FIRST, RETRY_MAX = 2, 60
 
 
 def default_server():
@@ -56,7 +60,9 @@ class OpcUaServer:
         self.loop = None
         self.ready = threading.Event()
         self.stopping = None
-        self.error = ""
+        self.error = ""       # why it is not serving; "" while it is
+        self.restarts = 0     # times it has got going again after a breakdown
+        self.serving_since = None
         self.namespace = None
         self.nodes = {}       # tag -> NodeId
 
@@ -79,22 +85,49 @@ class OpcUaServer:
     def _thread(self):
         self.loop = asyncio.new_event_loop()
         try:
-            self.loop.run_until_complete(self._main())
-        except Exception as exc:
-            self.error = tr("Servidor OPC UA: {exc}", exc=exc)
-            if self.ready.is_set():   # it was serving: nobody is waiting for the error
-                log.exception("OPC UA server stopped")
-                self.runtime.audit("opcua_server_failed", endpoint(self.config), detail=str(exc))
+            self.loop.run_until_complete(self._serve())
         finally:
             self.ready.set()
             self.loop.close()
+
+    async def _serve(self):
+        """Serve until ``stop``. If the first start fails, ``start`` tells whoever asked for it;
+        after that nobody is waiting: it is noted and tried again until it works."""
+        self.stopping = asyncio.Event()
+        delay, audited = 0, None
+        while not self.stopping.is_set():
+            self.serving_since = None
+            try:
+                await self._main()
+                return
+            except Exception as exc:
+                if not self.ready.is_set():
+                    self.error = tr("Servidor OPC UA: {exc}", exc=exc)
+                    return
+                reason = str(exc) or type(exc).__name__
+                self.error = tr("Servidor OPC UA parado; se reintenta solo: {reason}", reason=reason)
+                if self.serving_since is not None and time.monotonic() - self.serving_since > RETRY_MAX:
+                    delay, audited = 0, None
+                delay = min(2 * delay, RETRY_MAX) if delay else RETRY_FIRST
+                log.error("OPC UA server stopped: %s; next attempt in %s s", reason, delay, exc_info=exc if reason != audited else None)
+                if reason != audited:   # one line per reason, not per attempt
+                    self.runtime.audit("opcua_server_failed", endpoint(self.config), detail=reason)
+                    audited = reason
+            # Nothing of the attempt that failed goes on beside the next one.
+            left = asyncio.all_tasks() - {asyncio.current_task()}
+            for task in left:
+                task.cancel()
+            await asyncio.gather(*left, return_exceptions=True)
+            try:
+                await asyncio.wait_for(self.stopping.wait(), delay)
+            except asyncio.TimeoutError:
+                pass
 
     async def _main(self):
         from asyncua import Server, ua
         from . import pki
         from .opcua_service import Accounts, CommandServer, Orders, Publisher, Services
 
-        self.stopping = asyncio.Event()
         project = self.runtime.project
         internal = CommandServer(user_manager=Accounts(self.login, self.config.get("allow_anonymous", False)))
         server = Server(iserver=internal)
@@ -133,6 +166,9 @@ class OpcUaServer:
         await publisher.publish_changes()   # before listening: the first client already sees it
         async with server:
             self.runtime.audit("opcua_server_start", endpoint(self.config))
+            self.serving_since = time.monotonic()
+            self.restarts += self.ready.is_set()
+            self.error = ""
             self.ready.set()
             while not self.stopping.is_set():
                 await publisher.publish_changes()

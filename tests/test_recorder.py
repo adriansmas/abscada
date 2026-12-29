@@ -122,8 +122,8 @@ def test_retention_also_covers_retired_files_and_leaves_unknown_folders(operatio
     runtime = Runtime(project)
     runtime.start()
     try:
-        wait_for(lambda: not folders["empty"].exists())
-        assert len(list(folders["retired"].glob("*.sqlite3"))) == 1
+        # One pass clears the files one after another, in no particular order.
+        wait_for(lambda: not folders["empty"].exists() and len(list(folders["retired"].glob("*.sqlite3"))) == 1)
         assert len(list(folders["foreign"].glob("*.sqlite3"))) == 2   # not known to be ours
     finally:
         runtime.stop()
