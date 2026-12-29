@@ -240,6 +240,7 @@ class RecordsPage(QWidget):
         self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setAlternatingRowColors(True)
+        self.table.horizontalHeader().setSortIndicator(-1, Qt.SortOrder.AscendingOrder)   # as they are in the project
         self.table.setSortingEnabled(True)
         self.table.verticalHeader().hide()
         self.table.cellDoubleClicked.connect(lambda r, c: self.edit_selected())
@@ -596,7 +597,7 @@ class OperationalEngineering:
             def add():
                 for tag in chosen:
                     colors = [curve.get("color") for curve in draft["curves"]]
-                    draft["curves"].append(dict(id="curve_"+uuid.uuid4().hex[:6], tag=tag, axis=target, color=min(CURVE_COLORS, key=colors.count),
+                    draft["curves"].append(dict(id=free_name("curve", {curve["id"] for curve in draft["curves"]}), tag=tag, axis=target, color=min(CURVE_COLORS, key=colors.count),
                                                 width=2, visible=True))
             holder.mutate(add)
         axes = RecordsPage(holder, lambda: draft["axes"], lambda rows: draft.__setitem__("axes", rows),

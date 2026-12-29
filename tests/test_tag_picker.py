@@ -61,7 +61,7 @@ def checked(failures):
 
 
 def press(dialog, button=Save):
-    QTest.mouseClick(dialog.findChildren(QDialogButtonBox)[-1].button(button), Left)
+    QTest.mouseClick(dialog.findChild(QDialogButtonBox, options=Qt.FindChildOption.FindDirectChildrenOnly).button(button), Left)
 
 
 def write(dialog, name, text):
@@ -127,8 +127,7 @@ def test_a_folder_is_not_a_choice_when_choosing_one(studio):
 
 def test_ten_thousand_variables_are_filtered_and_marked(studio):
     variables = [dict(name=f"V{i}", type="float", initial=0.0, folder=f"F{i % 50}") for i in range(10_000)]
-    studio.project.variables.extend(variables)
-    studio.history.reset(studio.project); studio.index.refresh() if hasattr(studio.index, "refresh") else None
+    studio.change(lambda: studio.project.variables.extend(variables))
     times = {}
     def measure(name, action):
         start = time.perf_counter(); result = action(); QApplication.processEvents(); times[name] = round(time.perf_counter() - start, 3)
@@ -175,7 +174,7 @@ def test_the_error_of_an_alarm_points_at_its_field(studio):
     def alarm(dialog):
         write(dialog, "field_message", "Alta"); tag = write(dialog, "field_tag", "Nivle"); press(dialog)
         assert dialog.isVisible() and "«Nivle»" in dialog.validation_error.text() and "categoría" not in dialog.validation_error.text()
-        assert "border" in tag.styleSheet() and tag.hasFocus()
+        assert "border" in tag.styleSheet() and dialog.focusWidget() is tag
         write(dialog, "field_tag", "Nivel"); press(dialog)
         assert not dialog.isVisible()
     failures = modal(alarm)
@@ -197,14 +196,14 @@ def test_conditions_follow_the_type_of_the_variable(studio):
 
 
 def test_widths_of_the_alarm_list_are_remembered(studio):
-    def fill():
+    def fill(studio):
         studio.project.alarms["categories"].append(dict(id="c", name="C", color="#d74c4c"))
         studio.project.alarms["items"].append(dict(id="a", tag="Nivel", category="c", message="Un mensaje largo " * 10, condition="high", threshold=1))
-    studio.change(fill); studio.navigate("alarms"); QApplication.processEvents()
+    studio.change(lambda: fill(studio)); studio.navigate("alarms"); QApplication.processEvents()
     table = studio.operational_editor.alarm_definitions.table
     assert table.columnWidth(1) >= 240 and table.columnWidth(1) == max(table.columnWidth(i) for i in range(table.columnCount()))
     table.horizontalHeader().resizeSection(2, 333)
-    other = Window(Project.load(studio.project.root)); other.change(fill)
+    other = Window(Project.load(studio.project.root)); other.change(lambda: fill(other)); other.navigate("alarms")
     assert other.operational_editor.alarm_definitions.table.columnWidth(2) == 333
     other.dirty = False; other.close()
     QSettings("abSCADA", "Studio").remove("columns/alarms")
