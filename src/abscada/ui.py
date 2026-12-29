@@ -343,6 +343,22 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         self.error(tr("{reason}\n\nAl cerrar este aviso se abre: {place}", reason=exc, place=title))
         go()
 
+    def refused(self, exc):
+        """A change was refused. If what stops it is in a screen or an object, the user can go there."""
+        from .problem_places import place_of
+        place = place_of(self, exc) if "/" in getattr(exc, "document", "") else None
+        if place is None:
+            self.error(exc)
+            return
+        title, go = place
+        self.log.appendPlainText(str(exc))
+        box = QMessageBox(QMessageBox.Icon.Warning, tr("Revisar configuración"), str(exc), QMessageBox.StandardButton.Close, self)
+        box.button(QMessageBox.StandardButton.Close).setText(tr("Cerrar"))
+        there = box.addButton(tr("Ir a {place}", place=title), QMessageBox.ButtonRole.AcceptRole)
+        box.exec()
+        if box.clickedButton() is there:
+            go()
+
     def active_rail(self):
         from .studio_shell import RAIL_OF
         return RAIL_OF.get(self.active_section, self.active_section)
@@ -890,6 +906,8 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         if not changed or changed & self.SCENE_VIEWS:
             self.render_scene(selected_ids)
         else:
+            if "alarms" in changed:
+                self.scene.update()        # the bands of the gauges follow the thresholds
             self.show_properties()
 
     def navigation_signature(self):

@@ -73,7 +73,7 @@ def test_bands_follow_the_threshold_of_the_alarms(tmp_path):
 
 @pytest.mark.parametrize("element, alarm, message", [
     (None, dict(threshold=60), "umbral de alarma"),
-    (None, dict(condition="low"), "misma variable"),
+    (None, dict(condition="low"), "variable del indicador"),
     (gauge(limits=dict(alarm="otra")), {}, "«otra», que no existe"),
     (gauge(limits=dict(alarm="alto"), alarm=3), {}, "no las dos"),
     (gauge(limits=dict(low="alto")), {}, "limits"),
@@ -134,4 +134,40 @@ def test_a_limit_is_linked_to_an_alarm_and_released_in_the_panel(tmp_path):
     assert not panel["alarm"].isVisible() and panel["warning"].isVisible()
     choose("alarm_from", "")
     assert "limits" not in element() and element()["alarm"] == 85 and panel["alarm"].text() == "85"
+    window.dirty = False; window.close()
+
+
+@pytest.mark.parametrize("style", sorted(gauges.STYLES))
+def test_a_linked_band_is_drawn_again_when_the_threshold_changes(tmp_path, style):
+    """The face is recorded once: another threshold needs another face, in Studio and in Runtime."""
+    from PySide6.QtCore import QEvent, QObject
+    from PySide6.QtWidgets import QApplication
+    from abscada.ui import Window
+    app = QApplication.instance() or QApplication([])
+    project = linked(tmp_path, gauge(gauge_style=style, limits=dict(alarm="alto"))); project.save()
+    window = Window(Project.load(project.root))
+    window.show(); window.navigate("screens"); app.processEvents()
+    class Paints(QObject):
+        count = 0
+        def eventFilter(self, watched, event):
+            self.count += event.type() == QEvent.Type.Paint
+            return False
+    paints = Paints(); window.view.viewport().installEventFilter(paints)
+    picture = lambda view: view.grab().toImage()
+    before = picture(window.view)
+    window.mutate(lambda: window.project.alarms["items"][1].update(threshold=30)); app.processEvents()
+    assert picture(window.view) != before
+    paints.count = 0
+    window.undo(); app.processEvents()
+    assert paints.count                      # without leaving the drawing
+    assert picture(window.view) == before
+    window.save_project()
+    def in_operation():
+        window.start_runtime(); app.processEvents()
+        image = picture(window.runtime_window.view)
+        window.stop_runtime(); app.processEvents()
+        return image
+    before = in_operation()
+    window.mutate(lambda: window.project.alarms["items"][1].update(threshold=30)); window.save_project()
+    assert in_operation() != before
     window.dirty = False; window.close()

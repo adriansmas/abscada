@@ -12,9 +12,10 @@ from . import recording
 from .dialogs import EditorDialog
 from .i18n import tr
 from .project_languages import default_language, localized, resolve
-from .tag_picker import TagField, TagPicker, TagPickerDialog
+from .tag_picker import TagField, TagPicker, TagPickerDialog, of_kinds
 from .validation import RuleError
 
+NUMERIC = {"int", "float", "bool"}      # what a curve can draw
 # Colours for curves added together, told apart on a white background.
 CURVE_COLORS = ("#147d75", "#c0392b", "#2f6fb5", "#d98200", "#7a4fa3", "#5b8c2a", "#b03a78", "#4d5d6c")
 
@@ -98,6 +99,7 @@ class RecordDialog(EditorDialog):
         self.setWindowTitle(title)
         self.resize(520, 300)
         self.fields, self.required = {}, {}
+        self.studio, self.go = parent if hasattr(parent, "open_document") else None, None
         layout = QVBoxLayout(self)
         form = QFormLayout()
         data = data or {}
@@ -121,6 +123,8 @@ class RecordDialog(EditorDialog):
         for key in self.required:
             edited(self.fields[key]).connect(self.show_missing)
         self.show_missing()
+        self.place = QPushButton(); self.place.setObjectName("goToProblem"); self.place.setAutoDefault(False); self.place.hide()
+        self.place.clicked.connect(self.leave); layout.addWidget(self.place)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         buttons.button(QDialogButtonBox.StandardButton.Save).setText(tr("Aceptar"))
         buttons.accepted.connect(self.accept); buttons.rejected.connect(self.reject)
@@ -134,6 +138,7 @@ class RecordDialog(EditorDialog):
     def accept(self):
         for widget in self.fields.values():
             marked(widget, False)
+        self.place.hide()
         super().accept()
 
     def refuse(self, exc):
@@ -142,7 +147,22 @@ class RecordDialog(EditorDialog):
         if widget is not None:
             marked(widget, True)
             exc.field = widget
+        self.show_place(exc)
         raise exc
+
+    def show_place(self, exc):
+        """The reason is in a screen: a button to go there, without what is written here."""
+        from .problem_places import place_of
+        self.place.setVisible(False)
+        place = place_of(self.studio, exc) if self.studio and "/" in getattr(exc, "document", "") else None
+        if place:
+            title, self.go = place
+            self.place.setText(tr("Ir a {place} (sin guardar estos cambios)", place=title)); self.place.setVisible(True)
+
+    def leave(self):
+        go = self.go
+        self.reject()
+        QTimer.singleShot(0, self.studio, go)       # once whoever opened the dialog has finished
 
     def data(self):
         return {key: widget.translated_value() if hasattr(widget, 'translated_value') else value(widget) for key, widget in self.fields.items()}
@@ -207,7 +227,7 @@ class ColumnWidths(QObject):
 class RecordsPage(QWidget):
     """The list of the records of a collection, with its form.
 
-    ``host`` has the project and ``change`` and ``mutate``, as Studio. ``columns``: (key, title) or
+    ``host`` has the project, ``change`` and ``refused``, as Studio. ``columns``: (key, title) or
     (key, title, function of the record). ``name`` identifies the list in the preferences and
     ``main`` is the column with most room, the second one if it is not said. ``add`` replaces the
     empty form of «+ Añadir»; ``store_more(dialog, data)`` writes something else with the record."""
@@ -333,7 +353,10 @@ class RecordsPage(QWidget):
     def delete(self):
         selected = self.selected()
         if selected:
-            self.host.mutate(lambda: self.setter([r for r in self.getter() if r[self.identity] != selected[self.identity]]))
+            try:
+                self.host.change(lambda: self.setter([r for r in self.getter() if r[self.identity] != selected[self.identity]]))
+            except ValueError as exc:
+                self.host.refused(exc)
 
 
 def free_name(base, used):
@@ -567,13 +590,7 @@ class OperationalEngineering:
                     draft.clear(); draft.update(before)
                     raise
                 axes.refresh(); curves.refresh()
-            def mutate(inner, callback):
-                try:
-                    inner.change(callback)
-                    return True
-                except ValueError as exc:
-                    studio.error(exc)
-                    return False
+            refused = staticmethod(studio.error)
         holder = DraftHost()
         def axis_choices():
             return [(a["id"], resolve(a.get('title', a['id']), studio.editing_language, default_language(studio.project))) for a in draft["axes"]]
@@ -589,8 +606,8 @@ class OperationalEngineering:
             for identifier, axis_title in axis_choices():
                 axis.addItem(axis_title, identifier)
             line.addWidget(QLabel(tr("Eje de las curvas nuevas"))); line.addWidget(axis); line.addStretch()
-            chooser = TagPickerDialog(studio, tr("Añadir curvas"), dialog, row, kinds={"int", "float", "bool"},
-                                      excluded={curve["tag"] for curve in draft["curves"]}, note=live_only)
+            chooser = TagPickerDialog(studio, tr("Añadir curvas"), dialog, row, note=live_only,
+                                      options=of_kinds(studio, NUMERIC, {curve["tag"] for curve in draft["curves"]}))
             if chooser.exec() != EditorDialog.DialogCode.Accepted:
                 return
             chosen, target = chooser.picker.chosen(), axis.currentData()
@@ -599,14 +616,14 @@ class OperationalEngineering:
                     colors = [curve.get("color") for curve in draft["curves"]]
                     draft["curves"].append(dict(id=free_name("curve", {curve["id"] for curve in draft["curves"]}), tag=tag, axis=target, color=min(CURVE_COLORS, key=colors.count),
                                                 width=2, visible=True))
-            holder.mutate(add)
+            holder.change(add)       # with those offered it is always valid
         axes = RecordsPage(holder, lambda: draft["axes"], lambda rows: draft.__setitem__("axes", rows),
             [("id", "ID"), ("title", tr("Título")), ("side", tr("Lado")), ("auto", tr("Auto")), ("min", tr("Mínimo")), ("max", tr("Máximo")), ("visible", tr("Visible"))],
             lambda: [text("id", "ID"), text("title", tr("Título")), choice("side", tr("Lado"), [("left", tr("Izquierda")), ("right", tr("Derecha"))], "left"),
                 boolean("auto", tr("Escala automática")), numeric("min", tr("Mínimo")), numeric("max", tr("Máximo"), 100), boolean("visible", tr("Visible"))], tr("Eje"), name="axes", required=("id", "title"))
         curves = RecordsPage(holder, lambda: draft["curves"], lambda rows: draft.__setitem__("curves", rows),
             [("id", "ID"), ("tag", tr("Variable")), ("recorded", tr("Histórico"), recorded), ("axis", tr("Eje")), ("color", tr("Color")), ("width", tr("Grosor")), ("visible", tr("Visible"))],
-            lambda: [text("id", "ID"), custom("tag", tr("Variable"), lambda value: TagField(studio, value, {"int", "float", "bool"})),
+            lambda: [text("id", "ID"), custom("tag", tr("Variable"), lambda value: TagField(studio, value, lambda: of_kinds(studio, NUMERIC))),
                 choice("axis", tr("Eje"), axis_choices()), color_field(),
                 numeric("width", tr("Grosor"), 2), boolean("visible", tr("Visible"))], tr("Curva"), name="curves", required=("tag",), add=add_curves)
         tabs.addTab(axes, tr("Ejes")); tabs.addTab(curves, tr("Curvas"))

@@ -10,7 +10,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QComboBox, QDialogButtonBox, QLabel, QLineEdit, QMessageBox, QPushButton
 
 from abscada.project import Project
-from abscada.tag_picker import LINKED, LOCAL, RECORDED, TagPicker, TagPickerDialog
+from abscada.tag_picker import LINKED, LOCAL, RECORDED, TagLine, TagPicker, TagPickerDialog, of_kinds
 from abscada.ui import Window
 
 Key, Left, Save = Qt.Key, Qt.MouseButton.LeftButton, QDialogButtonBox.StandardButton.Save
@@ -88,7 +88,7 @@ def test_filters_and_search_combine(studio):
 
 
 def test_marking_a_folder_or_a_structure_marks_what_is_seen(studio):
-    picker = TagPicker(studio, kinds={"int", "float", "bool"}); picker.show()
+    picker = TagPicker(studio, options=of_kinds(studio, {"int", "float", "bool"})); picker.show()
     view, model = picker.view, picker.model
     folder = next(index for row in range(model.rowCount()) if (index := model.index(row, 0)).data() and "Agua" in index.data())
     view.setCurrentIndex(folder); view.setFocus(); QTest.keyClick(view, Key.Key_Space)
@@ -272,3 +272,86 @@ def test_a_wrong_curve_leaves_the_draft_as_it_was(studio):
     failures = modal(trend)
     studio.configure_viewer(); checked(failures)
     assert studio.project.trends[view] == before
+
+
+# --- the picker in the rest of Studio -----------------------------------------------------------------
+
+def test_whole_structures_and_parameters_of_the_object_are_picked(studio):
+    picker = TagPicker(studio, ["M1"], ["$motor", "$otro", "M1"], several=False); picker.show()
+    assert picker.chosen() == ["M1"] and "M1 · Motor" in picker.summary.text() and shown(picker) == ["M1.marcha", "M1.velocidad"]
+    picker.view.setCurrentIndex(picker.model.find("M1.marcha"))
+    assert picker.chosen() == []                       # a part does not fit where the whole goes
+    picker.reference_list.setFocus(); QTest.keyClick(picker.reference_list, Key.Key_Down); QTest.keyClick(picker.reference_list, Key.Key_Down)
+    assert picker.chosen() == ["$otro"] and not picker.view.currentIndex().isValid()
+    QTest.keyClicks(picker.search, "motor")
+    assert [picker.reference_list.item(i).text() for i in range(picker.reference_list.count())] == ["$motor"]
+    picker.search.clear()
+    picker.view.setCurrentIndex(picker.model.find("M1"))
+    assert picker.chosen() == ["M1"] and picker.reference_list.currentItem() is None
+    picker.close()
+
+
+def test_the_variable_of_an_element_is_picked_from_the_panel(studio):
+    studio.navigate("screens"); studio.add_element("bar")
+    line = studio.inspector.element["tag"]
+    assert isinstance(line, TagLine) and line.options() == ["Nivel", "Caudal", "M1.velocidad"]
+    def pick(dialog):
+        assert shown(dialog.picker) == ["Nivel", "Caudal", "M1.velocidad"]
+        dialog.picker.view.setCurrentIndex(dialog.picker.model.find("Caudal")); press(dialog)
+    failures = modal(pick)
+    line.setFocus(); QTest.keyClick(line, Key.Key_Down, Qt.KeyboardModifier.AltModifier)
+    QApplication.processEvents(); checked(failures)
+    assert studio.scene.selectedItems()[0].element["tag"] == "Caudal"
+    studio.undo()
+    assert "tag" not in studio.scene.selectedItems()[0].element
+
+
+def test_a_path_is_completed_with_the_keyboard(studio):
+    studio.navigate("screens"); studio.add_element("bar")
+    line = studio.inspector.element["tag"]; line.setFocus()
+    QTest.keyClicks(line, "veloc")
+    popup = line.completer().popup()
+    assert popup.isVisible() and line.completer().completionCount() == 1
+    QTest.keyClick(popup, Key.Key_Down); QTest.keyClick(popup, Key.Key_Return); QTest.qWait(10)
+    assert studio.scene.selectedItems()[0].element["tag"] == "M1.velocidad"
+
+
+# --- an alarm that a gauge follows --------------------------------------------------------------------
+
+@pytest.fixture
+def followed(studio):
+    def make():
+        studio.project.alarms["categories"].append(dict(id="c", name="C", color="#d74c4c"))
+        studio.project.alarms["items"].append(dict(id="alto", tag="Nivel", category="c", message="Alto", condition="high", threshold=80))
+        studio.project.screens["pozo"] = dict(width=400, height=300, elements=[
+            dict(id="aguja", kind="gauge", x=0, y=0, w=200, h=200, tag="Nivel", min=0, max=100, limits=dict(alarm="alto"))])
+    studio.change(make); studio.navigate("alarms")
+    return studio
+
+
+def went_to_the_gauge(studio):
+    for _ in range(3):
+        QApplication.processEvents()
+    return studio.document_name == "pozo" and [item.element["id"] for item in studio.scene.selectedItems()] == ["aguja"]
+
+
+def test_deleting_the_alarm_of_a_gauge_says_which_one_and_goes_to_it(followed):
+    page = followed.operational_editor.alarm_definitions
+    def answer(box):
+        assert all(word in box.text() for word in ("«pozo»", "«aguja»", "«alto»"))
+        next(b for b in box.buttons() if "pozo" in b.text()).click()
+    failures = modal(answer)
+    page.table.selectRow(0); page.delete(); checked(failures)
+    assert went_to_the_gauge(followed) and len(followed.project.alarms["items"]) == 1
+
+
+def test_changing_the_variable_of_the_alarm_of_a_gauge_offers_to_go_to_it(followed):
+    page = followed.operational_editor.alarm_definitions
+    def answer(dialog):
+        write(dialog, "field_tag", "Caudal"); press(dialog)
+        assert "«aguja»" in dialog.validation_error.text() and "«pozo»" in dialog.validation_error.text()
+        go = dialog.findChild(QPushButton, "goToProblem"); assert go.isVisible()
+        QTest.mouseClick(go, Left)
+    failures = modal(answer)
+    page.edit(followed.project.alarms["items"][0]); checked(failures)
+    assert went_to_the_gauge(followed) and followed.project.alarms["items"][0]["tag"] == "Nivel"

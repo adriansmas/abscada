@@ -1,45 +1,10 @@
-"""Compatible tag selection and common properties without overwriting bindings."""
+"""Properties shared by several elements, and the style copied from one to others."""
 import copy
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QWidget, QFormLayout, QVBoxLayout, QLineEdit, QTreeWidget, QTreeWidgetItem, QLabel
-from .dialogs import EditorDialog
-from .dynamic_editor import available_tags
-from .dynamics import compatible,COLOR_KEYS
+from PySide6.QtWidgets import QWidget, QFormLayout, QLabel
+from .dynamics import COLOR_KEYS
 from .drafts import Draft
 from .element_properties import definition, properties, style_keys
 from .i18n import tr
-
-
-def select_tag(panel):
-    studio,element=panel.studio,panel.element()
-    dialog=EditorDialog(studio);dialog.setWindowTitle(tr('Seleccionar variable'));dialog.resize(700,460)
-    box=QVBoxLayout(dialog);search=QLineEdit();search.setPlaceholderText(tr('Buscar variable, tipo o conexión'));box.addWidget(search)
-    tree=QTreeWidget();tree.setHeaderLabels([tr('Variable'),tr('Tipo'),tr('Acceso'),tr('Conexión / ubicación')]);box.addWidget(tree)
-    from .connectors import binding_summary
-    def refresh():
-        tree.clear();groups={}
-        for name,tag in available_tags(studio).items():
-            binding=tag.get('binding',{});location=binding_summary(binding,studio.project.connections,tag['type']) if binding else tr('Local')
-            text=[name,tag['type'],tr('Escribible') if tag.get('writable') else tr('Solo lectura'),binding.get('connection','')+' '+location]
-            if search.text().casefold() not in ' '.join(text).casefold():continue
-            row=QTreeWidgetItem(text);row.setData(0,Qt.ItemDataRole.UserRole,name)
-            if not compatible(element,tag):
-                row.setDisabled(True);row.setToolTip(0,tr('Tipo o acceso incompatible con este objeto'))
-            from .structures import root as root_of
-            root=root_of(name)
-            if root!=name:
-                if root not in groups:groups[root]=QTreeWidgetItem([root]);tree.addTopLevelItem(groups[root]);groups[root].setExpanded(True)
-                groups[root].addChild(row)
-            else:tree.addTopLevelItem(row)
-        tree.resizeColumnToContents(0)
-    search.textChanged.connect(refresh);refresh()
-    def validate():
-        item=tree.currentItem()
-        if not item or item.isDisabled() or not item.data(0,Qt.ItemDataRole.UserRole):raise ValueError(tr('Selecciona una variable compatible'))
-    dialog.validator=validate;studio.dialog_buttons(dialog,box)
-    tree.itemDoubleClicked.connect(lambda *_:dialog.accept())
-    if dialog.exec()==EditorDialog.DialogCode.Accepted:
-        panel['tag'].setCurrentText(tree.currentItem().data(0,Qt.ItemDataRole.UserRole));panel.apply_now()
 
 
 class CommonProperties(QWidget):

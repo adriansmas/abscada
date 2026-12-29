@@ -14,11 +14,6 @@ def replace(studio, element, updated):
     studio.mutate(lambda: studio.document()["elements"].__setitem__(index, updated), selected_ids=[updated["id"]])
 
 
-def select_tag(panel):
-    from .selection_editor import select_tag as choose
-    choose(panel)
-
-
 def edit_texts(panel):
     from .text_list_editor import edit_text_list
     edit_text_list(panel.studio)

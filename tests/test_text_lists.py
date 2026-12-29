@@ -39,7 +39,7 @@ def test_invalid_and_duplicate_values(kind, values):
 def test_editor_configures_list_atomically_and_roundtrips(operational_studio):
     w = operational_studio
     w.add_element('text_list')
-    w.inspector.element["tag"].setCurrentText('Level'); w.inspector.element.apply_now()
+    w.inspector.element["tag"].setText('Level'); w.inspector.element.apply_now()
     assert w.inspector.element["edit_texts"].isVisible() and not w.inspector.element["unit"].isVisible()
     def edit():
         dialog = QApplication.activeModalWidget()

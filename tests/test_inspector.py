@@ -24,7 +24,7 @@ class Panel:
     def widgets(self):
         panel = self.studio.inspector.element
         found = {name: part.widget for name, part in panel.properties.items() if name != "bindings"}
-        return found | {("bindings", key): combo for key, combo in panel.properties["bindings"].combos.items()}
+        return found | {("bindings", key): line for key, line in panel.properties["bindings"].lines.items()}
 
     def visible(self):
         return {key for key, widget in self.widgets().items() if widget.isVisible()}
@@ -246,11 +246,11 @@ def test_limits(studio, kind, key, low, high):
 
 
 def test_only_compatible_variables_are_offered(studio):
-    offered = lambda: [combo.itemText(i) for combo in [Panel(studio).widgets()["tag"]] for i in range(combo.count())]
+    offered = lambda: Panel(studio).widgets()["tag"].options()
     for kind, names in (("text", ["Run", "Stop", "Level", "Count", "Name", "Seen", "Lit"]), ("lamp", ["Run", "Stop", "Lit"]),
                         ("bar", ["Level", "Count", "Seen"]), ("input", ["Run", "Stop", "Level", "Count", "Name"])):
         place(studio, kind, id=kind)
-        assert offered() == [""] + names, kind
+        assert offered() == names, kind
 
 
 def test_texts_are_edited_in_the_language_chosen(studio):

@@ -118,7 +118,7 @@ def test_readonly_control_rejected_with_object_location(operational_project):
 
 def test_inspector_filters_types_and_hides_unused_properties(operational_studio):
     w=operational_studio;w.add_element('lamp')
-    choices=[w.inspector.element["tag"].itemText(i) for i in range(w.inspector.element["tag"].count())]
+    choices=w.inspector.element["tag"].options()
     assert 'Fault' in choices and 'Level' not in choices
     assert not w.inspector.element["text"].isVisible() and not w.inspector.element["unit"].isVisible() and not w.inspector.element["decimals"].isVisible()
     w.add_element('button');assert w.inspector.element["text"].isVisible() and not w.inspector.element["unit"].isVisible()
@@ -239,7 +239,7 @@ def test_visual_preview_has_no_runtime_or_writes(operational_studio,monkeypatch)
     monkeypatch.setattr(Runtime,'__init__',fail)
     w=operational_studio;w.project.screens['main']['elements']=[command('c',dynamics={'visible':condition(True)})]
     preview=VisualPreview(w);preview.show();assert not find(preview,'c').isVisible()
-    preview.tag.setCurrentText('Fault');preview.value.boolean.setCurrentIndex(1);preview.apply_state()
+    preview.tag.setText('Fault');preview.value.boolean.setCurrentIndex(1);preview.apply_state()
     assert find(preview,'c').isVisible() and not hasattr(preview,'runtime')
     preview.close()
 
@@ -249,7 +249,7 @@ def test_preview_layout_uses_real_containers_and_updates_conditions(operational_
     w.project.screens['layout']=dict(width=1200,height=800,layout=True,elements=[dict(id='content',kind='screen_container',screen='main',x=10,y=50,w=1000,h=650)])
     w.document_name='layout';preview=VisualPreview(w);preview.show()
     child=find(preview.containers['content'],'child');assert not child.isVisible()
-    preview.tag.setCurrentText('Fault');preview.value.boolean.setCurrentIndex(1);preview.apply_state()
+    preview.tag.setText('Fault');preview.value.boolean.setCurrentIndex(1);preview.apply_state()
     assert child.isVisible() and preview.containers['content'].runtime is None
     preview.close()
 

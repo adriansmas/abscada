@@ -100,10 +100,12 @@ def validate_limits(element, project):
     for band, alarm in limits.items():
         if band in element:
             raise ValueError(tr("{band}: escribe un número o vincula una alarma, no las dos cosas", band=band))
+        name = tr("El límite de aviso") if band == "warning" else tr("El límite de alarma")
         if alarm not in known:
-            raise ValueError(tr("un límite del indicador está vinculado a la alarma «{alarm}», que no existe", alarm=alarm))
+            raise ValueError(tr("{limit} sale de la alarma «{alarm}», que no existe: elige otra o ponle un valor propio", limit=name, alarm=alarm))
         if alarm not in possible:
-            raise ValueError(tr("un límite del indicador está vinculado a la alarma «{alarm}», que debe ser «Mayor o igual» y de la misma variable", alarm=alarm))
+            raise ValueError(tr("{limit} sale de la alarma «{alarm}», que debe ser «Mayor o igual» y de la variable del indicador: elige otra o ponle un valor propio",
+                                limit=name, alarm=alarm))
     validate(with_limits(element, project))
 
 

@@ -1,13 +1,18 @@
-"""Choosing variables: the only picker for recordings, trend curves and alarms.
+"""Choosing variables: the only picker of Studio.
 
 ``TagPicker`` is the variable list of Studio (``variable_tree.VariableModel``) with filters and,
 to choose several, a box in each row. Marking a folder, a structure or an array marks what is seen
 of it. What is chosen does not depend on the filter: the summary says how much it hides.
 
-``TagField`` is a line to write one path, with a button that opens the picker.
+``options`` is what may be chosen, in the order it is offered: variables, whole structures or
+arrays, and ``$`` parameters of the library object being edited. None is every variable.
+
+``TagLine`` is a line to write one path, which completes it and opens the picker; ``TagField``
+adds what there is to know of the variable.
 """
-from PySide6.QtCore import QStringListModel, Qt, QTimer, Signal
-from PySide6.QtWidgets import (QComboBox, QCompleter, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPushButton, QTreeView,
+from PySide6.QtCore import QPointF, QStringListModel, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPen, QPixmap, QShortcut
+from PySide6.QtWidgets import (QComboBox, QCompleter, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QPushButton, QTreeView,
                                QVBoxLayout, QWidget)
 
 from . import recording
@@ -25,9 +30,13 @@ class PickerModel(VariableModel):
     """The query is ``(text, connection, kind, recording)``; the last three may be None."""
     chosenChanged = Signal()
 
-    def __init__(self, studio, kinds, several, excluded=()):
+    def __init__(self, studio, options, several):
         super().__init__(studio)
-        self.kinds, self.several, self.excluded = frozenset(kinds or PRIMITIVES), several, frozenset(excluded)
+        self.several = several
+        self.options = None if options is None else frozenset(options)
+        tags = studio.index.tags()
+        self.leaves = tags if self.options is None else self.options & tags.keys()
+        self.wholes = frozenset() if self.options is None else self.options - tags.keys()     # structures and arrays
         self.chosen = {}          # path -> None, in the order they were chosen
         self.under = {}           # row -> the leaves seen in it
         self._states = {}
@@ -39,7 +48,9 @@ class PickerModel(VariableModel):
         paths = [path for found in index.matching(text).values() for path in found] if text else tags
         def passes(path):
             tag = tags[path]
-            if tag["type"] not in self.kinds or path in self.excluded or kind is not None and tag["type"] != kind:
+            if path not in self.leaves and not (self.wholes and any(level in self.wholes for _, level in segments(path))):
+                return False
+            if kind is not None and tag["type"] != kind:
                 return False
             if connection is not None:
                 link = tag.get("binding", {}).get("connection")
@@ -64,6 +75,9 @@ class PickerModel(VariableModel):
                 self.under.setdefault(FOLDER_ROW + folder, []).append(path)
                 folder = folder.rpartition("/")[0]
         return result
+
+    def choosable(self, node):
+        return node.kind in PRIMITIVES and node.key in self.leaves or node.key in self.wholes
 
     # --- boxes ------------------------------------------------------------------------------------------
 
@@ -131,10 +145,12 @@ class TagPicker(QWidget):
     changed = Signal()
     accepted = Signal()       # double click or Enter on a variable, when choosing only one
 
-    def __init__(self, studio, chosen=(), kinds=None, several=True, excluded=(), note=None):
+    def __init__(self, studio, chosen=(), options=None, several=True, note=None):
         super().__init__()
         self.studio, self.note = studio, note
-        self.model = PickerModel(studio, kinds, several, excluded)
+        options = None if options is None else list(options)
+        self.references = [path for path in options or () if path.startswith("$")]
+        self.model = PickerModel(studio, None if options is None else [path for path in options if not path.startswith("$")], several)
         self.model.setParent(self)
         layout = QVBoxLayout(self); layout.setContentsMargins(0, 0, 0, 0)
         self.search = QLineEdit(); self.search.setObjectName("pickerSearch"); self.search.setClearButtonEnabled(True)
@@ -150,10 +166,16 @@ class TagPicker(QWidget):
             return widget
         self.connection = combo("pickerConnection", [(tr("Cualquier conexión"), None), (tr("Enlazadas"), LINKED), (tr("Locales, sin enlace"), LOCAL),
                                                      *((c["id"], c["id"]) for c in project.connections)])
-        self.kind = combo("pickerKind", [(tr("Cualquier tipo"), None), *((kind, kind) for kind in ("bool", "int", "float", "string") if kind in self.model.kinds)])
+        tags = studio.index.tags()
+        kinds = {tags[path]["type"] for path in self.model.leaves}
+        self.kind = combo("pickerKind", [(tr("Cualquier tipo"), None), *((kind, kind) for kind in ("bool", "int", "float", "string") if kind in kinds)])
+        self.kind.setVisible(len(kinds) > 1 and not self.model.wholes)
         self.recording = combo("pickerRecording", [(tr("Con o sin registro"), None), (tr("Con registro"), RECORDED), (tr("Solo tiempo real"), UNRECORDED),
                                                    *((file["name"], file["id"]) for file in recording.files(project))])
         layout.addLayout(filters)
+        self.reference_title = QLabel(tr("Parámetros del objeto de librería")); layout.addWidget(self.reference_title)
+        self.reference_list = QListWidget(); self.reference_list.setObjectName("pickerReferences"); layout.addWidget(self.reference_list)
+        self.reference_title.setVisible(bool(self.references)); self.reference_list.setVisible(bool(self.references))
         self.view = PickerView(); self.view.setObjectName("pickerView")
         self.view.setModel(self.model)
         self.view.setUniformRowHeights(True); self.view.setAlternatingRowColors(True); self.view.setIndentation(18)
@@ -180,18 +202,48 @@ class TagPicker(QWidget):
         self.search.textChanged.connect(lambda: self.timer.start() if len(project.variables) > 300 else self.refresh())
         self.model.choose(chosen)
         self.model.chosenChanged.connect(self.show_chosen)
-        self.view.selectionModel().currentChanged.connect(self.show_chosen)
-        self.view.activated.connect(lambda index: self.accepted.emit() if not several and self.chosen() else None)
+        self.view.selectionModel().currentChanged.connect(self.tree_chosen)
+        self.reference_list.currentRowChanged.connect(self.reference_chosen)
+        for view in (self.view, self.reference_list):
+            view.activated.connect(lambda index: self.accepted.emit() if not several and self.chosen() else None)
         self.refresh()
         if not several and chosen:
-            self.view.setCurrentIndex(self.model.find(chosen[0]))
+            if chosen[0] in self.references:
+                self.reference_list.setCurrentRow(self.references.index(chosen[0]))
+            else:
+                self.view.setCurrentIndex(self.model.find(chosen[0]))
         self.setFocusProxy(self.search)
 
     def shown(self):
         return [node.key for node in self.model.root.children]
 
+    # Only one of the two lists has the choice.
+    def tree_chosen(self, current, previous):
+        if current.isValid():
+            self.reference_list.setCurrentRow(-1)
+        self.show_chosen()
+
+    def reference_chosen(self, row):
+        if row >= 0:
+            self.view.selectionModel().clear()
+        self.show_chosen()
+
+    def show_references(self):
+        """Those that have the text of the search."""
+        current, words = self.reference_list.currentItem(), self.search.text().casefold().split()
+        current = current and current.text()
+        self.reference_list.blockSignals(True)
+        self.reference_list.clear()
+        self.reference_list.addItems([path for path in self.references if all(word in path.casefold() for word in words)])
+        for item in self.reference_list.findItems(current or "", Qt.MatchFlag.MatchExactly):
+            self.reference_list.setCurrentItem(item)
+        self.reference_list.blockSignals(False)
+        row = max(18, self.reference_list.sizeHintForRow(0))
+        self.reference_list.setFixedHeight(row * min(5, max(1, self.reference_list.count())) + 6)
+
     def refresh(self, *args):
         self.timer.stop()
+        self.show_references()
         current = self.model.node(self.view.currentIndex()).key
         query = (self.search.text().strip(), self.connection.currentData(), self.kind.currentData(), self.recording.currentData())
         self.model.sync(query)
@@ -210,9 +262,11 @@ class TagPicker(QWidget):
             tags = self.studio.index.tags()
             order = {path: position for position, path in enumerate(tags)}
             return sorted(self.model.chosen, key=lambda path: order.get(path, len(order)))
+        if self.reference_list.currentItem():
+            return [self.reference_list.currentItem().text()]
         index = self.view.currentIndex()
         node = self.model.node(index)
-        return [node.key] if index.isValid() and node.kind in PRIMITIVES else []
+        return [node.key] if index.isValid() and self.model.choosable(node) else []
 
     def show_chosen(self, *args):
         self.view.viewport().update()
@@ -242,12 +296,19 @@ class TagPicker(QWidget):
 
 
 def describe(studio, path):
-    """One line about a variable: type, where it comes from and whether it is recorded."""
+    """One line about a variable: type, where it comes from and whether it is recorded. Of a whole
+    structure or a parameter, only its type."""
     tag = studio.index.tag(path)
-    if tag is None:
-        return tr("No existe la variable «{name}»", name=path)
-    return " · ".join((path, tag["type"], tag.get("binding", {}).get("connection") or tr("Local"),
-                       recording.describe(studio.project, studio.index.recordings().get(path))))
+    if tag is not None:
+        return " · ".join((path, tag["type"], tag.get("binding", {}).get("connection") or tr("Local"),
+                           recording.describe(studio.project, studio.index.recordings().get(path))))
+    kind = studio.document_references().get(path[1:]) if path.startswith("$") else studio.index.composites().get(path)
+    return f"{path} · {kind}" if kind else tr("No existe la variable «{name}»", name=path)
+
+
+def of_kinds(studio, kinds, excluded=()):
+    """The variables of some types, as ``options``."""
+    return [path for path, tag in studio.index.tags().items() if tag["type"] in kinds and path not in excluded]
 
 
 class TagPickerDialog(EditorDialog):
@@ -270,23 +331,66 @@ class TagPickerDialog(EditorDialog):
             raise error
 
 
+def _list_icon():
+    """Three rows, one of them chosen."""
+    pixmap = QPixmap(32, 32); pixmap.setDevicePixelRatio(2); pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap); painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    for y, name in ((4, "#6b7f94"), (8, "#147d75"), (12, "#6b7f94")):
+        painter.setPen(QPen(QColor(name), 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        painter.drawPoint(QPointF(2.5, y)); painter.drawLine(QPointF(5.5, y), QPointF(14, y))
+    painter.end()
+    return QIcon(pixmap)
+
+
+class TagLine(QLineEdit):
+    """The path of a variable: written, completed or picked (Alt+Down or the icon at its end).
+
+    ``options`` is a function that gives what fits (see the module); it is asked when it is needed.
+    Another path may be written, such as one with a variable index: whoever uses it checks it.
+    ``picked`` tells that one was chosen, as «activated» does in a list."""
+    picked = Signal()
+
+    def __init__(self, studio, value="", options=None, icon=True):
+        super().__init__(value or "")
+        self.studio, self.options = studio, options or (lambda: list(studio.index.tags()))
+        self.setPlaceholderText(tr("Escribe la ruta o elígela"))
+        completer = QCompleter(self)
+        completer.setModel(QStringListModel(completer))
+        completer.setFilterMode(Qt.MatchFlag.MatchContains); completer.setMaxVisibleItems(12)
+        completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        completer.activated.connect(lambda *_: QTimer.singleShot(0, self, self.picked.emit))     # the text is set after it
+        self.setCompleter(completer)
+        if icon:
+            action = self.addAction(_list_icon(), QLineEdit.ActionPosition.TrailingPosition)
+            action.setToolTip(tr("Elegir variable… (Alt+Abajo)")); action.triggered.connect(self.pick)
+        shortcut = QShortcut(QKeySequence("Alt+Down"), self, context=Qt.ShortcutContext.WidgetShortcut)
+        shortcut.activated.connect(self.pick)
+
+    def focusInEvent(self, event):
+        if event.reason() not in (Qt.FocusReason.PopupFocusReason, Qt.FocusReason.ActiveWindowFocusReason):
+            self.completer().model().setStringList(list(self.options()))
+        super().focusInEvent(event)
+
+    def pick(self):
+        value = self.text().strip()
+        dialog = TagPickerDialog(self.studio, tr("Elegir variable"), self.window(), several=False, options=self.options(), chosen=[value] if value else [])
+        if dialog.exec() == EditorDialog.DialogCode.Accepted:
+            self.setText(dialog.picker.chosen()[0])
+            self.picked.emit()
+
+
 class TagField(QWidget):
-    """The path of one variable, written or picked, and what there is to know of it."""
+    """A ``TagLine`` for a form, with what there is to know of the variable under it."""
     changed = Signal()
 
-    def __init__(self, studio, value="", kinds=None):
+    def __init__(self, studio, value="", options=None):
         super().__init__()
-        self.studio, self.kinds = studio, kinds
+        self.studio = studio
         layout = QVBoxLayout(self); layout.setContentsMargins(0, 0, 0, 0); layout.setSpacing(2)
         row = QHBoxLayout(); layout.addLayout(row)
-        self.input = QLineEdit(value or ""); self.input.setPlaceholderText(tr("Escribe la ruta o elígela"))
-        self.input.setClearButtonEnabled(True); row.addWidget(self.input, 1)
-        button = QPushButton(tr("Elegir…")); button.setAutoDefault(False); button.clicked.connect(self.pick); row.addWidget(button)
+        self.input = TagLine(studio, value, options, icon=False); self.input.setClearButtonEnabled(True); row.addWidget(self.input, 1)
+        button = QPushButton(tr("Elegir…")); button.setAutoDefault(False); button.clicked.connect(self.input.pick); row.addWidget(button)
         self.info = QLabel(); self.info.setObjectName("muted"); layout.addWidget(self.info)
-        completer = QCompleter(self); completer.setFilterMode(Qt.MatchFlag.MatchContains)
-        completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive); completer.setMaxVisibleItems(12)
-        completer.setModel(QStringListModel([path for path, tag in studio.index.tags().items() if not kinds or tag["type"] in kinds], completer))
-        self.input.setCompleter(completer)
         self.input.textChanged.connect(self.show_info)
         self.setFocusProxy(self.input)
         self.show_info()
@@ -294,12 +398,6 @@ class TagField(QWidget):
     def show_info(self, *args):
         self.info.setText(describe(self.studio, self.record_value()) if self.record_value() else "")
         self.changed.emit()
-
-    def pick(self):
-        value = self.record_value()
-        dialog = TagPickerDialog(self.studio, tr("Elegir variable"), self, several=False, kinds=self.kinds, chosen=[value] if value else [])
-        if dialog.exec() == EditorDialog.DialogCode.Accepted:
-            self.input.setText(dialog.picker.chosen()[0])
 
     def record_value(self):
         return self.input.text().strip()

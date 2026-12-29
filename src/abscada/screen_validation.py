@@ -184,7 +184,7 @@ class DocumentCheck:
         try:
             validate_limits(element, self.project)
         except ValueError as exc:
-            raise ValueError(f'{self.name} / {element["id"]}: {exc}') from exc
+            raise ValueError(tr("Pantalla «{screen}», indicador «{id}»: {reason}", screen=self.name, id=element["id"], reason=exc)) from exc
 
     def _viewer(self, element):
         views = self.project.trends if element["kind"] == "trend" else self.project.alarm_views
