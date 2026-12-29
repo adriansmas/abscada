@@ -41,16 +41,18 @@ class OrderRejected(ValueError):
 
 
 class Order:
-    __slots__ = ("name", "value", "completion", "session", "release", "asked")
+    __slots__ = ("name", "value", "completion", "session", "release", "asked", "actor", "note")
 
-    def __init__(self, name, value, session, release):
+    def __init__(self, name, value, session, release, actor="", note=""):
+        """``actor`` and ``note`` (its origin and value) go to the audit trail with the outcome."""
+        self.actor, self.note = actor, note
         self.name, self.value, self.session, self.release = name, value, session, release
         self.completion, self.asked = Future(), time.monotonic()
 
 
 class ConnectionWorker:
     def __init__(self, config, tags, store, root, report):
-        """``report(name, ok, text, action)`` tells the outcome of every order."""
+        """``report(order, ok, text, action)`` tells the outcome of every order."""
         self.config, self.store, self.root, self.report = config, store, root, report
         self.id = config["id"]
         self.tags = tags
@@ -130,7 +132,7 @@ class ConnectionWorker:
             return tr("Dirección con error; escritura descartada: {error}", error=fault)
         return tr("La última lectura ha fallado; escritura descartada: {error}", error=fault)
 
-    def admit(self, name, value, release=False):
+    def admit(self, name, value, release=False, actor="", note=""):
         """Queue an order for the current session or raise OrderRejected."""
         with self.store.lock:
             reason = self.refusal(name, release)
@@ -138,7 +140,7 @@ class ConnectionWorker:
                 reason = tr("Cola de órdenes llena: la conexión {connection} no da abasto; inténtalo de nuevo", connection=self.id)
             if reason:
                 raise OrderRejected(reason)
-            order = Order(name, value, self.session, release)
+            order = Order(name, value, self.session, release, actor, note)
             self.orders.put(order)
         return order.completion
 
@@ -177,7 +179,7 @@ class ConnectionWorker:
             self.adapter.write(tag["binding"]["address"], tag["type"], order.value)
         except Exception as exc:
             order.completion.set_exception(exc)
-            self.report(name, False, str(exc), "write_failed")
+            self.report(order, False, str(exc), "write_failed")
             return
         with self.store.lock:
             self.latencies.append(time.monotonic() - order.asked)
@@ -187,12 +189,12 @@ class ConnectionWorker:
             self.read_everything = True   # its group is not known yet
         else:
             self.urgent.add(group)
-        self.report(name, True, tr("Escritura enviada; pendiente de lectura"), "write_sent")
+        self.report(order, True, tr("Escritura enviada; pendiente de lectura"), "write_sent")
 
     def _reject(self, order, reason):
         if order.completion.running() or order.completion.set_running_or_notify_cancel():
             order.completion.set_exception(OrderRejected(reason))
-            self.report(order.name, False, reason, "write_rejected")
+            self.report(order, False, reason, "write_rejected")
 
     # -- readings ----------------------------------------------------------
     def _run(self):

@@ -512,3 +512,39 @@ def test_a_reading_that_arrives_after_stopping_is_not_published(reading):
     wait_for(lambda: not runtime._threads())
     assert all(t.sample.value != 99 and t.sample.quality == "uncertain" for t in feed.read().items)
     assert runtime.sample("Level").value == 10
+
+
+# --- who gave an order ----------------------------------------------------------------------
+
+def test_orders_of_a_script_never_push_out_those_of_people(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "AUDIT_ROWS", 50)
+    project = plant(tmp_path)
+    repository = Repository(database_path(project))
+    now = time.time()
+    for action in ("write_requested", "write_sent"):
+        repository.audits([(now + n, action, "Level", "ana", f"hmi: {n}") for n in range(30)])
+        repository.audits([(now + 100 + n, action, "Level", "", f"script: {n}") for n in range(200)])
+    repository.connection.commit(); repository.close()
+    runtime = Runtime(project)
+    runtime.start()
+    wait_for(lambda: len(audit(project, "audit_trimmed")) == 2)
+    runtime.stop()
+    for action in ("write_requested", "write_sent"):
+        rows = audit(project, action)
+        assert sum(r["actor"] == "ana" for r in rows) == 30
+        assert [r["detail"] for r in rows if not r["actor"]] == [f"script: {n}" for n in range(150, 200)]
+    assert {r["target"] for r in audit(project, "audit_trimmed")} == {"write_requested (script)", "write_sent (script)"}
+
+
+def test_the_outcome_of_an_order_tells_who_gave_it_and_its_value():
+    from abscada.runtime import Runtime
+    lines = []
+    class Trail:
+        def audit(self, action, target, actor="", detail=""):
+            lines.append((action, target, actor, detail))
+    from abscada.acquisition import Order
+    runtime = Runtime.__new__(Runtime)
+    runtime._results_lock, runtime._results, runtime.operations = threading.Lock(), [], Trail()
+    runtime._order_result(Order("Level", 7, 1, False, "ana", "opcua: 7"), True, "enviada", "write_sent")
+    assert lines == [("write_sent", "Level", "ana", "opcua: 7 · enviada")]
+    assert runtime.write_results() == [("Level", True, "enviada")]

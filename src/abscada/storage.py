@@ -54,8 +54,9 @@ EVENT_COLUMNS = "alarm_events(instance_id,event,timestamp,actor,comment)"
 # Longest action, target, actor and detail of an audit line; the last two also limit the operator
 # and the comment of an acknowledgement. Anyone who can reach the login can cause a line.
 AUDIT_LIMITS = (64, 512, 128, 2000)
-# Lines kept of each action, besides the days. Whatever repeats without end (an order of a script
-# in a loop, failed logins) only pushes out its own old lines, never those of other actions.
+# Lines kept of each action, besides the days. Whatever repeats without end (failed logins, an order
+# in a loop) only pushes out its own old lines, never those of other actions. The orders of scripts
+# are counted apart: they never push out those that people gave.
 AUDIT_ROWS = 1_000_000
 
 
@@ -439,16 +440,17 @@ class Repository:
         self.connection.execute("INSERT OR REPLACE INTO clock(id,seen_at,held_at) VALUES(1,?,?)", (seen_at, held_at))
 
     def trim_audit(self):
-        """Keep the last AUDIT_ROWS lines of each action. ``{action: lines deleted}``."""
+        """Keep the last AUDIT_ROWS lines of each action, scripts apart. ``{action: lines deleted}``."""
         run = self.connection.execute
         first, last = run("SELECT coalesce(min(id),0),coalesce(max(id),0) FROM audit").fetchone()
         if last - first < AUDIT_ROWS:
             return {}
         trimmed = {}
-        for action, count in run("SELECT action,count(*) FROM audit GROUP BY action").fetchall():
+        for action, script, count in run("SELECT action,detail LIKE 'script:%' AS script,count(*) FROM audit GROUP BY action,script").fetchall():
             if count > AUDIT_ROWS:
-                trimmed[action] = run("DELETE FROM audit WHERE id IN (SELECT id FROM audit WHERE action=? ORDER BY id LIMIT ?)",
-                                      (action, count - AUDIT_ROWS)).rowcount
+                trimmed[f"{action} (script)" if script else action] = run(
+                    "DELETE FROM audit WHERE id IN (SELECT id FROM audit WHERE action=? AND (detail LIKE 'script:%')=? ORDER BY id LIMIT ?)",
+                                      (action, script, count - AUDIT_ROWS)).rowcount
         return trimmed
 
     def prune(self, now, sample_days, alarm_days):

@@ -186,12 +186,12 @@ class Runtime:
             results, self._results = self._results, []
             return results
 
-    def _order_result(self, name, ok, text, action):
+    def _order_result(self, order, ok, text, action):
         with self._results_lock:
-            self._results.append((name, ok, text))
+            self._results.append((order.name, ok, text))
             del self._results[:-RESULTS]
         if self.operations:
-            self.operations.audit(action, name, detail=text)
+            self.operations.audit(action, order.name, actor=order.actor, detail=f"{order.note} · {text}")
 
     def command(self, name, value, session, permission="operate", origin="hmi"):
         """Write requested by a person (HMI or OPC UA client): checks the permission of
@@ -286,7 +286,7 @@ class Runtime:
             try:
                 if worker is None:
                     raise OrderRejected(tr("Conexión no disponible; escritura descartada"))
-                completion = worker.admit(name, value, release)
+                completion = worker.admit(name, value, release, actor, detail)
             except OrderRejected as exc:
                 if self.operations:
                     self.operations.audit("write_rejected", name, actor=actor, detail=f"{detail} · {exc}")
