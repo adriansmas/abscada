@@ -9,7 +9,7 @@ import os
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
-from .durable import file_lock, replace, sync, sync_directory
+from .durable import file_lock, read, replace, sync, sync_directory
 
 
 def write_private(path, data):
@@ -54,7 +54,7 @@ class LockedJson:
             write_private(self.path, data)
 
     def _content(self):
-        return json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else self._empty()
+        return json.loads(read(self.path)) if self.path.exists() else self._empty()
 
     def _to_migrate(self):
         return self._legacy is not None and not self.path.exists() and self._legacy.exists()
@@ -62,7 +62,7 @@ class LockedJson:
     def _move_legacy(self):
         if not self._to_migrate():
             return
-        moved, kept = self._migrate(json.loads(self._legacy.read_text(encoding="utf-8")))
+        moved, kept = self._migrate(json.loads(read(self._legacy)))
         if moved:
             write_private(self.path, moved)
         if kept:

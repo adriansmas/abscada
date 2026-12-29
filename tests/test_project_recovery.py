@@ -147,6 +147,16 @@ def test_the_folder_of_a_new_project_is_also_on_the_disk(tmp_path, monkeypatch):
     assert {tmp_path, tmp_path / "plantas", tmp_path / "plantas" / "norte"} <= set(synced)
 
 
+def test_the_copies_of_a_save_hardly_lengthen_the_paths(root, monkeypatch):
+    """Windows refuses paths of 260 characters: a project that fits must also be able to save."""
+    written, original = [], project_storage.write_synced
+    monkeypatch.setattr(project_storage, "write_synced", lambda path, data: (written.append(path), original(path, data)))
+    p = Project.load(root)
+    change(p)
+    p.save()
+    assert max(len(str(path.relative_to(root))) for path in written) <= 27 + max(map(len, contents(root)))
+
+
 class Disk:
     """Folders with names created, renamed or deleted that a power cut could still undo: those
     whose folder has not been synchronized since."""

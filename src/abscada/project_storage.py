@@ -29,7 +29,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from .durable import file_lock, remove, replace, sync_directory, write_synced
+from .durable import file_lock, read, remove, replace, sync_directory, write_synced
 from .i18n import tr
 from .project_documents import documents, is_managed, is_manifest, on_disk
 from .project_files import LOCK_FILE, SAVE_PREFIX, locate
@@ -151,8 +151,7 @@ def _locate(path, pending):
 
 def _content(path, name):
     try:
-        with open(path, "rb") as stream:
-            return stream.read()
+        return read(path)
     except FileNotFoundError:
         raise
     except OSError as exc:
@@ -221,7 +220,8 @@ def _apply(root, manifest_file, current, content, before=None):
         return
     for name in changes:
         _inside(root, name)
-    revision = uuid.uuid4().hex
+    # Short: the copies hang from it, and many Windows still refuse paths of 260 characters.
+    revision = uuid.uuid4().hex[:8]
     stage = root / (SAVE_PREFIX + revision)
     try:
         for name in changes:
