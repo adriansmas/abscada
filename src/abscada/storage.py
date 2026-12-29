@@ -379,6 +379,9 @@ class Repository:
         # lose the last commits (at most a fraction of a second of samples), and it avoids
         # several disk syncs per second.
         self.connection.execute("PRAGMA synchronous=NORMAL")
+        # Each variable has its own place in the index: with 1000 of them, a cycle touches 1000 pages
+        # and the usual 2 MB made it read them again, slower the more the file grows in the day.
+        self.connection.execute("PRAGMA cache_size=-32000")   # KB, only if they are used
         self.connection.execute("PRAGMA foreign_keys=ON")
         self.connection.executescript(SCHEMA)
 

@@ -110,6 +110,9 @@ Medido el 29 de diciembre de 2026 en un i7-4700MQ (portátil de 2013) con SSD y 
 
 - El objetivo de diseño es la fila en negrita. **10.000 variables cada 100 ms no caben**: se leen cada 100-260 ms, y lo avisa la ventana de comunicaciones (F9).
 - En ninguna medida apareció un valor de otra variable.
+- En 10 minutos de la fila en negrita la memoria se mantuvo en 127-128 MB.
+- Guardar 1.000 variables cuesta unos 60 ms, igual con un archivo de 1 millón de filas que con uno de 25 millones (7 horas).
+- **Calcula el disco**: cada millón de filas ocupa unos 100 MB. 1.000 variables cada segundo son 86 millones de filas y unos 9 GB al día. Registra cada una con el intervalo que necesite y ajusta la retención.
 - Con 10.000 variables a 250 ms la ventana puede tardar unos 100 ms en atender un clic; a 1 s, unos 20 ms.
 - Son simuladores en el mismo equipo: no cuentan la red de planta ni lo que tarda un PLC real, que suele ser lo que limita. Repítelo en tu equipo con `python tools/load_test.py`.
 
