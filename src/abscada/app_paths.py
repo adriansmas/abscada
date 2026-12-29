@@ -49,6 +49,19 @@ def log_dir():
     return state_root() / "logs"
 
 
+def find_program(name):
+    """Absolute path of a program of the PATH, or None.
+
+    Starting it by its bare name would let Windows, and an empty or relative entry of the PATH
+    anywhere, take it from the current folder, which may be that of a project somebody sent."""
+    file = name + ".exe" if sys.platform == "win32" else name
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        path = Path(entry.strip('"')) / file
+        if path.is_absolute() and path.is_file() and os.access(path, os.X_OK):
+            return str(path)
+    return None
+
+
 def script_runner_command():
     if frozen():
         return [sys.executable, "--script-runner"]
@@ -58,4 +71,5 @@ def script_runner_command():
 def simulator_command(simulator_id):
     if frozen():
         return [sys.executable, "--simulador", simulator_id]
-    return [sys.executable, "-m", "abscada", "--simulador", simulator_id]
+    # -P: Python would look for `abscada` in the current folder before anywhere else.
+    return [sys.executable, "-P", "-m", "abscada", "--simulador", simulator_id]

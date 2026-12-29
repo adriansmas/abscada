@@ -13,6 +13,7 @@ import json
 import re
 import tempfile
 from pathlib import Path, PurePosixPath
+from .image_limits import check_image
 from .validation import filenames
 from .i18n import tr
 
@@ -110,6 +111,13 @@ def validate_package(package):
     project.validate()
 
 
+def check_images(package):
+    """Before a library is published or linked. In a project that already has it, an image that
+    cannot be drawn is told in its place and does not prevent the opening."""
+    for name, encoded in package['assets'].items():
+        check_image(name, base64.b64decode(encoded))
+
+
 def export_library(project, names, target, name, version, author='', license=''):
     """Publish a new immutable package. Existing files are never overwritten."""
     if not names or any(n not in project.faceplates for n in names):
@@ -128,6 +136,7 @@ def export_library(project, names, target, name, version, author='', license='')
     if types:
         package['types'] = {t: copy.deepcopy(project.types[t]) for t in types}
     validate_package(package)
+    check_images(package)
     target = Path(target)
     # Exclusive creation keeps published versions immutable, including from other processes.
     with target.open('x', encoding='utf-8', newline='\n') as stream:
@@ -240,6 +249,7 @@ def link(project, source, alias, update=False):
     source = Path(source).resolve()
     package = json.loads(source.read_text(encoding='utf-8'))
     validate_package(package)
+    check_images(package)
     candidate = copy.deepcopy(project)
     existing = candidate.libraries.get(alias)
     if bool(existing) != bool(update):

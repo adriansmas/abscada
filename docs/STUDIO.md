@@ -234,6 +234,10 @@ Las carpetas `.abscada-save-*` y `.abscada-recovery-*` de versiones 0.5.0b5 y an
 
 **Archivo → Versiones del proyecto… → Activar Git** (requiere Git 2.25 o posterior en PATH) crea un commit por cada guardado con cambios, con el contenido exacto de ese guardado, incluidos los documentos que desaparecen. Se crean en segundo plano y en orden; el resultado de cada una queda en el registro de mensajes. Lo que tengas preparado (`git add`) de otros archivos se conserva como estaba. No configura remoto ni hace push.
 
+Las versiones de abSCADA contienen los bytes exactos del guardado y no dependen de la configuración del repositorio, que puede venir de otra persona: **no ejecutan sus hooks ni los tuyos, no se firman y no aplican filtros ni cambios de fin de línea** (tampoco Git LFS). Sí respetan tu `.gitignore`. Los commits que hagas tú con Git siguen usando tu configuración. Si necesitas comprobar o firmar lo que publicas, hazlo en ese paso: con un hook `pre-push`, en el servidor o con un commit o una etiqueta firmados por ti.
+
 Si una versión falla (por ejemplo, hay una fusión a medias en el repositorio), Studio lo avisa, el proyecto queda guardado igualmente y la versión se reintenta, antes que las siguientes, en el próximo guardado y al cerrar. Al cerrar se espera a las pendientes; **No esperar** cierra la ventana y las termina en segundo plano. Las que sigan fallando al cerrar no se conservan: el siguiente guardado con Git disponible recoge el estado de ese momento.
+
+Si otro programa de Git tiene bloqueado el repositorio (`.git/index.lock`), la versión se crea igualmente y el registro de mensajes avisa de que `git status` mostrará diferencias hasta la próxima. Si el bloqueo quedó de un programa que ya no está en marcha, borra ese archivo.
 
 Se versionan los documentos del proyecto, las imágenes, las cuentas y los certificados de confianza. No se versionan `runtime/`, las contraseñas de conexión (`secrets.json`) ni las claves privadas. **Protege la carpeta y el repositorio** ([HARDENING.md](HARDENING.md)).

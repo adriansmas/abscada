@@ -80,7 +80,7 @@ class VersionDialog(EditorDialog):
         try:
             git=ProjectGit(self.host.project); self.enable.setEnabled(not git.enabled())
             self.history.setPlainText(git.history())
-            self.changes.setPlainText(git.run('show','--format=medium','HEAD')[:200000] if git.enabled() else '')
+            self.changes.setPlainText(git.last_changes()[:200000] if git.enabled() else '')
         except Exception as exc: self.history.setPlainText(str(exc))
 
     def initialize(self):

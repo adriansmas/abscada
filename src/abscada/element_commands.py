@@ -6,6 +6,7 @@ from pathlib import Path
 from PySide6.QtWidgets import QFileDialog
 
 from .i18n import tr
+from .image_limits import read_image
 
 
 def replace(studio, element, updated):
@@ -64,6 +65,7 @@ def choose_image(panel):
     root = studio.project.root
     try:
         source = Path(filename).resolve()
+        read_image(source)      # refused with its reason before it is copied
         if not source.is_relative_to(root):
             assets = root / "assets"
             assets.mkdir(exist_ok=True)
@@ -72,7 +74,7 @@ def choose_image(panel):
                 target = assets / f"{source.stem}_{uuid.uuid4().hex[:6]}{source.suffix}"
             shutil.copy2(source, target)
             source = target
-    except OSError as exc:
+    except (ValueError, OSError) as exc:
         studio.error(exc)
         return
     studio.mutate(lambda: element.__setitem__("source", source.relative_to(root).as_posix()))

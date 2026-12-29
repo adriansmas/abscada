@@ -146,6 +146,8 @@ El orden de `elements` es el orden de dibujo. Cada elemento tiene `id` único en
 | `trend`, `alarm_view` | `view`; mínimo 400 × 280, solo en pantallas |
 | `screen_container` | `screen`; véase [Layouts](#layouts) |
 
+Una imagen (PNG, JPEG, BMP o SVG) no se dibuja, y en su lugar se explica el motivo, si pasa de 20 MB o si es un SVG que supera 20 000 elementos, 1 000 000 de caracteres de trazado o 100 niveles, contando cada parte tantas veces como se repita (`use`, patrones, máscaras y marcadores). Una máscara cuenta como 50 elementos y un filtro como 500. Una biblioteca con una imagen así no se puede publicar ni vincular.
+
 `points` son pares normalizados entre 0 y 1 dentro de la caja del elemento: una línea tiene 2 y los demás trazados, de 2 a 1000.
 
 ```json

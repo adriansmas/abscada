@@ -1859,5 +1859,18 @@
  "Cabecera de la base de datos dañada": "Damaged database header",
  "Entero fuera de rango (64 bits)": "Integer out of range (64 bits)",
  "Texto demasiado largo: {length} caracteres; el máximo es {limit}": "Text too long: {length} characters; the maximum is {limit}",
- "El texto contiene caracteres que no son Unicode válido": "The text contains characters that are not valid Unicode"
+ "El texto contiene caracteres que no son Unicode válido": "The text contains characters that are not valid Unicode",
+ "No se encuentra Git: instálalo o añádelo al PATH": "Git was not found: install it or add it to the PATH",
+ "Otro programa de Git tiene bloqueado {path}": "Another Git program keeps {path} locked",
+ "Git no ha respondido a tiempo": "Git did not answer in time",
+ "La imagen {name} es demasiado compleja para dibujarla en pantalla: contando lo que repite, supera {elements} elementos o {outline} caracteres de trazado. Simplifícala o conviértela en PNG": "The image {name} is too complex to be drawn on a screen: counting what it repeats, it exceeds {elements} elements or {outline} characters of outlines. Simplify it or convert it to PNG",
+ "La imagen {name} anida más de {limit} grupos: simplifícala o conviértela en PNG": "The image {name} nests more than {limit} groups: simplify it or convert it to PNG",
+ "La imagen {name} es demasiado grande: el máximo es {limit} MB": "The image {name} is too large: the maximum is {limit} MB",
+ "La imagen {name} es un SVG comprimido: guárdala como SVG normal": "The image {name} is a compressed SVG: save it as a plain SVG",
+ "La imagen {name} no es un SVG válido: {reason}": "The image {name} is not a valid SVG: {reason}",
+ "La imagen {name} se repite a sí misma sin fin": "The image {name} repeats itself endlessly",
+ "La imagen {name} enlaza un archivo de otro equipo: incrústalo en ella": "The image {name} links to a file on another computer: embed it in the image",
+ "Versión del guardado de las {time}: {notice}": "Version of the save made at {time}: {notice}",
+ "el área de preparación de Git no se ha actualizado y mostrará cambios que no son tuyos hasta la próxima versión: {reason}": "the Git staging area could not be updated and will show changes that are not yours until the next version: {reason}",
+ "Todavía no hay versiones": "No versions yet"
 }

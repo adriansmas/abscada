@@ -14,7 +14,8 @@ LEGACY_MANIFEST = "project.json"
 # listings of a project leave out every name in WORKING_FILES.
 LOCK_FILE = ".abscada-save.lock"
 SAVE_PREFIX = ".abscada-save-"
-WORKING_FILES = (SAVE_PREFIX + "*", LOCK_FILE, ".abscada-recovery-*", ".users.lock", ".users-*", ".secrets-*")
+WORKING_FILES = (SAVE_PREFIX + "*", LOCK_FILE, ".abscada-recovery-*", ".users.lock", ".users-*",
+                 ".secrets.lock", ".secrets-*")
 
 
 def locate(path):
