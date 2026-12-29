@@ -71,6 +71,8 @@ def main(argv=None):
     app.setApplicationName("abSCADA")
     app.setApplicationVersion(__version__)
     _set_icon(app)
+    from .theme import prepare_application
+    prepare_application()
     from .qt_memory import InterfaceCollector
     InterfaceCollector(app)
     if args.runtime:

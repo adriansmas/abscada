@@ -20,7 +20,7 @@ class ProjectTree(QTreeWidget):
         self.host = host
         self.setHeaderHidden(True)
         self.setIndentation(12)
-        self.setMinimumHeight(150)
+        self.setMinimumHeight(70)
         self.setDragEnabled(True)
         self.setAcceptDrops(True)
         self.setDropIndicatorShown(True)

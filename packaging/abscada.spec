@@ -30,6 +30,8 @@ a = Analysis(
         (str(ROOT / "src" / "abscada" / "standard_library"), "abscada/standard_library"),
         # Application translations (Ayuda → Idioma), read at run time from the package folder.
         (str(ROOT / "src" / "abscada" / "locales"), "abscada/locales"),
+        # Arrows and the magnifying glass of the style sheet.
+        (str(ROOT / "src" / "abscada" / "icons"), "abscada/icons"),
         (str(ROOT / "packaging" / "abscada.ico"), "packaging"),
         (str(ROOT / "docs" / "BETA.md"), "docs"),
         (str(ROOT / "LICENSE"), "."),

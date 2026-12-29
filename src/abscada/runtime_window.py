@@ -5,7 +5,7 @@ import time
 from PySide6.QtCore import QTimer, Signal, Qt, QEvent, QPoint, QSettings
 from PySide6.QtGui import QGuiApplication, QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import QMainWindow, QInputDialog, QMessageBox, QLabel, QPushButton, QSizePolicy, QWidget
-from .theme import STYLE, configure_fonts
+from .theme import STYLE, prepare_application
 from .graphics import CanvasScene, CanvasView, ElementItem, index_items
 from .runtime import Runtime
 from .viewer_tools import Viewer
@@ -69,7 +69,7 @@ class RuntimeWindow(QMainWindow):
         self.document_name = "" if faceplate else screen or project.manifest["startup_screen"]
         self.running = False
         self.last_script_log = 0
-        self.setFont(configure_fonts())
+        self.setFont(prepare_application())
         self.setStyleSheet(STYLE)
         self.setWindowTitle("abSCADA Runtime · " + self.project.manifest["name"])
         self.resize(1180, 820)

@@ -53,7 +53,6 @@ class SectionRail(QListWidget):
         self.setMovement(QListWidget.Movement.Static)
         self.setWrapping(False)
         self.setIconSize(QSize(26, 26))
-        self.setGridSize(QSize(84, 62))
         self.setFixedWidth(88)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
@@ -61,10 +60,19 @@ class SectionRail(QListWidget):
             item = QListWidgetItem(section_icon(key), title)
             item.setData(Qt.ItemDataRole.UserRole, key)
             item.setTextAlignment(Qt.AlignmentFlag.AlignHCenter)
-            item.setSizeHint(QSize(84, 62))
             self.addItem(item)
         self.currentItemChanged.connect(lambda item, previous: item and host.active_rail() != item.data(Qt.ItemDataRole.UserRole)
                                         and host.navigate(item.data(Qt.ItemDataRole.UserRole)))
+
+    def resizeEvent(self, event):
+        """The sections share the height, so that all are in sight in a low window."""
+        height = max(38, min(62, (event.size().height() - 6) // self.count()))
+        if self.gridSize().height() != height:
+            self.setIconSize(QSize(26, 26) if height >= 52 else QSize(18, 18))
+            self.setGridSize(QSize(84, height))
+            for row in range(self.count()):
+                self.item(row).setSizeHint(self.gridSize())
+        super().resizeEvent(event)
 
     def show_section(self, key):
         key = RAIL_OF.get(key, key)
@@ -129,6 +137,11 @@ def build_menus(studio):
     wide = QToolButton()
     wide.setDefaultAction(studio.wide_action)
     studio.canvas_bar.layout().addWidget(wide)
+    # All of them are in the menus too.
+    studio.canvas_bar.shorten(studio.snap_action, tr("Cuadrícula"))
+    studio.canvas_bar.shorten(wide)
+    for item in studio.canvas_buttons[::-1]:
+        studio.canvas_bar.shorten(item)
 
     project = bar.addMenu(tr("&Proyecto"))
     from .project_text_editor import ProjectTextsDialog

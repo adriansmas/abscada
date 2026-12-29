@@ -11,6 +11,7 @@ from .operational_config import OPERATORS, ALARM_COLUMNS, DEFAULT_ALARM_COLUMNS,
 from . import recording
 from .dialogs import EditorDialog
 from .i18n import tr
+from .theme import search_field
 from .project_languages import default_language, localized, resolve
 from .tag_picker import TagField, TagPicker, TagPickerDialog, of_kinds
 from .validation import RuleError
@@ -246,8 +247,8 @@ class RecordsPage(QWidget):
                 button.setObjectName("primary")
         toolbar.addStretch()
         # Search box apart from the buttons: it only filters the list.
-        self.search = QLineEdit(); self.search.setPlaceholderText(tr("🔍 Filtrar la lista…")); self.search.setObjectName("searchField")
-        self.search.setClearButtonEnabled(True); self.search.setFixedWidth(280)
+        self.search = search_field(tr("Filtrar la lista…")); self.search.setObjectName("searchField")
+        self.search.setFixedWidth(280)
         self.search.textChanged.connect(self.refresh)
         toolbar.addWidget(self.search)
         layout.addLayout(toolbar)

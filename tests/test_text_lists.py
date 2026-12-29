@@ -27,7 +27,10 @@ def test_boolean_string_quality_and_design():
     assert display_text(e, SimpleNamespace(value='AUTO', quality='good')) == 'Automático'
     assert display_text(e, SimpleNamespace(value='AUTO', quality='bad')) == '—'
     assert display_text(e) == '—'
-    assert display_text(e, SimpleNamespace(value='AUTO', quality='good'), design=True) == 'Lista de textos'
+    assert display_text(e, SimpleNamespace(value='AUTO', quality='good'), design=True) == 'Automático'
+    assert display_text(dict(texts=[dict(value='1', text=' ')], default_text='Sin dato'), design=True) == 'Sin dato'
+    assert display_text(dict(texts=[dict(value='1', text=dict(es='Uno', en='One'))]), design=True, language='en') == 'One'
+    assert display_text({}, design=True) == 'Lista de textos'
 
 
 @pytest.mark.parametrize('kind,values', [('int',['1','1.0']), ('bool',['1','true']), ('float',['nan']), ('int',['1.5']), ('bool',['2'])])

@@ -2,16 +2,47 @@
 from pathlib import Path
 import os
 import sys
-from PySide6.QtGui import QFont, QFontDatabase
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPalette
 from PySide6.QtCore import QTranslator, QLibraryInfo
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLineEdit
 
 
-def configure_fonts():
-    app=QApplication.instance()
-    if app and not hasattr(app,'spanish_translator'):
-        app.spanish_translator=QTranslator(app)
-        if app.spanish_translator.load('qtbase_es',QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)):
+def search_field(placeholder):
+    """A field that filters what is seen, with a magnifying glass where one types after it."""
+    field = QLineEdit()
+    field.setPlaceholderText(placeholder)
+    field.setClearButtonEnabled(True)
+    field.addAction(QIcon(str(ICONS / "search.svg")), QLineEdit.ActionPosition.LeadingPosition)
+    return field
+
+
+def light_palette():
+    """The colours of what the style sheet leaves to the style (arrows, scroll bars, disabled texts).
+    Those of the desktop would mix a dark theme with our white backgrounds."""
+    Role, Group = QPalette.ColorRole, QPalette.ColorGroup
+    palette = QPalette(QColor("#eef1f5"))
+    for role, color in ((Role.Window, "#f3f5f8"), (Role.Base, "#ffffff"), (Role.AlternateBase, "#f8fafc"), (Role.Button, "#eef1f5"),
+                        (Role.WindowText, "#263449"), (Role.Text, "#263449"), (Role.ButtonText, "#263449"), (Role.PlaceholderText, "#8b98a9"),
+                        (Role.ToolTipBase, "#ffffff"), (Role.ToolTipText, "#263449"), (Role.Highlight, "#b9dce6"), (Role.HighlightedText, "#17273d"),
+                        (Role.Link, "#1769aa")):
+        palette.setColor(role, QColor(color))
+    for role in (Role.WindowText, Role.Text, Role.ButtonText):
+        palette.setColor(Group.Disabled, role, QColor("#99a4b2"))
+    return palette
+
+
+def prepare_application():
+    """What every window needs from the application, once; returns the font of the windows.
+
+    The style is always Fusion: it is the same in every system, and the parts that the style sheet
+    does not draw (the buttons of lists and numbers, scroll bars) match the rest."""
+    app = QApplication.instance()
+    if app and not hasattr(app, "abscada_prepared"):
+        app.abscada_prepared = True
+        app.setStyle("Fusion")
+        app.setPalette(light_palette())
+        app.spanish_translator = QTranslator(app)
+        if app.spanish_translator.load("qtbase_es", QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)):
             app.installTranslator(app.spanish_translator)
     if not QFontDatabase.families():
         directory = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
@@ -20,6 +51,35 @@ def configure_fonts():
                 QFontDatabase.addApplicationFont(str(directory / filename))
     return QFont("Segoe UI" if sys.platform == "win32" else "DejaVu Sans", 10)
 
+
+ICONS = Path(__file__).with_name("icons")
+
+# A list or a number field with a border of ours loses the native drawing of its buttons, and so do
+# the scroll bars inside something transparent: Qt draws them then as in Windows 95, in every
+# system. All their parts are defined here, for the windows and for the viewers.
+CONTROLS = """
+QComboBox::drop-down { subcontrol-origin: border; subcontrol-position: center right; width: 20px; border: none; }
+QComboBox::down-arrow { image: url("@/down.svg"); width: 10px; height: 10px; }
+QComboBox::down-arrow:disabled { image: url("@/down-disabled.svg"); }
+QAbstractSpinBox::up-button, QAbstractSpinBox::down-button { subcontrol-origin: border; width: 18px; border: none; background: transparent; }
+QAbstractSpinBox::up-button { subcontrol-position: top right; margin-top: 1px; }
+QAbstractSpinBox::down-button { subcontrol-position: bottom right; margin-bottom: 1px; }
+QAbstractSpinBox::up-button:hover, QAbstractSpinBox::down-button:hover { background: #e6edf5; }
+QAbstractSpinBox::up-arrow { image: url("@/up.svg"); width: 8px; height: 8px; }
+QAbstractSpinBox::down-arrow { image: url("@/down.svg"); width: 8px; height: 8px; }
+QAbstractSpinBox::up-arrow:disabled, QAbstractSpinBox::up-arrow:off { image: url("@/up-disabled.svg"); }
+QAbstractSpinBox::down-arrow:disabled, QAbstractSpinBox::down-arrow:off { image: url("@/down-disabled.svg"); }
+QScrollBar { background: transparent; border: none; margin: 0; }
+QScrollBar:vertical { width: 12px; }
+QScrollBar:horizontal { height: 12px; }
+QScrollBar::handle { background: #c3ccd7; border-radius: 4px; margin: 2px; }
+QScrollBar::handle:vertical { min-height: 26px; }
+QScrollBar::handle:horizontal { min-width: 26px; }
+QScrollBar::handle:hover, QScrollBar::handle:pressed { background: #9caabb; }
+QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; border: none; background: none; }
+QScrollBar::add-page, QScrollBar::sub-page { background: none; }
+QAbstractScrollArea::corner { background: transparent; border: none; }
+""".replace("@", ICONS.as_posix())
 
 STYLE = """
 QWidget { color: #263449; font-size: 13px; }
@@ -48,6 +108,7 @@ QPushButton#nav:disabled { color: #6e8099; }
 QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox { background: white; border: 1px solid #d3dce7; border-radius: 4px; padding: 5px; min-height: 20px; selection-background-color: #d5e9f8; }
 QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus { border-color: #3b8fba; }
 QComboBox QAbstractItemView { background: white; selection-background-color: #e0edf8; selection-color: #17273d; }
+%(controls)s
 QPlainTextEdit { background: white; border: 1px solid #dce3ec; padding: 6px; selection-background-color: #d5e9f8; }
 QListWidget, QTreeView { background: white; border: none; outline: none; }
 QListWidget::item, QTreeView::item { padding: 7px; border-radius: 4px; }
@@ -67,7 +128,7 @@ QScrollArea { border: none; background: transparent; }
 QGroupBox { font-weight: 600; border: 1px solid #e1e7ef; border-radius: 5px; margin-top: 12px; padding-top: 12px; }
 QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 4px; }
 QDialogButtonBox QPushButton { min-width: 70px; }
-"""
+""".replace("%(controls)s", CONTROLS)
 
 STUDIO_STYLE = """
 QListWidget#toolbox { font-size: 12px; }
@@ -77,11 +138,13 @@ QWidget#sidebar QLabel#brand { font-size: 21px; }
 QPushButton#nav { padding: 8px; }
 QToolBar { padding: 5px; spacing: 5px; }
 QToolButton { padding: 4px 8px; }
+QToolButton[popupMode="2"] { padding-right: 20px; }
+QToolButton::menu-indicator { image: url("@/down.svg"); width: 10px; height: 10px; subcontrol-origin: border; subcontrol-position: center right; right: 6px; }
 QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox { padding: 3px; min-height: 18px; }
 QPushButton { padding: 5px 9px; }
 QWidget#resources QPushButton { padding: 4px 5px; font-size: 12px; }
 QGroupBox { margin-top: 9px; padding-top: 8px; }
-"""
+""".replace("@", ICONS.as_posix())
 
 STUDIO_STYLE += """
 QMainWindow { background: #e9edf2; }
