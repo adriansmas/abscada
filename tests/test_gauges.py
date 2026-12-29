@@ -117,3 +117,21 @@ def test_gauges_render_in_runtime(tmp_path):
     image = window.grab().toImage()
     window.close()
     assert not image.isNull() and image.width() > 0
+
+
+def test_a_limit_is_linked_to_an_alarm_and_released_in_the_panel(tmp_path):
+    from PySide6.QtWidgets import QApplication
+    from abscada.ui import Window
+    app = QApplication.instance() or QApplication([])
+    window = Window(linked(tmp_path, gauge(warning=10, alarm=20)))
+    window.show(); window.navigate("screens"); window.render_scene(["g"]); app.processEvents()
+    panel = window.inspector.element
+    element = lambda: window.document()["elements"][0]
+    def choose(name, value):
+        combo = panel[name]; combo.setCurrentIndex(combo.findData(value)); combo.activated.emit(combo.currentIndex()); app.processEvents()
+    choose("alarm_from", "alto")
+    assert element()["limits"] == dict(alarm="alto") and "alarm" not in element() and element()["warning"] == 10
+    assert not panel["alarm"].isVisible() and panel["warning"].isVisible()
+    choose("alarm_from", "")
+    assert "limits" not in element() and element()["alarm"] == 85 and panel["alarm"].text() == "85"
+    window.dirty = False; window.close()

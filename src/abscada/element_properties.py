@@ -150,7 +150,10 @@ class Translated(Text):
 
 
 class Threshold(Text):
-    """A number that may not be there."""
+    """A limit of a gauge: a number that may not be there. Not shown while it is linked to an alarm."""
+    def applies(self, element):
+        return super().applies(element) and self.key not in element.get("limits", {})
+
     def show(self, value):
         self.widget.setText("" if value == "" else f"{value:g}")
 
@@ -296,6 +299,25 @@ class Choice(Property):
 
     def raw(self):
         return self.widget.currentData()
+
+
+class Limit(Choice):
+    """Where a limit of a gauge comes from: its own number or the threshold of an alarm."""
+    def __init__(self, key, title):
+        super().__init__(key, title, self.sources, kinds={"gauge"}, name=key + "_from", inside="limits", optional=True)
+
+    @staticmethod
+    def sources(element, panel):
+        from .gauges import linkable
+        return [("", tr("Valor propio")), *((alarm["id"], tr("Alarma «{id}» (≥ {threshold})", id=alarm["id"], threshold=f"{alarm.get('threshold', 0):g}"))
+                                            for alarm in linkable(panel.studio.project, element.get("tag", "")))]
+
+    def settle(self, element, previous, panel):
+        if self.key in element.get("limits", {}):
+            element.pop(self.key, None)
+        elif self.key in previous.get("limits", {}):       # it stays where it was, now as a number
+            from .gauges import with_limits
+            element.setdefault(self.key, with_limits(previous, panel.studio.project)[self.key])
 
 
 class Target(Choice):
@@ -591,7 +613,9 @@ def definition():
         Section(tr("Escala"),
                 Number("min", tr("Mínimo"), (-1e9, 1e9), 2, kinds=scale), Number("max", tr("Máximo"), (-1e9, 1e9), 2, kinds=scale, default=100),
                 Choice("gauge_style", tr("Estilo"), tuple(STYLES.items()), kinds={"gauge"}, default="dial"),
+                Limit("warning", tr("Aviso según")),
                 Threshold("warning", tr("Aviso desde"), {"gauge"}, optional=True, placeholder=tr("Sin umbral")),
+                Limit("alarm", tr("Alarma según")),
                 Threshold("alarm", tr("Alarma desde"), {"gauge"}, optional=True, placeholder=tr("Sin umbral"))),
         Section(tr("Contenedor de pantalla"),
                 Choice("screen", tr("Pantalla inicial"), _contents, kinds={"screen_container"}, name="container_screen")),

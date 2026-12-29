@@ -134,7 +134,7 @@ SHOWN = {
     "text_list": TEXT | {"tag", "tooltip"},
     "lamp": {"tag", "tooltip"},
     "bar": {"tag", "tooltip", "min", "max"},
-    "gauge": {"text", "tag", "unit", "decimals", "tooltip", "min", "max", "gauge_style", "warning", "alarm", "color"},
+    "gauge": {"text", "tag", "unit", "decimals", "tooltip", "min", "max", "gauge_style", "warning", "alarm", "warning_from", "alarm_from", "color"},
     "image": {"tooltip"},
     "button": TEXT | {"text", "tag", "tooltip", "action"},
     "rectangle": STROKE | {"filled", "color"}, "ellipse": STROKE | {"filled", "color"},
@@ -181,7 +181,7 @@ def test_every_property_is_edited_saved_and_reopened(studio, errors, kind):
     place(studio, kind)
     panel, expected = Panel(studio), {}
     for key in sorted(COMMON | SHOWN[kind], key=str):
-        if key in {"action", ("bindings", "run"), ("bindings", "speed")}:
+        if key in {"action", "warning_from", "alarm_from", ("bindings", "run"), ("bindings", "speed")}:
             continue       # they have their own tests
         if key == "tag":
             written = stored = TAGS[kind]
