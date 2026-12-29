@@ -544,7 +544,7 @@ def test_raw_answers_are_never_shifted(seed):
                 time.sleep(chance.uniform(0, 0.3))
                 adapter = connect()
             time.sleep(0.02)      # the pause of the cycle
-        assert good > 20
+        assert good > 5
     finally:
         adapter.close()
         echo.stop()

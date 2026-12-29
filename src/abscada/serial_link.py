@@ -421,21 +421,43 @@ class Turns:
 
 
 class Rests:
-    """Who does not answer is left alone for 1, 2, 4... up to 30 s: each timeout delays the others."""
+    """Who does not answer is left alone for 1, 2, 4... up to 30 s, because each timeout delays the
+    others. And however many they are, no more than half of the time of the line goes to them: after
+    each silence, only those that do answer are asked for as long as it lasted. Then it is the turn
+    of the one that has waited longest."""
     FIRST, MAX = 1, 30
 
     def __init__(self):
         self.resting = {}   # key -> (until, wait, error)
+        self.alive = set()  # those whose last request had an answer
+        self.queue = {}     # key -> [since when it waits for its turn, last time it was asked for]
+        self.started = self.free_at = 0.0
 
     def check(self, key):
-        """Raise the last error of ``key`` while it rests."""
+        """Raise the last error of ``key`` while it rests, or while it is the turn of the others."""
+        now = time.monotonic()
         until, _, error = self.resting.get(key, (0, 0, None))
-        if error is not None and time.monotonic() < until:
-            raise type(error)(str(error))
+        if now < until or not self._is_its_turn(key, now):
+            raise type(error)(str(error)) if error is not None else NotYet(
+                tr("sin preguntar todavía: antes van los equipos de la línea que sí responden"))
+        self.queue.pop(key, None)
+        self.started = now
+
+    def _is_its_turn(self, key, now):
+        if key in self.alive or not self.alive:
+            return True
+        self.queue.setdefault(key, [now, now])[1] = now
+        for other in [other for other, (_, asked) in self.queue.items() if now - asked > self.MAX]:
+            del self.queue[other]        # nobody wants it any more
+        return now >= self.free_at and key == min(self.queue, key=lambda other: self.queue[other][0])
 
     def silent(self, key, error):
+        now = time.monotonic()
         wait = min(self.MAX, self.resting[key][1] * 2) if key in self.resting else self.FIRST
-        self.resting[key] = time.monotonic() + wait, wait, error
+        self.alive.discard(key)
+        self.resting[key] = now + wait, wait, error
+        self.free_at = 2 * now - self.started      # as long as this silence
 
     def answered(self, key):
         self.resting.pop(key, None)
+        self.alive.add(key)

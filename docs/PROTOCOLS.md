@@ -110,7 +110,7 @@ Maestro Modbus RTU con las mismas áreas, offsets base 0 y codificaciones que Mo
 - **Tramas**: respeta el silencio de 3,5 caracteres entre tramas y comprueba el CRC, el esclavo, la función y, en las escrituras, que la confirmación sea de esa dirección. *Pausa entre peticiones* añade más tiempo para equipos lentos.
 - Sin broadcast (esclavo 0).
 
-Un esclavo que no responde no se vuelve a preguntar en 1, 2, 4… hasta 30 s, para no retrasar al resto del bus.
+Un esclavo que no responde no se vuelve a preguntar en 1, 2, 4… hasta 30 s, para no retrasar al resto del bus. Aunque haya muchos apagados, no se llevan más de la mitad del tiempo de la línea: los que responden se siguen leyendo entre uno y otro. A cambio, con muchos apagados se tarda más en notar que uno ha vuelto (con 20 y un *timeout* de 1 s, un minuto o dos). Si un equipo va a estar apagado mucho tiempo, quita sus variables o ponlas en otra conexión.
 
 ### Respuestas atrasadas
 
@@ -162,7 +162,7 @@ Los textos admiten escapes `\r`, `\n`, `\t` y `\xNN`.
 | Petición y respuesta | string | En cada ciclo envía el comando y guarda la primera trama que llega antes del *timeout*. Ver [Respuestas atrasadas](#respuestas-atrasadas) |
 | Enviar texto | string, escritura | Escribir la variable envía el texto (más el sufijo); leerla devuelve lo último enviado |
 
-«Petición y respuesta» espera **una trama por comando**. No la mezcles con transmisión continua ni con comandos que contestan varias tramas: no hay forma de saber cuál es la respuesta. Un comando sin respuesta se repite a los 1, 2, 4… 30 s y cada intento retrasa a los demás; si el equipo no lo contesta nunca, envíalo con *Enviar texto*. Después de *Enviar texto* o del texto de conexión, la siguiente petición espera hasta dos *timeouts* por si el equipo contesta, para no tomar ese acuse como valor; si no llega, podría estar atrasado y el equipo queda en duda, con unos 5 *timeouts* sin valores. Si sabes que el equipo no contesta a esos textos, elige *Respuesta a los textos enviados → El equipo nunca contesta* en la conexión y no se espera nada.
+«Petición y respuesta» espera **una trama por comando**. No la mezcles con transmisión continua ni con comandos que contestan varias tramas: no hay forma de saber cuál es la respuesta. Un comando sin respuesta se repite a los 1, 2, 4… 30 s y cada intento retrasa a los demás; si el equipo no lo contesta nunca, envíalo con *Enviar texto*. Después de *Enviar texto* o del texto de conexión, la siguiente petición espera hasta dos *timeouts* por si el equipo contesta, para no tomar ese acuse como valor; si no llega, podría estar atrasado y el equipo queda en duda, con unos 5 *timeouts* sin valores. Si sabes que el equipo no contesta a esos textos, elige *Respuesta a los textos enviados → El equipo nunca contesta* en la conexión y no se espera nada. **Elígelo solo si estás seguro**: si contesta, sus acuses se tomarían por valores. *Enviar texto* admite **un acuse de una trama**; un equipo que contesta con dos (por ejemplo, eco y después `OK`) no sirve para «Petición y respuesta» en la misma conexión: desactiva el eco en el equipo.
 
 **Ejemplo: báscula KERN PNS** (1200 8N1, trama `+0075.55 G S`).
 

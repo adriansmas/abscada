@@ -232,9 +232,9 @@ class AccountDialog(QDialog):
 
 
 def edit_opcua_server(studio):
-    from .opcua_server import SECURITY, endpoint
+    from .opcua_server import SECURITY, default_server, endpoint
     project = studio.project
-    config = copy.deepcopy(project.opcua_server)
+    config = dict(default_server(), **copy.deepcopy(project.opcua_server))      # it may say only what changes
     dialog = EditorDialog(studio); dialog.setWindowTitle(tr("Servidor OPC UA")); dialog.resize(560, 480)
     layout = QVBoxLayout(dialog); form = QFormLayout(); layout.addLayout(form)
     enabled = QCheckBox(tr("Publicar las variables por OPC UA mientras corre el runtime")); enabled.setChecked(config["enabled"])

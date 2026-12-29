@@ -1,6 +1,7 @@
 """Scope runtime UI translations without changing the language of Studio."""
 from functools import wraps
 import inspect
+import shiboken6
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QAbstractButton, QComboBox, QLabel, QLineEdit, QSpinBox, QTabBar, QWidget
 from .i18n import using_language, load_catalog, tr, language
@@ -76,7 +77,7 @@ def runtime_ui(cls):
                 example = getattr(self, 'example', None)
             code = getattr(runtime, 'language', None) or example or (default_language(project) if project else language())
             with using_language(code):
-                if method.__name__ != '__init__' and getattr(self, '_chrome_language', code) != code:
+                if method.__name__ != '__init__' and getattr(self, '_chrome_language', code) != code and shiboken6.isValid(self):
                     self._chrome_language = code
                     translate_chrome(self)
                 result = method(self, *args, **kwargs)

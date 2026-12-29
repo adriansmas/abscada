@@ -4,7 +4,7 @@ Offered when a project is created and, later, from «Primeros pasos». It only f
 ``security`` already has: the usual roles and policy of the project, which «Usuarios y roles»
 edits whole.
 """
-from PySide6.QtWidgets import QDialogButtonBox, QFormLayout, QGroupBox, QLabel, QLineEdit, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QDialogButtonBox, QFormLayout, QGroupBox, QLabel, QLineEdit, QMessageBox, QVBoxLayout, QWidget
 
 from .dialogs import EditorDialog, Scrolling
 from .i18n import tr
@@ -88,10 +88,12 @@ class FirstUsersDialog(EditorDialog):
         accounts = [box.account(self.policy) for box in boxes]        # all of them before writing any
         if len({account["name"].lower() for account in accounts}) < len(accounts):
             raise self.operator.wrong(tr("El usuario ya existe: {name}", name=accounts[-1]["name"]), self.operator.name)
-        for account in accounts:
-            self.store.create(policy=self.policy, **account)
+        self.store.create_all(accounts, self.policy)
 
 
 def ask_first_users(parent, project):
     """Offer to create the accounts of ``project``: True if there are, and logging in must be demanded."""
+    if not any("manage_users" in role["permissions"] for role in project.security["roles"]):
+        QMessageBox.warning(parent, tr("Quién puede mandar"), tr("Ningún rol puede gestionar usuarios: da antes ese permiso a uno en «Proyecto → Usuarios y roles…»"))
+        return False
     return FirstUsersDialog(parent, project).exec() == EditorDialog.DialogCode.Accepted

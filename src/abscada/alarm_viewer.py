@@ -1,6 +1,7 @@
 """Alarm control of the operation screens: pending, active, history and events."""
 import json
 import time
+import shiboken6
 from PySide6.QtCore import QAbstractTableModel, QDateTime, QItemSelection, QItemSelectionModel, QModelIndex, Qt
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QHeaderView, QLabel, QLineEdit, QMenu, QPushButton,
     QSpinBox, QTableView, QToolButton, QVBoxLayout, QWidget)
@@ -51,6 +52,8 @@ class AlarmTable(QAbstractTableModel):
     def headerData(self, section, orientation, role=Qt.ItemDataRole.DisplayRole):
         if orientation != Qt.Orientation.Horizontal or role != Qt.ItemDataRole.DisplayRole:
             return None
+        if not shiboken6.isValid(self.viewer):
+            return None      # Qt still asks while it takes the viewer apart
         key, title = self.COLUMNS[section]
         with self.viewer.speaking():
             if key == "state":

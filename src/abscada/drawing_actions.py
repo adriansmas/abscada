@@ -34,7 +34,7 @@ class DrawingActions:
         from .graphics import tool_icon, TOOL_NAMES
         for element in reversed(self.document()["elements"]):
             flags=('🔒 ' if element.get('editor_locked') else '')+('◌ ' if element.get('editor_hidden') else '')
-            title=element.get('description') or element['id']
+            title=self.element_name(element)
             row = QListWidgetItem(tool_icon(element["kind"]),flags+title+(' ['+element['group']+']' if element.get('group') else ''))
             row.setToolTip(TOOL_NAMES[element["kind"]]+' · '+element['id']); row.setData(Qt.ItemDataRole.UserRole,element["id"])
             self.layers.addItem(row)
@@ -117,11 +117,18 @@ class DrawingActions:
         value=not all(e.get(key,False) for e in selected)
         if selected:self.mutate(lambda:[e.__setitem__(key,value) for e in selected])
 
+    def element_name(self,element):
+        from .project_languages import default_language, resolve
+        return resolve(element.get('description',''),self.editing_language,default_language(self.project)) or element['id']
+
     def describe_element(self):
         selected=self.scene.selectedItems()
         if len(selected)==1:
-            e=selected[0].element;value,ok=QInputDialog.getText(self,tr('Nombre descriptivo'),tr('Nombre'),text=e.get('description',e['id']))
-            if ok:self.mutate(lambda:e.__setitem__('description',value))
+            e=selected[0].element;value,ok=QInputDialog.getText(self,tr('Nombre descriptivo'),tr('Nombre'),text=self.element_name(e))
+            if ok:
+                from .project_languages import default_language, edited
+                described=edited(e.get('description') or e['id'],value,self.editing_language,default_language(self.project))
+                self.mutate(lambda:e.__setitem__('description',described))
 
     def group_elements(self):
         selected=[i.element for i in self.scene.selectedItems()]

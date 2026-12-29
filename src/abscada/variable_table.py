@@ -30,7 +30,7 @@ from functools import lru_cache
 from . import i18n, recording, structures, variable_links
 from .i18n import N_, tr
 from .project import coerce
-from .project_languages import default_language, resolve
+from .project_languages import default_language, edited, resolve
 from .structures import DEFAULTS, PRIMITIVES
 
 # Title of each column (what is exported) and other titles recognised when importing.
@@ -884,7 +884,7 @@ class Plan:
         if self.errors:
             raise ValueError(tr("Hay {count} filas con errores: corrígelas o elimínalas", count=self.errors))
         from .screen_tree import ensure_folder
-        variables = {variable["name"]: variable for variable in project.variables}
+        variables, language = {variable["name"]: variable for variable in project.variables}, default_language(project)
         recorded = {}
         for number_ in whole_first(self.rows):
             row = self.rows[number_]
@@ -908,7 +908,8 @@ class Plan:
                     variable["writable"] = state.writable
                 for key, value in (("folder", state.folder and ensure_folder(project, state.folder, "variables")), ("description", state.description)):
                     if value and (every or key in row.changes):
-                        variable[key] = value
+                        # The other languages of a description stay.
+                        variable[key] = value if key == "folder" else edited(variable.get(key, ""), value, language, language)
                     elif not value and key in row.changes:
                         variable.pop(key, None)
             if simple:

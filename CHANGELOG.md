@@ -58,12 +58,14 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). C
 - **Ejemplos y documentación simplificados:** quedan cuatro ejemplos en la pantalla de inicio (central hidroeléctrica, cervecería, banco Beckhoff y laboratorio); se retiran `plant`, `s7` y `library_author`. Las guías se reorganizan sin repeticiones y las capturas se reducen a seis, generadas con `tools/capture_docs.py`.
 
 ### Corregido
-- **Modbus RTU y serie/TCP en bruto: una respuesta atrasada podía tomarse por la de otra variable** y dejar todos los valores cambiados con calidad buena. Ahora un valor solo se entrega si no puede ser de una petición anterior. Al abrir la línea se comprueba que no quedan respuestas de antes: 4 lecturas más por esclavo en Modbus RTU; en «Petición y respuesta», unos 5 timeouts hasta el primer valor. Una orden cuya confirmación puede ser de otra se da por no confirmada. En serie/TCP en bruto, si el equipo no contesta a *Enviar texto*, indícalo en la conexión para no esperar su acuse.
+- **Modbus RTU y serie/TCP en bruto: una respuesta atrasada podía tomarse por la de otra variable** y dejar todos los valores cambiados con calidad buena. Ahora un valor solo se entrega si no puede ser de una petición anterior. Al abrir la línea se comprueba que no quedan respuestas de antes: 4 lecturas más por esclavo en Modbus RTU; en «Petición y respuesta», unos 5 timeouts hasta el primer valor. Una orden cuya confirmación puede ser de otra se da por no confirmada. **Al actualizar:** en serie/TCP en bruto, si el equipo no contesta a *Enviar texto*, indícalo en la conexión (*Respuesta a los textos enviados*); si no, tras cada envío habrá unos 7 timeouts sin valores.
 - El servidor OPC UA mostraba el valor pedido aunque el equipo no lo hubiera aceptado; ahora muestra siempre el leído y la orden responde con su resultado.
 - Un valor imposible de guardar o de publicar solo afecta a su variable: ya no detiene el registro ni a los clientes OPC UA.
 - El runtime arranca y sigue registrando con una base de datos dañada: la aparta sin borrarla y avisa.
 - Un salto de la hora del equipo ya no borra históricos ni alarmas, y una alarma nunca termina antes de empezar.
 - Un pulsador mantenido se libera al cerrar una ventana o caducar la sesión, y un clic ya no se pierde si la pantalla se refresca en ese momento.
+- Unos esclavos Modbus RTU apagados ya no dejan sin lecturas a los demás de la misma línea.
+- Studio fallaba al abrir una pantalla con nombres de elemento traducidos, y las capas quedaban a medias.
 - Las pantallas ya no se frenan con mucha comunicación.
 - La configuración del visor de alarmas fallaba con categorías traducidas.
 - Dos cambios simultáneos de cuentas o contraseñas ya no se pisan.
@@ -78,6 +80,8 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). C
 - La auditoría tiene un tamaño máximo y recorta los textos: antes, unos pocos inicios de sesión fallidos podían llenar el disco. Las órdenes de los scripts no desplazan a las de las personas.
 - Los repositorios creados con versiones anteriores ignoran ahora `secrets.json` y la clave privada OPC UA.
 - Las imágenes SVG que se multiplican al dibujarse y los números desmesurados se rechazan en lugar de colgar Studio.
+- Se rechazan las contraseñas más obvias (`admin12345`, `1234567890`…). Las que ya existen siguen valiendo.
+- Los CSV de alarmas, tendencias y traducciones no pueden llevar fórmulas a la hoja de cálculo.
 - Análisis estático del código en cada cambio (CI).
 
 ## [0.5.0b5] - 2026-10-08

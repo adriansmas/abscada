@@ -135,12 +135,27 @@ def check_user_name(name):
         raise ValueError(tr("Nombre de usuario inválido: letras, números, punto, guion y guion bajo"))
 
 
+# What anybody would try first, alone or with figures and signs around it.
+_OBVIOUS = {"password", "passwort", "contraseña", "contrasena", "clave", "secret", "secreto", "admin", "administrador", "administrator",
+            "operador", "operator", "supervisor", "usuario", "user", "qwerty", "qwertyuiop", "abcdef", "abcdefgh", "abcdefghij",
+            "scada", "abscada", "welcome", "bienvenido"}
+
+
+def _is_obvious(name, password):
+    text = password.strip().lower()
+    word = re.sub(r"^[\W\d_]+|[\W\d_]+$", "", text)
+    if word in _OBVIOUS or (word and word == re.sub(r"^[\W\d_]+|[\W\d_]+$", "", name.lower())):
+        return True
+    steps = {(int(b) - int(a)) % 10 for a, b in zip(text, text[1:])} if text.isascii() and text.isdigit() else ()
+    return steps in ({1}, {9})      # 1234567890, 9876543210
+
+
 def check_password_policy(name, password, policy):
     if not isinstance(password, str) or len(password) < policy["password_min_length"]:
         raise ValueError(tr("La contraseña necesita al menos {password_min_length} caracteres", password_min_length=policy['password_min_length']))
     if password.strip().lower() == name.lower():
         raise ValueError(tr("La contraseña no puede ser el nombre de usuario"))
-    if len(set(password)) < 4:
+    if len(set(password)) < 4 or _is_obvious(name, password):
         raise ValueError(tr("La contraseña es demasiado simple"))
 
 
@@ -207,15 +222,24 @@ class UserStore:
             self._existing(name, data).update(values)
 
     def create(self, name, password, roles, policy, full_name="", must_change=True):
-        check_user_name(name)
-        check_password_policy(name, password, policy)
-        self._check_roles(roles, policy)
-        now, hashed = time.time(), hash_password(password)
+        self.create_all([dict(name=name, password=password, roles=roles, full_name=full_name, must_change=must_change)], policy)
+
+    def create_all(self, accounts, policy):
+        """All the accounts, or none of them if something fails."""
+        users = []
+        for account in accounts:
+            name, password, roles = account["name"], account["password"], account["roles"]
+            check_user_name(name)
+            check_password_policy(name, password, policy)
+            self._check_roles(roles, policy)
+            now = time.time()
+            users.append(dict(name=name, full_name=account.get("full_name", ""), roles=list(roles), password=hash_password(password),
+                              must_change=account.get("must_change", True), disabled=False, created=now, password_changed=now))
         with self._change() as data:
-            if self.find(name, data):
-                raise ValueError(tr("El usuario ya existe: {name}", name=name))
-            data["users"].append(dict(name=name, full_name=full_name, roles=list(roles), password=hashed,
-                                      must_change=must_change, disabled=False, created=now, password_changed=now))
+            for user in users:
+                if self.find(user["name"], data):
+                    raise ValueError(tr("El usuario ya existe: {name}", name=user["name"]))
+                data["users"].append(user)
 
     def set_language(self, name, code, languages):
         if code and code not in languages:

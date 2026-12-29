@@ -96,13 +96,15 @@ def test_recording_isolates_a_row_it_cannot_store_and_names_it(tmp_path):
     runtime = Runtime(project)
     runtime.start()
     try:
-        file = runtime.operations.recorder.files[0]
+        file, began = runtime.operations.recorder.files[0], time.monotonic()
         runtime.write("Normal", 5)
         runtime.store.set_many([("Text", "\ud800", "good", ""), ("Level", 10 ** 400, "good", "")])
         wait_for(lambda: len(file.refused) == 2)
         cycles = file.cycles
         wait_for(lambda: file.cycles > cycles + 2)
-        assert not file.error         # late a period on a slow computer, perhaps; refused, none
+        assert not file.error
+        # Each period is either recorded or missed (a slow computer may miss some), never both.
+        assert file.cycles + file.missed_total <= (time.monotonic() - began) / file.period + 3
         assert "Proceso" in runtime.operations.notice() and "Level, Text" in runtime.operations.notice()
         runtime.write("Text", "ya"); runtime.write("Level", 1)
         wait_for(lambda: runtime.operations.notice() == "", 20)

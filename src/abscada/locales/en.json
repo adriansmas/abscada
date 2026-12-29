@@ -1931,5 +1931,8 @@
  "Proyecto válido: {name} · {count} variables": "Valid project: {name} · {count} variables",
  "Respuesta a los textos enviados": "Answer to the texts sent",
  "El equipo puede contestar": "The device may answer",
- "El equipo nunca contesta": "The device never answers"
+ "El equipo nunca contesta": "The device never answers",
+ "sin preguntar todavía: antes van los equipos de la línea que sí responden": "not asked yet: the devices of the line that do answer go first",
+ "Ningún rol puede gestionar usuarios: da antes ese permiso a uno en «Proyecto → Usuarios y roles…»": "No role can manage users: give that permission to one first in “Project → Users and roles…”",
+ "Los usuarios están creados, pero el proyecto todavía no exige iniciar sesión: actívalo en «Proyecto → Usuarios y roles…».\n{error}": "The users are created, but the project does not require logging in yet: turn it on in “Project → Users and roles…”.\n{error}"
 }

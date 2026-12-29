@@ -88,7 +88,10 @@ def ask_new_project(parent):
     # The accounts first: a project that demands to log in always has who can do it.
     if ask_first_users(parent, project):
         project.security["enabled"] = True
-        project.save()
+        try:
+            project.save()
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(parent, tr("Nuevo proyecto"), tr("Los usuarios están creados, pero el proyecto todavía no exige iniciar sesión: actívalo en «Proyecto → Usuarios y roles…».\n{error}", error=exc))
     return project.manifest_path
 
 

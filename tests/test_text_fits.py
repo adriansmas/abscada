@@ -23,7 +23,8 @@ def test_a_text_that_does_not_fit_gets_smaller_and_the_others_stay():
     assert wrapped_size(family, 12, False, "uno dos tres cuatro", 60, 200) == 12      # it has more lines
     small = wrapped_size(family, 12, True, "SIN ALARMA", 60, 20)
     assert small < 12
-    assert QFontMetricsF(font(family, small, True)).horizontalAdvance("SIN ALARMA") <= 60
+    box = QFontMetricsF(font(family, small, True)).boundingRect(QRectF(0, 0, 60, 1000), Qt.TextFlag.TextWordWrap, "SIN ALARMA")
+    assert box.width() <= 60 and box.height() <= 20
     assert wrapped_size(family, 12, True, "W" * 500, 40, 20) == 5       # there is no letter for that
 
 

@@ -32,6 +32,9 @@ def curve_types(project, config):
     return {curve["tag"]: path_kind(project.types, roots, curve["tag"]) for curve in config["curves"]}
 
 
+CLOCK_STEP = 1     # seconds; less is the clock being adjusted, or two threads
+
+
 class LiveRows:
     """The last changes of a variable, oldest first."""
     def __init__(self):
@@ -39,12 +42,22 @@ class LiveRows:
 
     def add(self, tag, sample, lost):
         value = sample.value
-        # Never backwards, even if the clock of the computer is put back.
+        self.not_after(sample.timestamp)
+        # Never backwards.
         at = max(sample.timestamp, self.rows[-1]["recorded_at"]) if self.rows else sample.timestamp
         self.rows.append(dict(tag=tag, recorded_at=at, source_at=sample.timestamp, value=encode_value(value),
                               numeric=float(value) if isinstance(value, (int, float)) else None, quality=sample.quality, lost=lost))
         if len(self.rows) > LIVE_ROWS * 1.1:
             del self.rows[:-LIVE_ROWS]
+
+    def not_after(self, now):
+        """The clock of the computer was put back: what has a later time cannot be placed any more,
+        and the last value goes on from now. All of it is still in the archive."""
+        if not self.rows or self.rows[-1]["recorded_at"] <= now + CLOCK_STEP:
+            return
+        last = dict(self.rows[-1], recorded_at=now, lost=True)
+        del self.rows[bisect.bisect_right(self.rows, now, key=lambda row: row["recorded_at"]):]
+        self.rows.append(last)
 
     def _before(self, at):
         """Index of the row that tells the value at that time (0 if there is none)."""
@@ -259,6 +272,7 @@ class TrendViewer(Viewer):
         following = self.live.isChecked()
         start, end = (now - self.config.get("window_seconds", 600), now) if following else (seconds_of(self.start), seconds_of(self.end))
         for rows in self.live_rows.values():
+            rows.not_after(now)
             # Never what the plot still shows, even if it stopped following a long time ago.
             rows.forget(min(start, now - self.config.get("window_seconds", 600)))
         self.finish_query()

@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QDateTimeEdit, QFileDialog, QLabel, QMessageBox, Q
 from .i18n import tr
 from .local_time import local_time
 from .project_languages import default_language
+from .table_text import protect
 from .theme import CONTROLS, prepare_application
 
 READERS = ThreadPoolExecutor(max_workers=3, thread_name_prefix="abscada-query")
@@ -63,7 +64,9 @@ def write_csv(path, rows, columns):
     with open(path, "w", newline="", encoding="utf-8-sig") as file:
         writer = csv.writer(file)
         writer.writerow(columns)
-        writer.writerows([row.get(key, "") for key in columns] for row in rows)
+        for row in rows:       # a message or a comment is a text, never a formula of the spreadsheet
+            cells = (row.get(key, "") for key in columns)
+            writer.writerow([protect(cell) if isinstance(cell, str) else cell for cell in cells])
 
 
 def ask_csv_path(parent, filename):
