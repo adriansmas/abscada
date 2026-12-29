@@ -321,12 +321,14 @@ def test_a_live_trend_stops_at_the_last_reading_and_goes_on_alone(silent):
 
 
 def test_the_alarm_list_and_the_forcing_page_do_not_take_an_old_value_as_good(silent):
-    from types import SimpleNamespace
-    from abscada.forcing_editor import CURRENT, NAME, STATE, ForcingPage
+    from abscada.forcing_editor import CURRENT, NAME, STATE
+    from abscada.ui import Window
     from abscada.viewers import AlarmViewer
     device, window, go_silent, answer = silent
     alarms = AlarmViewer(window.project, window.runtime)
-    page = ForcingPage(SimpleNamespace(project=window.project, runtime=window.runtime, open_runtime=lambda: None))
+    studio = Window(window.project)
+    studio.runtime_window = window
+    page = studio.forcing_page
     page.resize(900, 400); page.show(); page.rebuild()
     row = next(r for r in range(page.table.rowCount()) if page.table.item(r, NAME).text() == "Level")
     def seen():
@@ -340,7 +342,8 @@ def test_the_alarm_list_and_the_forcing_page_do_not_take_an_old_value_as_good(si
         answer()
         assert seen() == ("good", "10", False)
     finally:
-        alarms.close(); page.close()
+        studio.runtime_window = None   # it belongs to the other window
+        alarms.close(); studio.close()
 
 
 def test_what_is_recorded_of_a_silent_device_is_not_good(silent):
