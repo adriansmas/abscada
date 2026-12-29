@@ -537,6 +537,8 @@ class ArchiveReader:
                 return []
             raise
         try:
+            if not connection.execute("PRAGMA user_version").fetchone()[0]:
+                return []   # it is being created: the version is the last thing written
             connection.row_factory = sqlite3.Row
             return body(lambda sql, values=(): [dict(row) for row in connection.execute(sql, values)])
         finally:

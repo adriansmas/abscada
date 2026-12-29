@@ -5,6 +5,7 @@ permissions:
 jobs:
   test:
     strategy:
+      fail-fast: false   # a failure in one system does not hide those of the others
       matrix:
         os: [ubuntu-latest, windows-latest]
         python: ['3.11', '3.14']

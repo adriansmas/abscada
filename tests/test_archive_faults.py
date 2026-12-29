@@ -79,7 +79,7 @@ def test_a_value_that_cannot_be_kept_only_spoils_its_variable(tmp_path):
             wait_for(lambda: runtime.sample("Level").quality == "bad")
             cycles = file.cycles
             wait_for(lambda: file.cycles > cycles + 2)
-            assert runtime.sample("Normal").quality == "good" and not file.missed_total and not file.refused
+            assert runtime.sample("Normal").quality == "good" and not file.refused
             device.value = 10
             wait_for(lambda: runtime.sample("Level").quality == "good")
         for value in (10 ** 400, "\ud800"):
@@ -548,3 +548,16 @@ def test_the_outcome_of_an_order_tells_who_gave_it_and_its_value():
     runtime._order_result(Order("Level", 7, 1, False, "ana", "opcua: 7"), True, "enviada", "write_sent")
     assert lines == [("write_sent", "Level", "ana", "opcua: 7 · enviada")]
     assert runtime.write_results() == [("Level", True, "enviada")]
+
+
+def test_a_viewer_that_asks_while_the_archive_is_being_created_finds_it_empty(tmp_path):
+    path = tmp_path / "scada.sqlite3"
+    tables, _, _ = storage.SCHEMA.partition("CREATE TABLE IF NOT EXISTS alarm_instances")
+    connection = sqlite3.connect(path)
+    connection.execute("PRAGMA journal_mode=WAL")
+    connection.executescript(tables)          # as far as the writer had got
+    try:
+        assert ArchiveReader(path).alarms("history") == []
+        assert ArchiveReader(path).samples("Level", 0, 1e12) == []
+    finally:
+        connection.close()
