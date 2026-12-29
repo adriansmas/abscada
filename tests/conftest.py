@@ -68,13 +68,13 @@ def isolated_studio_preferences(tmp_path_factory):
 
 
 @pytest.fixture
-def plc_project():
+def plc_project(tmp_path):
     pytest.importorskip("snap7")
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
     server, memory = create_server(port)
-    project = Project.load(Path(__file__).resolve().parents[1] / "examples/demo")
+    project = Project.load(Path(__file__).resolve().parents[1] / "examples/demo"); project.root = tmp_path
     project.connections[0]["port"] = port
     try:
         yield project
