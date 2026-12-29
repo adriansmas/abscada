@@ -234,6 +234,7 @@ def test_what_is_not_valid_is_refused_with_its_reason_and_stays(studio, errors, 
     panel[key] = text
     assert len(errors) == 1 and reason in errors[0]
     assert selected(studio) == before and panel[key] == text
+    assert studio.document()["elements"][-1] == before and not studio.history.changes(studio.project)
 
 
 @pytest.mark.parametrize("kind,key,low,high", [("text", "font_size", 8, 72), ("input", "decimals", 0, 10), ("gauge", "decimals", 0, 10), ("line", "stroke_width", 1, 100),
