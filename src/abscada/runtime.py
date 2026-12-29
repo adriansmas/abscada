@@ -37,6 +37,7 @@ class Runtime:
         for name, tag in self.tags.items():
             if tag.get("binding"):
                 owned[tag["binding"]["connection"]][name] = tag
+        self._internal = [name for name, tag in self.tags.items() if not tag.get("binding")]
         self._workers = {c["id"]: ConnectionWorker(c, owned[c["id"]], self.store, project.root, self._order_result)
                          for c in project.connections}
         self._started = False
@@ -130,8 +131,11 @@ class Runtime:
 
     def invalid_names(self):
         """``{connection: [names]}``: its variables without a valid reading now, also those with
-        a good value that has not been read again for too long. ``reading`` tells why."""
-        result = {}
+        a good value that has not been read again for too long. ``reading`` tells why. The
+        internal ones that somebody has marked as not valid come under ""."""
+        with self.store.lock:
+            marked = [name for name in self._internal if self.store.samples[name].quality != "good"]
+        result = {"": marked} if marked else {}
         for cid, worker in self._workers.items():
             with self.store.lock:
                 result[cid] = worker.invalid_names(time.monotonic())
@@ -144,7 +148,7 @@ class Runtime:
     def diagnostics(self):
         """Per connection:
 
-        - ``connected``, ``reconnects``, ``connect_ms`` (last connection, with its preparation).
+        - ``connected`` and for how long (``connected_ms``), ``reconnects``, ``connect_ms`` (last connection, with its preparation).
         - ``poll_ms``, ``cycle_ms`` (work of the last full cycle), ``cycle_p95_ms``,
           ``cycle_max_ms``, ``overruns`` (cycles longer than the period), ``errors`` of the
           last cycle and ``last_read`` (wall clock).

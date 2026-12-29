@@ -84,6 +84,7 @@ class ConnectionWorker:
         # Metrics (guarded by store.lock)
         self.cycle = dict(cycle_ms=None, requests=0, errors=0, last_read=None)
         self.reconnects, self.overruns, self.connect_ms = 0, 0, None
+        self.connected_since = 0.0
         self.past_requests = 0     # sent in the sessions already closed
         self.work, self.periods, self.latencies = (deque(maxlen=HISTORY) for _ in range(3))
         self.last_start = None
@@ -243,7 +244,7 @@ class ConnectionWorker:
             if self.failures:
                 self.reconnects += 1
             self.session += 1
-            self.connected = True
+            self.connected, self.connected_since = True, time.monotonic()
 
     def _disconnected(self, exc):
         """The connection failed: every reading is invalid. Seconds until the next attempt."""
@@ -445,6 +446,7 @@ class ConnectionWorker:
         ages = [now - at for at in self.read_at if at is not None]
         return dict(self.cycle, poll_ms=round(self.poll * 1000), groups=len(self.groups),
                     requests_total=self.past_requests + _requests(self.adapter), connected=self.connected, reconnects=self.reconnects,
+                    connected_ms=_ms(now - self.connected_since) if self.connected else 0,
                     cycle_p95_ms=_ms(percentile(self.work, .95)), cycle_max_ms=_ms(max(self.work, default=None)),
                     period_p50_ms=_ms(percentile(self.periods, .5)), period_p95_ms=_ms(percentile(self.periods, .95)),
                     period_max_ms=_ms(max(self.periods, default=None)), overruns=self.overruns,
