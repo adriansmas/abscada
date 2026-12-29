@@ -31,10 +31,6 @@ class GitError(ValueError):
     pass
 
 
-class IndexLocked(GitError):
-    """Another program is using the index of the user, or left it locked when it died."""
-
-
 def _text(data):
     return data.decode("utf-8", "surrogateescape")
 
@@ -201,11 +197,11 @@ class GitRepository:
         return commit
 
     def update_user_index(self, entries):
-        """The index of the user, only for those files. Raises IndexLocked."""
+        """The index of the user, only for those files."""
         index = self.folder / "index"
         result = self._git("-c", "core.splitIndex=false", "update-index", "-z", "--index-info", input=self._entries(entries), index=index)
         if result.returncode and b"index.lock" in result.stderr:
-            raise IndexLocked(tr("Otro programa de Git tiene bloqueado {path}", path=index.with_name("index.lock")))
+            raise GitError(tr("Otro programa de Git tiene bloqueado {path}", path=index.with_name("index.lock")))
         self._output(result)
 
     def pack(self, commit):

@@ -6,9 +6,11 @@ the user has staged take part, and nothing in the repository (hooks, signatures,
 change it, prevent it or run because of it. Which documents belong to the project, and
 therefore which removals are recorded, comes from ``project_documents``.
 """
+import codecs
 import json
 import logging
 import os
+import shutil
 import threading
 import time
 from collections import deque
@@ -16,10 +18,11 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from .git_repository import GitError, GitRepository, IndexLocked
+from .durable import replace, write_synced
+from .git_repository import GitError, GitRepository
 from .i18n import tr
-from .project_documents import is_managed, is_manifest
-from .project_files import WORKING_FILES
+from .project_documents import FOLDERS, is_managed, is_manifest
+from .project_files import SAVE_PREFIX, SUFFIX, WORKING_FILES
 from .project_storage import Revision
 
 log = logging.getLogger("abscada.versions")
@@ -27,8 +30,13 @@ log = logging.getLogger("abscada.versions")
 # Versioned with the documents although a save does not write them: images, accounts and trusted
 # certificates. The passwords of the connections and the private key never are.
 _FOLDERS = ("assets", "pki/trusted")
-_FILES = ("users.json", ".gitignore")
+_FILES = ("users.json", ".gitignore", ".gitattributes")
 _IGNORED = (*("/" + name for name in WORKING_FILES), "/runtime/", "/secrets.json", "/pki/own/", "/pki/rejected/", "__pycache__/", "*.pyc")
+# A version has the exact bytes of the save. Without this, the Git of the user would convert the line
+# endings when it takes the files out or compares them (that of Windows does it unless told not to),
+# and the whole project would seem modified. Only for the project: other files are of the user.
+_EXACT = tuple(pattern + " -text" for pattern in (
+    "/*" + SUFFIX, "/*.json", *(f"/{folder}/**" for folder in (*FOLDERS, *_FOLDERS)), "/.gitignore", "/.gitattributes"))
 _AUTHOR = ("abSCADA", "abscada@localhost")
 _SHORT = 10
 # Another Git program (an editor asking for the status) uses the index only for a moment.
@@ -63,6 +71,34 @@ def _others(root, known):
     return result
 
 
+def _add_lines(path, lines, first=False):
+    """Add the lines a file of rules lacks: at the end, or ``first`` where any rule of the user
+    prevails over them."""
+    if path.is_symlink():
+        return          # Git does not follow it, and it may lead out of the project
+    content = path.read_bytes() if path.exists() else b""
+    if content.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return          # Git does not understand it either
+    present = {line.strip() for line in content.decode("utf-8", "replace").removeprefix("\ufeff").splitlines()}
+    missing = "".join(line + "\n" for line in lines if line not in present).encode("utf-8")
+    if not missing:
+        return
+    if first:
+        mark = codecs.BOM_UTF8 if content.startswith(codecs.BOM_UTF8) else b""
+        content = mark + missing + content.removeprefix(mark)
+    else:
+        content += (b"\n" if content and not content.endswith(b"\n") else b"") + missing
+    # Whole or not at all: the file may be the work of the user.
+    temporary = path.with_name(SAVE_PREFIX + path.name)
+    try:
+        write_synced(temporary, content)
+        if path.exists() and os.name != "nt":
+            shutil.copymode(path, temporary)
+        replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def _mode(entry):
     """That of the last version, if it was also a file: links and submodules are something else."""
     return entry[0] if entry and entry[0].startswith("100") else "100644"
@@ -81,20 +117,17 @@ class ProjectGit:
         """Create the repository, still without versions."""
         if not self.enabled():
             GitRepository(self.root).create()
-        self._ignore()
+        self._rules()
 
     def initialize(self):
         self.prepare()
         self.commit(tr('Proyecto inicial'))
 
-    def _ignore(self):
-        path = self.root / ".gitignore"
-        content = path.read_bytes() if path.exists() else b""
-        present = {line.strip() for line in content.decode("utf-8", "replace").splitlines()}
-        missing = [line for line in _IGNORED if line not in present]
-        if missing:
-            separator = b"\n" if content and not content.endswith(b"\n") else b""
-            path.write_bytes(content + separator + "".join(line + "\n" for line in missing).encode("utf-8"))
+    def _rules(self):
+        """What Git has to know of a project, also when it is the user who runs it. In repositories
+        of older versions the lines that are missing are added; those of the user stay."""
+        _add_lines(self.root / ".gitignore", _IGNORED)
+        _add_lines(self.root / ".gitattributes", _EXACT, first=True)
 
     def snapshot(self, message=None, known=None):
         """What the version of the last save holds. ``known``: {file: signature} of the images and
@@ -102,8 +135,7 @@ class ProjectGit:
         disk = self.project.disk
         if disk is None or disk.revision.root != self.root:
             raise ValueError(tr("Guarda el proyecto antes de crear una versión"))
-        # Older versions did not ignore all of them, nor the passwords and the private key.
-        self._ignore()
+        self._rules()
         manifests = frozenset(entry.name for entry in os.scandir(self.root) if is_manifest(entry.name))
         return Snapshot(disk.revision, _others(self.root, known or {}), manifests, (message or "").strip() or tr('Guardar proyecto'))
 
@@ -153,12 +185,11 @@ class ProjectGit:
                 repository.update_user_index({name: tracked.get(name) for name in names})
                 pending.clear()
                 return ""
-            except IndexLocked as exc:
+            except (GitError, OSError) as exc:
+                # On Windows an antivirus can also hold the files of the index for a moment.
                 if time.monotonic() < deadline:
                     time.sleep(0.1)
                     continue
-                reason = str(exc)
-            except (GitError, OSError) as exc:
                 reason = str(exc)
             return tr("el área de preparación de Git no se ha actualizado y mostrará cambios que no son tuyos hasta la próxima "
                       "versión: {reason}", reason=reason)
