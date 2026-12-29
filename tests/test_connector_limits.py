@@ -417,7 +417,8 @@ def test_rtu_converter_that_closes_idle_connections():
 
     def handle(data, send):
         received.append(data[1])
-        send(frame(data[0], 3, b"\x02\x00\x2a") if data[1] == 3 else frame(data[0], data[1], data[2:6]))
+        answers = {3: frame(data[0], 3, b"\x02\x00\x2a"), 16: frame(data[0], 16, data[2:6])}
+        send(answers.get(data[1]) or frame(data[0], data[1] | 0x80, b"\x01"))
     device = Device(handle)
     adapter = ModbusRTU(tcp(device.port, timeout_ms=2000))
     adapter.connect()
@@ -433,7 +434,8 @@ def test_rtu_converter_that_closes_idle_connections():
         assert adapter.read(address, "int") == 42
         hang_up()
         adapter.write(address, "int", 7)
-        assert received == [3, 3, 16]
+        # Each opening is checked with the three functions the slave does not know, and a reading.
+        assert [sorted(received[n:n + 4]) for n in (0, 4, 8)] == [[1, 2, 3, 4]] * 3 and received[12:] == [16]
     finally:
         adapter.close()
         device.stop()
@@ -475,6 +477,9 @@ def ua_server():
         for name, kind in (("b", ua.VariantType.Byte), ("f", ua.VariantType.Float)):
             node = await server.nodes.objects.add_variable_with_id(ua.NodeId(name, namespace), ua.QualifiedName(name, namespace), ua.Variant(1, kind))
             await node.set_writable()
+        # A PLC whose text is in Latin-1: its bytes are not UTF-8 on the wire.
+        await server.nodes.objects.add_variable_with_id(ua.NodeId("latin", namespace), ua.QualifiedName("latin", namespace),
+                                                        ua.Variant("Le\udcf1a", ua.VariantType.String))
         limit = server.get_node(ua.NodeId(ua.ObjectIds.Server_ServerCapabilities_OperationLimits_MaxNodesPerRead))
         state["publish"] = lambda number: asyncio.run_coroutine_threadsafe(
             limit.write_value(number, ua.VariantType.UInt32), state["loop"]).result(5)
@@ -516,6 +521,24 @@ def test_opcua_order_that_does_not_fit_and_unknown_nodes(ua_client):
             ua_client.write(address, "int", 1)
         with pytest.raises(AddressError):
             ua_client.read(address, "int")
+
+
+def test_opcua_text_that_is_not_utf8_only_loses_its_variable(ua_server, tmp_path):
+    binding = lambda name: dict(connection="ua", version=1, address=dict(node=f"nsu=urn:planta;s={name}"))
+    variables = [dict(name="Text", type="string", initial="", binding=binding("latin")),
+                 dict(name="Number", type="float", initial=0.0, binding=binding("f"))]
+    project = Project(tmp_path, dict(schema_version=1, name="UA", startup_screen="main"), {}, variables,
+                      [dict(ua_server[0], poll_ms=50)], {"main": dict(width=100, height=100, elements=[])}, {})
+    project.validate()
+    runtime = Runtime(project)
+    runtime.start()
+    try:
+        wait_for(lambda: runtime.sample("Number").quality == "good" and runtime.sample("Text").quality == "bad")
+        text = runtime.sample("Text")
+        assert "Unicode" in text.error and text.value == "" and runtime.sample("Number").value == 1.0
+        assert runtime.diagnostics()["ua"]["connected"]
+    finally:
+        runtime.stop()
 
 
 def test_opcua_asks_for_the_namespaces_once(ua_client):

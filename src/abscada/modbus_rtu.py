@@ -4,11 +4,12 @@ Same areas, zero-based offsets and encodings as Modbus TCP; the slave is chosen 
 because one port serves the whole RS-485 bus. Reads of contiguous data are grouped, and a
 slave that does not answer only marks its own variables as bad.
 """
+import random
 import struct
 import time
 from . import modbus
-from .protocol_definition import DeviceError, Field, ProtocolDefinition
-from .serial_link import Answer, Garbled, LateAnswer, LineError, Link, NoAnswer, Rests, Turns, transport_fields
+from .protocol_definition import DeviceError, Field, NotYet, ProtocolDefinition
+from .serial_link import Answer, Check, Garbled, LateAnswer, LineError, Link, NoAnswer, Request, Rests, Turns, transport_fields
 from .i18n import tr
 
 READ_FUNCTIONS = {"coils": 1, "discrete_inputs": 2, "holding_registers": 3, "input_registers": 4}
@@ -80,17 +81,23 @@ class ModbusRTU:
         self.received = b""   # beginning of a frame that has not arrived whole
         self.turns = Turns(self, config.get("timeout_ms", 1000) / 1000)
         self.rests = Rests()
+        self.readable = {}    # unit -> (function, start, count) of the last correct reading
         self.transport_requests = 0
 
     def connect(self):
         self.link = Link(self.config)
-        self.link.open()
+        self._open()
         # Silence of 3.5 characters between frames (fixed 1.75 ms above 19200 baud, per the standard).
         baud = self.config.get("baudrate", 9600)
         self.gap = max(0.00175 if baud > 19200 else 3.5 * 11 / baud, self.config.get("gap_ms", 0) / 1000)
         self.last_io = 0.0
 
     # -- the line ----------------------------------------------------------
+    def _open(self):
+        self.link.open()
+        self.received = b""
+        self.turns.opened()
+
     def clear(self):
         dropped, self.received = len(self.received), b""
         try:
@@ -99,7 +106,8 @@ class ModbusRTU:
             # The converter closed the connection for being idle. Nothing was sent yet: a new
             # one serves for reads and orders alike.
             self.link.close()
-            self.link.open()
+            self._open()
+            return False
         # Fewer bytes are the noise of a transceiver that changes direction, not an answer.
         return dropped >= SHORTEST_FRAME
 
@@ -133,10 +141,32 @@ class ModbusRTU:
         return Answer(message, message[0], function & 0x7F, detail)
 
     # -- requests ----------------------------------------------------------
-    def _ask(self, unit, function, payload, detail):
-        """The answer without address, function and CRC. ``detail`` is what it must repeat."""
+    @staticmethod
+    def _reading(unit, function, start, count):
+        size = (count + 7) // 8 if function <= 2 else count * 2
+        return Request(frame(unit, function, struct.pack(">HH", start, count)), unit, function, size)
+
+    def _check(self, unit, function, start, count):
+        """The two ways ``Turns`` has to get in step with a slave: parts of the reading, with
+        other lengths, or one datum with each of the other functions, where an exception will do
+        as well because it says its function. Short readings begin with the second."""
+        step = 8 if function <= 2 else 1
+        whole = -(-count // step)
+
+        def lengths():
+            others = [n for n in range(1, max(whole, 5)) if n != whole and start + n * step <= 65536]
+            return [self._reading(unit, function, start, n * step) for n in random.sample(others, min(3, len(others)))]
+
+        def functions():
+            others = [other for other in READ_FUNCTIONS.values() if other != function]
+            return [self._reading(unit, other, start, 1) for other in random.sample(others, 3)]
+        return Check(self._reading(unit, function, start, count), (lengths, functions), 0 if whole > 3 else 1)
+
+    def _ask(self, request, check, order=False):
+        """The answer without address, function and CRC."""
+        unit, function = request.peer, request.function
         try:
-            message = self.turns.ask(frame(unit, function, payload), unit, function, detail)
+            message = self.turns.ask(request, check, order)
         except LateAnswer as exc:
             if function <= 4:
                 raise DeviceError(tr("Esclavo {unit}: {error}", unit=unit, error=exc)) from None
@@ -144,7 +174,7 @@ class ModbusRTU:
         except NoAnswer:
             raise SlaveSilent(tr("El esclavo {unit} no responde", unit=unit)) from None
         except LineError as exc:
-            raise DeviceError(tr("Esclavo {unit}: {error}", unit=unit, error=exc)) from None
+            raise (NotYet if isinstance(exc, NotYet) else DeviceError)(tr("Esclavo {unit}: {error}", unit=unit, error=exc)) from None
         if message[1] & 0x80:
             code = message[2]
             raise modbus.request_error(code, tr("Esclavo {unit}: excepción Modbus {code} ({text})",
@@ -153,9 +183,9 @@ class ModbusRTU:
 
     def _read(self, unit, area, start, count):
         self.rests.check(unit)
-        size = (count + 7) // 8 if area in modbus.BIT_AREAS else count * 2
+        function = READ_FUNCTIONS[area]
         try:
-            body = self._ask(unit, READ_FUNCTIONS[area], struct.pack(">HH", start, count), size)
+            body = self._ask(self._reading(unit, function, start, count), self._check(unit, function, start, count))
         except SlaveSilent as exc:
             self.rests.silent(unit, exc)
             raise
@@ -163,6 +193,7 @@ class ModbusRTU:
             self.rests.answered(unit)
             raise
         self.rests.answered(unit)
+        self.readable[unit] = function, start, count
         return body[1:]
 
     def read(self, address, kind):
@@ -188,7 +219,9 @@ class ModbusRTU:
                 function, payload = 6, struct.pack(">H", offset) + data
             else:
                 function, payload = 16, struct.pack(">HHB", offset, len(data) // 2, len(data)) + data
-        self._ask(unit, function, payload, payload[:4])
+        # In doubt, the check is a reading: an order is sent once and only once.
+        reading = self.readable.get(unit, (READ_FUNCTIONS[a["area"]], offset, modbus.ENCODINGS[a["encoding"]][1]))
+        self._ask(Request(frame(unit, function, payload), unit, function, payload[:4]), self._check(unit, *reading), True)
 
     def close(self):
         if self.link:

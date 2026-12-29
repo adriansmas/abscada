@@ -4,8 +4,8 @@ import threading
 import time
 from collections import deque
 from .block_reads import PlannedRead
-from .protocol_definition import AddressError, DeviceError, Field, ProtocolDefinition
-from .serial_link import Answer, Framer, LineError, Link, NoAnswer, Rests, Turns, decode, encode, transport_fields, unescape
+from .protocol_definition import AddressError, DeviceError, Field, NotYet, ProtocolDefinition
+from .serial_link import Answer, Framer, LineError, Link, NoAnswer, Request, Rests, Turns, decode, encode, transport_fields, unescape
 from .i18n import tr
 
 FUNCTIONS = (("rx", tr("Última trama recibida"), ("string",)),
@@ -94,6 +94,9 @@ class SerialAscii:
                              c.get("frame_length", 16), c.get("silence_ms", 50) / 1000)
         self.link = Link(c)
         self.link.open()
+        self.frames.clear()
+        self.answers_due.clear()
+        self.turns.opened()
         self.stop.clear()
         self.error, self.received_at = None, time.monotonic()
         self.thread = threading.Thread(target=self._receive, name="abscada-serial-rx", daemon=True)
@@ -144,14 +147,14 @@ class SerialAscii:
     def _request(self, command):
         self.rests.check(command)
         try:
-            text = self.turns.ask(self._bytes(command))
+            text = self.turns.ask(Request(self._bytes(command)))
         except NoAnswer:
             error = AddressError(tr("Sin respuesta a «{command}»", command=command))
             self.rests.silent(command, error)
             raise error from None
         except LineError as exc:
             self.rests.answered(command)
-            raise DeviceError(f"«{command}»: {exc}") from None
+            raise (NotYet if isinstance(exc, NotYet) else DeviceError)(f"«{command}»: {exc}") from None
         self.rests.answered(command)
         return text
 
@@ -161,7 +164,7 @@ class SerialAscii:
             try:
                 self.receive(self.answers_due[0])
                 self.acknowledges = True
-                missing = bool(self.turns.owed)   # it may be the one owed, and this one still to come
+                missing = self.turns.doubt() is not None   # it may be the one owed, and this one still to come
             except TimeoutError:
                 missing = self.acknowledges
             if missing:
@@ -189,7 +192,7 @@ class SerialAscii:
 
     def _tell(self, data):
         """Send something that may have an answer or not: the next request waits for it."""
-        if not self.answers_due and self.clear() and self.turns.owed:
+        if not self.answers_due and self.clear() and self.turns.doubt():
             self.turns.owe()
         self.send(data)
         self.answers_due.append(time.monotonic() + 2 * self.timeout)

@@ -5,8 +5,8 @@ import codecs
 import select
 import socket
 import time
-from dataclasses import dataclass, field
-from .protocol_definition import DeviceError, Field
+from dataclasses import dataclass
+from .protocol_definition import DeviceError, Field, NotYet
 from .i18n import tr
 
 
@@ -193,7 +193,7 @@ class LateAnswer(LineError):
         self.content = content
 
 
-class OutOfStep(LineError):
+class OutOfStep(LineError, NotYet):
     """What arrived, or would arrive, may be the answer to an earlier request."""
 
 
@@ -202,59 +202,188 @@ class Garbled(LineError):
 
 
 @dataclass(frozen=True)
+class Request:
+    """``function`` and ``detail`` are what its answer repeats of it: all that tells it from others."""
+    data: bytes
+    peer: object = None
+    function: object = None
+    detail: object = None
+
+
+@dataclass(frozen=True)
 class Answer:
-    """A frame from the line. ``function`` and ``detail`` are all it says about its request;
-    without ``detail`` (an exception, plain text) it may answer any request of that function."""
+    """A frame from the line. Without ``detail`` (an exception, plain text) it may answer any
+    request of its function."""
     content: object
     peer: object = None
     function: object = None
     detail: object = None
 
-    def fits(self, function, detail):
-        return self.function == function and self.detail in (None, detail)
+    def fits(self, request):
+        return self.function == request.function and self.detail in (None, request.detail)
 
 
-@dataclass
-class _Owed:
-    """Requests a device has not answered: it may still do it."""
-    requests: set = field(default_factory=set)  # (function, detail) of each one
-    quiet_until: float | None = None            # listening: in step again if nothing comes until then
+@dataclass(frozen=True)
+class Check:
+    """How to know that nothing old is left before ``wanted``, a harmless request that can be
+    repeated. Each of ``ways`` gives, every time anew, other harmless requests to the same peer
+    with answers unlike each other's and unlike the wanted one. ``first``: the way to begin with."""
+    wanted: Request
+    ways: tuple
+    first: int = 0
 
-    def may_be_answered_by(self, answer):
-        return any(answer.fits(*request) for request in self.requests)
+
+class _Doubt:
+    """What a device may still answer: ``requests`` or, if ``anything``, who knows what (whoever
+    used the line before)."""
+
+    def __init__(self, anything, way=None):
+        self.anything, self.requests = anything, set()
+        self.quiet_until = None   # listening: in step again if nothing comes until then
+        self.way = way            # of the check; the one after the last is to listen
+        self.retried = False      # it answers, and the ways were tried again knowing it
+
+    def may_cause(self, answer):
+        return self.anything or any(answer.fits(request) for request in self.requests)
+
+    def confuses(self, request):
+        return self.anything or any((r.function, r.detail) == (request.function, request.detail) for r in self.requests)
 
 
 class Turns:
     """One request at a time over a line whose answers do not say which request they answer.
 
     Taking a late answer for the next one shifts every value from then on, so a value is only
-    delivered when no earlier request can have caused its frame:
+    delivered when no other request can have caused its frame.
 
-    1. After a timeout or a damaged frame nothing is sent until the line has been silent for
-       another timeout. An answer that comes meanwhile settles it: there was only one to come.
-    2. If it never came, the device *owes* an answer. The next one is believed only if it cannot
-       be the one owed: devices answer in order, so another function or length proves that
-       everything before it is gone. If they cannot be told apart it is dropped, and nothing that
-       could be confused is asked again until the device has been silent for ``PATIENCE`` timeouts.
+    **After a timeout or a damaged frame** nothing is sent until the line has been silent for
+    another timeout. An answer that comes meanwhile settles it: there was only one to come. If
+    it never came, the device is in doubt.
 
-    Each ``peer`` (slave) has its own debts: the rest of the bus only waits for step 1. An answer
-    may be as late as it likes; what this cannot see is a device that owes several and lets more
-    than ``PATIENCE`` timeouts pass between two of them.
+    **When the line is opened** (also the first time, and after a cut) every device is in doubt:
+    a converter keeps what it was asked by the connection before, by a program that was killed or
+    by another master, and delivers it to whoever is connected. Hence no memory is kept from one
+    connection to the next: assuming the worst covers what it would tell, and more.
 
-    ``line`` gives ``clear()`` (drop the input; true if there were answers in it),
-    ``send(data)`` and ``receive(deadline)`` (an ``Answer``, ``TimeoutError`` or ``Garbled``)."""
-    PATIENCE = 5
+    A device in doubt answers in order, so whatever it owes comes before the answer to anything
+    asked now. There are two ways to know that nothing is left:
+
+    - The check (``Check``), if the line can make requests with different answers: some of them
+      and then the wanted one. An answer that fits its request is its own or was left from before.
+      One that is its own proves that all the previous ones have come. So this only fails if there
+      were as many answers left as requests in the check, of the same functions and lengths and in
+      the same order, which changes every time.
+    - Listening: the first answer is dropped and nothing that could be confused is asked until the
+      device has been silent for ``PATIENCE`` timeouts. It misses an answer that comes later than
+      that after the one before.
+
+    Each ``peer`` (slave) has its own doubt. ``line`` gives ``clear()`` (drop the input; true if
+    there were answers in it), ``send(data)`` and ``receive(deadline)`` (an ``Answer``,
+    ``TimeoutError`` or ``Garbled``), and calls ``opened()``."""
+    PATIENCE, ROUNDS = 5, 3
 
     def __init__(self, line, timeout, clock=time.monotonic):
         self.line, self.timeout, self.clock = line, timeout, clock
-        self.owed = {}
+        self.known = set()     # peers in step, or whose doubt is written down
+        self.doubts = {}       # peer -> _Doubt
+        self.ways = {}         # peer -> the way that worked the last time
 
-    def ask(self, data, peer=None, function=None, detail=None):
-        """Send ``data`` and return the content of its answer, or raise a ``LineError``."""
+    def opened(self):
+        """The line is new, or somebody else speaks on it: anything may come from anybody."""
+        self.known.clear()
+        self.doubts.clear()
+
+    def doubt(self, peer=None):
+        """The doubt about ``peer``, or None if it is in step."""
+        if peer not in self.known:
+            self.known.add(peer)
+            self.doubts[peer] = _Doubt(True, self.ways.get(peer))
+        doubt = self.doubts.get(peer)
+        if doubt and doubt.quiet_until is not None and self.clock() >= doubt.quiet_until:
+            if doubt.way is not None:
+                self.ways[peer] = doubt.way
+            del self.doubts[peer]
+            return None
+        return doubt
+
+    def ask(self, request, check=None, always=False):
+        """Send ``request`` and return the content of its answer, or raise a ``LineError``.
+
+        ``check``: how to get in step with the peer if it is in doubt. ``always``: an order, sent
+        once and in any case, even if its confirmation will not be believed."""
         if self.line.clear():
-            self._disturbed()
-        self._admit(peer, function, detail)
-        self.line.send(data)
+            if check:
+                self.opened()   # nobody had asked for it: somebody else speaks, or we are late
+            else:
+                self._disturbed()
+        doubt = self.doubt(request.peer)
+        listening = check is None
+        if doubt and doubt.confuses(request):
+            if check:
+                if doubt.way is None:
+                    doubt.way = check.first
+                listening = doubt.way == len(check.ways)
+            if not listening:
+                try:
+                    answer, elapsed = self._check(doubt, check)
+                    if check.wanted == request:
+                        return self._content(answer, elapsed)
+                except LineError:
+                    if not always:
+                        raise
+            elif doubt.quiet_until is not None and not always:
+                raise OutOfStep(tr("sin preguntar: se espera a que no lleguen respuestas atrasadas"))
+        try:
+            answer, elapsed, _ = self._exchange(request)
+        except NoAnswer:
+            if check and listening:
+                self.doubts[request.peer].way = 0   # it is off: begin again when it comes back
+            raise
+        doubt = self.doubts.get(request.peer)
+        if doubt:
+            if doubt.may_cause(answer):
+                if check and listening and not doubt.retried and self.ways.get(request.peer) != doubt.way:
+                    doubt.way, doubt.retried = 0, True   # it was off when the ways were tried
+                else:
+                    self._heard(request.peer)
+                raise OutOfStep(tr("respuesta descartada: puede ser la de una petición anterior"))
+            del self.doubts[request.peer]
+        return self._content(answer, elapsed)
+
+    def _content(self, answer, elapsed):
+        if elapsed is not None:
+            raise LateAnswer(tr("respondió en {elapsed} ms, más que el timeout de {timeout} ms",
+                                elapsed=round(elapsed * 1000), timeout=round(self.timeout * 1000)), answer.content)
+        return answer.content
+
+    def _check(self, doubt, check):
+        """Get in step with a peer: the answer to ``wanted`` and its delay if it was late."""
+        peer = check.wanted.peer
+        for _ in range(self.ROUNDS):
+            requests = [*check.ways[doubt.way](), check.wanted]
+            for request in requests:
+                try:
+                    answer, elapsed, clean = self._exchange(request)
+                except NoAnswer:
+                    doubt.way += 1   # off, or it does not answer this
+                    raise
+                if answer.detail is None and sum(r.function == request.function for r in requests) > 1:
+                    doubt.way += 1   # an exception that might be the answer to several of them
+                    raise OutOfStep(tr("respuesta descartada: puede ser la de una petición anterior"))
+                if not clean:
+                    break            # another was waiting: from the beginning
+            else:
+                self.ways[peer] = doubt.way
+                self.doubts.pop(peer, None)
+                return answer, elapsed
+        raise OutOfStep(tr("llegan respuestas que no corresponden a lo que se pregunta"))
+
+    def _exchange(self, request):
+        """Send a request and wait: (the first answer that fits it, seconds if it came after the
+        timeout, whether nothing else came from the same peer)."""
+        if request.peer in self.doubts:
+            self.doubts[request.peer].quiet_until = None   # speaking is not listening
+        self.line.send(request.data)
         sent = self.clock()
         deadline, late, trouble = sent + self.timeout, False, None
         while True:
@@ -269,61 +398,35 @@ class Turns:
                 trouble, late = exc, True
                 self._disturbed()
             else:
-                if answer.peer == peer and answer.fits(function, detail):
-                    if not self._believe(peer, answer):
-                        raise OutOfStep(tr("respuesta descartada: puede ser la de una petición anterior"))
-                    if late:
-                        raise LateAnswer(tr("respondió en {elapsed} ms, más que el timeout de {timeout} ms",
-                                            elapsed=round((self.clock() - sent) * 1000), timeout=round(self.timeout * 1000)), answer.content)
-                    return answer.content
+                if answer.peer == request.peer and answer.fits(request):
+                    return answer, self.clock() - sent if late else None, trouble is None
                 self._heard(answer.peer)
-                if answer.peer == peer:
+                if answer.peer == request.peer:
                     trouble = OutOfStep(tr("la respuesta no corresponde a la petición"))
             if late:
                 if self.clock() - sent > (1 + self.PATIENCE) * self.timeout:
                     raise ConnectionError(tr("La línea no queda en silencio"))
                 deadline = self.clock() + self.timeout
-        if isinstance(trouble, Garbled):
-            if self.owed:   # whose answer was it? With no debts there was only one to come
-                self.owe(peer, function, detail)
-            raise trouble
-        self.owe(peer, function, detail)
+        self.owe(request)
         raise trouble or NoAnswer(tr("no responde"))
 
-    def owe(self, peer=None, function=None, detail=None):
+    def owe(self, request=Request(b"")):
         """An answer was expected and has not come: it may still do it."""
-        owed = self.owed.setdefault(peer, _Owed())
-        owed.requests.add((function, detail))
-        owed.quiet_until = None
-
-    def _admit(self, peer, function, detail):
-        owed = self.owed.get(peer)
-        if owed is None or owed.quiet_until is None:
-            return
-        if self.clock() >= owed.quiet_until:
-            del self.owed[peer]
-        elif (function, detail) in owed.requests:
-            raise OutOfStep(tr("sin preguntar: se espera a que no lleguen respuestas atrasadas"))
-
-    def _believe(self, peer, answer):
-        """The answer fits the request: whether nothing owed can have caused it."""
-        owed = self.owed.get(peer)
-        if owed is not None:
-            if owed.may_be_answered_by(answer):
-                self._heard(peer)
-                return False
-            del self.owed[peer]
-        return True
+        doubt = self.doubt(request.peer)
+        if doubt is None:
+            doubt = self.doubts[request.peer] = _Doubt(False, self.ways.get(request.peer))
+        doubt.requests.add(request)
+        doubt.quiet_until = None
 
     def _heard(self, peer):
         """``peer`` answers again: from now on, silence means that it owes nothing."""
-        if peer in self.owed:
-            self.owed[peer].quiet_until = self.clock() + self.PATIENCE * self.timeout
+        if peer in self.doubts:
+            self.doubts[peer].quiet_until = self.clock() + self.PATIENCE * self.timeout
 
     def _disturbed(self):
         """Something came and nobody knows from whom: it was no silence for those listened to."""
-        for peer, owed in self.owed.items():
-            if owed.quiet_until is not None:
+        for peer, doubt in self.doubts.items():
+            if doubt.quiet_until is not None:
                 self._heard(peer)
 
 

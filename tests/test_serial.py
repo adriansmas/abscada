@@ -4,6 +4,7 @@ import struct
 import threading
 import time
 import pytest
+from abscada.connection_diagnostics import read_once
 from abscada.modbus import plan
 from abscada.modbus_rtu import DEFINITION as RTU, ModbusRTU, crc16, frame
 from abscada.project import Project
@@ -162,11 +163,13 @@ def test_raw_request_response(scale):
     adapter.connect()
     try:
         request = dict(function="request", command="O8")
-        assert adapter.read(request, "string") == "+0012.34 G S"
+        # The first answer of a line just opened may be somebody else's: it is dropped.
+        assert read_once(adapter, dict(address=request), "string", 5) == "+0012.34 G S"
+        count = adapter.read(dict(function="count"), "int")
         weight[0] = "-0001.00 G U"
         assert adapter.read(request, "string") == "-0001.00 G U"
         assert adapter.read(dict(function="rx"), "string") == "-0001.00 G U"
-        assert adapter.read(dict(function="count"), "int") == 2
+        assert adapter.read(dict(function="count"), "int") == count + 1
         assert adapter.read(dict(function="request", command="T"), "string") == "A00"
         with pytest.raises(AddressError, match="SIN"):
             adapter.read(dict(function="request", command="SIN"), "string")
@@ -223,7 +226,7 @@ def test_raw_over_a_serial_port_url():
     try:
         adapter.write(dict(function="send"), "string", "\\x02hola\\x03")
         wait_for(lambda: adapter.read(dict(function="rx"), "string") == "hola")
-        assert adapter.read(dict(function="request", command="\\x02eco\\x03"), "string") == "eco"
+        assert read_once(adapter, dict(address=dict(function="request", command="\\x02eco\\x03")), "string", 5) == "eco"
     finally:
         adapter.close()
 
@@ -329,7 +332,7 @@ def test_rtu_reads_writes_and_reports_slave_errors(slaves):
         with pytest.raises(DeviceError, match="no responde"):
             adapter.read(dict(unit_id=2, offset=0, encoding="int16"), "int")
         with pytest.raises(AddressError, match="excepción Modbus 2"):
-            adapter.read(dict(unit_id=3, offset=0, encoding="int16"), "int")
+            read_once(adapter, dict(address=dict(unit_id=3, offset=0, encoding="int16")), "int", 5)
         groups = adapter.prepare_reads([(level, "float"), (dict(unit_id=2, offset=0, encoding="int16"), "int")])
         assert groups[0]() == {0: 12.5}
         with pytest.raises(GroupError) as failed:

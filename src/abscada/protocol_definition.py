@@ -25,6 +25,10 @@ class DeviceError(Exception):
     on a shared bus, function not supported). The link is fine and stays open."""
 
 
+class NotYet(DeviceError):
+    """Nothing can be said for the moment, with the device working: asking again later will do."""
+
+
 class DoubtfulError(DeviceError):
     """The device answered with a general fault that some makers also use for an address that
     does not exist (Modbus exception 4). A grouped read finds out which of the two it is."""

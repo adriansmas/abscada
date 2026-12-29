@@ -117,10 +117,19 @@ Un esclavo que no responde no se vuelve a preguntar en 1, 2, 4… hasta 30 s, pa
 Ni Modbus RTU ni un equipo de texto dicen en su respuesta a qué petición contestan. Tomar una respuesta atrasada por la siguiente cambiaría los valores de sitio con calidad buena. Por eso, en Modbus RTU y en «Petición y respuesta»:
 
 - Tras un *timeout*, un CRC incorrecto o una respuesta que no corresponde, no se envía nada hasta que la línea calla durante otro *timeout*. Si la respuesta llega en ese plazo, se descarta y todo sigue: solo queda en *bad* esa variable, con lo que tardó. **Si ves «respondió en 330 ms, más que el timeout de 300 ms», sube el timeout.** Una orden que se confirma en ese plazo sí cuenta como hecha.
-- Si no llega, el esclavo queda debiendo una respuesta. La siguiente solo se cree si no puede ser la que debe (otra función u otra longitud, que en Modbus RTU demuestra que lo anterior ya pasó). Si no se distinguen, se descarta, y lo que podría confundirse queda en *bad* hasta que el equipo calla durante 5 *timeouts*. Los demás esclavos y las órdenes que se distinguen no esperan.
-- Una orden que podría confundirse con otra sin confirmar no se envía, y falla diciéndolo.
+- Si no llega, ese equipo queda en duda. También lo están **todos al abrir la línea**: al arrancar, al reconectar y cuando el conversor cierra la conexión por inactividad. Un conversor puede guardar respuestas de la conexión anterior, de un Runtime que se cerró de golpe o de otro programa, y entregarlas al siguiente que se conecte.
+- Un equipo en duda no da ningún valor por bueno hasta comprobar que no queda nada atrasado. Los demás esclavos no esperan.
+- Una orden se envía una sola vez aunque haya duda, pero si su confirmación puede ser la de otra anterior se da por **no confirmada**: comprueba el valor leído.
 
-Límite: si un equipo debe varias respuestas y deja pasar más de 5 *timeouts* entre dos de ellas, no se puede detectar. Pon un *timeout* mayor que lo que tarda normalmente el equipo.
+**La comprobación en Modbus RTU** son cuatro lecturas seguidas cuyas respuestas no se parecen: tres distintas y la que se quería. Añade tres peticiones por esclavo cada vez que se abre la línea o se pierde una respuesta. Las tres son trozos de la misma lectura o, si es corta, un dato con cada una de las otras funciones de lectura; da igual que el esclavo conteste que no las admite. Puede verlo en su contador de errores.
+
+Si el esclavo ni siquiera contesta a esas lecturas, y **siempre en «Petición y respuesta»**, donde el texto no permite distinguir nada, se comprueba escuchando: la primera respuesta se descarta y no se pregunta más hasta que el equipo calla durante 5 *timeouts*. Con el *timeout* de 1 s, los primeros valores tardan unos 5 s en aparecer.
+
+Lo que no se puede detectar:
+
+- En Modbus RTU, que queden pendientes cuatro respuestas o más con las mismas funciones y longitudes que la comprobación y en su mismo orden, que cambia al azar cada vez.
+- Al escuchar, una respuesta que llega más de 5 *timeouts* después de la anterior. Pon un *timeout* mayor que lo que tarda normalmente el equipo.
+- Otro maestro que pregunta **a la vez** por la misma línea o el mismo conversor. Si se oyen respuestas que nadie ha pedido, se vuelve a comprobar, pero no hay garantía: cada bus serie, un solo maestro. Incluye el botón de prueba de Studio con Runtime en marcha.
 
 Modbus TCP, ADS y S7 no lo necesitan: cada respuesta lleva el número de su petición. Una pasarela Modbus TCP a RTU hace este trabajo ella misma; abSCADA no puede ver si se equivoca.
 

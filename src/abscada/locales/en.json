@@ -1694,5 +1694,6 @@
  "Sin curvas: usa «Configurar…» para añadirlas": "No curves: use «Configure…» to add them",
  "Tramos sin dato válido: {count}": "Stretches without a valid value: {count}",
  "Cambios perdidos: {count}": "Changes lost: {count}",
- "sin dato válido": "no valid value"
+ "sin dato válido": "no valid value",
+ "llegan respuestas que no corresponden a lo que se pregunta": "answers arrive that do not match what is asked"
 }
