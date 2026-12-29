@@ -405,3 +405,32 @@ def test_an_order_not_sent_stops_closing_with_save(studio, monkeypatch, errors):
     answer(monkeypatch, QMessageBox.StandardButton.Save)
     assert not studio.maybe_save()
     assert "no se ha enviado" in errors[-1] and studio.forcing_page.unsent == {name: "1"}
+
+
+def test_code_just_typed_makes_closing_ask(studio, monkeypatch, errors):
+    studio.change(lambda: studio.project.scripts.update(alpha="print(1)"))
+    studio.dirty = False
+    studio.navigate("automation"); studio.automation_editor.refresh()
+    studio.automation_editor.code.insertPlainText("# ")
+    asked = answer(monkeypatch, QMessageBox.StandardButton.Cancel)
+    studio.close()
+    assert asked and studio.isVisible()
+
+
+@pytest.mark.parametrize("command", ["paste_style", "duplicate_element", "delete_element", "add_element"])
+def test_commands_leave_one_recorded_step(studio, errors, command):
+    from abscada.selection_editor import copy_style, paste_style
+    """Settling right after a command: nothing it changed is outside the history (see conftest)."""
+    studio.add_element("text"); source = studio.document()["elements"][-1]
+    studio.change(lambda: source.update(color="#123456"))
+    studio.render_scene([source["id"]]); copy_style(studio)
+    studio.add_element("text")
+    before = len(studio.history.past)
+    if command == "paste_style":
+        paste_style(studio)
+        assert studio.document()["elements"][-1]["color"] == "#123456"
+    else:
+        getattr(studio, command)(*(["lamp"] if command == "add_element" else []))
+    assert len(studio.history.past) == before + 1
+    studio.settle_edits()
+    assert studio.dirty and not errors
