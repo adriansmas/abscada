@@ -372,7 +372,7 @@ def test_runtime_goes_on_when_the_server_breaks_down(plant, monkeypatch, caplog)
         raise RuntimeError("avería simulada")
     monkeypatch.setattr("abscada.opcua_service.Publisher.publish_changes", broken)
     wait_for(lambda: "avería simulada" in server.error)
-    assert any("OPC UA server stopped" in record.message for record in caplog.records)
+    wait_for(lambda: any("OPC UA server stopped" in record.message for record in caplog.records))    # written just after
     archive = ArchiveReader(database_path(plant.project))
     wait_for(lambda: archive.query("SELECT 1 FROM audit WHERE action='opcua_server_failed' AND detail LIKE '%avería%'"))
     # Acquisition, orders and alarms do not depend on it.

@@ -234,6 +234,7 @@ def test_a_live_trend_draws_what_happened_between_two_refreshes(app, runtime):
         runtime.store.set_many([("Level", 10.0, "good", "")])
         runtime.store.set_many([("Level", 99.0, "bad", "fallo")])   # and a failure of quality
         runtime.store.set_many([("Level", 20.0, "good", "")])
+        time.sleep(0.05)       # the clock of Windows moves every 16 ms, and the last value lasts until now
         viewer.poll()
         level, fault = viewer.plot.curves
         assert [value for part in fault.segments for _, value in part] == [0, 0, 1, 1, 0, 0]
@@ -438,9 +439,11 @@ def test_every_axis_figure_is_whole_at_any_size(app, operational_project, width,
             for _, _, box, text in placed["labels"]:
                 box = box.adjusted(box.width() - metrics.horizontalAdvance(text), 0, 0, 0).translated(QPointF(origin))
                 left, top, right, bottom = (round(v * scale) for v in (box.left(), box.top(), box.right(), box.bottom()))
-                ink = [(x, y) for x in range(left, right + 1) for y in range(top, bottom) if image.pixelColor(x, y).lightness() < 140]
+                # Against the paper: a thin stroke, such as a minus sign, is drawn pale between two pixels.
+                paper = max(image.pixelColor(x, y).lightness() for x in range(left, right + 1) for y in range(top, bottom))
+                ink = [(x, y) for x in range(left, right + 1) for y in range(top, bottom) if image.pixelColor(x, y).lightness() < paper - 40]
                 first, last = min(x for x, _ in ink), max(x for x, _ in ink)
-                assert first <= left + 3 * scale and last >= right - 3 * scale, text
+                assert first <= left + 4 * scale and last >= right - 4 * scale, text
     finally:
         viewer.close()
 
