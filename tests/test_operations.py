@@ -186,9 +186,10 @@ def test_the_old_logging_format_exists_only_until_it_is_loaded(operational_proje
     write_historian(project, dict(saved, tags=[dict(tag="Fault", interval_ms=50)]))
     with pytest.raises(ValueError, match="historian.json.*formato antiguo"):
         Project.load(project.root)
-    for wrong in ([dict(tag="Level"), dict(tag="Level", interval_ms=50)], [dict(tag="Nada")]):
+    for wrong, reason in (([dict(tag="Level"), dict(tag="Level", interval_ms=50)], "«Level» está dos veces"),
+                          ([dict(tag="Nada")], "no existe la variable «Nada»")):
         write_historian(project, dict(tags=wrong))
-        with pytest.raises(ValueError, match="historian.json.*está dos veces"):
+        with pytest.raises(ValueError, match=f"historian.json.*{reason}"):
             Project.load(project.root)
     # And nothing in memory takes it back to disk.
     operational_project.historian = dict(tags=[dict(tag="Level", interval_ms=50)])
