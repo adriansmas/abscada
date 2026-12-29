@@ -12,7 +12,7 @@ from threading import Lock, Thread
 import time
 from .acquisition import ConnectionWorker, OrderRejected
 from .i18n import tr
-from .project import coerce
+from .values import clean_text, coerce
 from .security import SecurityService
 from .tag_store import KEEP, Sample, TagStore
 
@@ -301,7 +301,7 @@ class Runtime:
             raise ValueError(tr("{name}: solo se puede cambiar la calidad de variables internas", name=name))
         if quality not in ("good", "uncertain", "bad"):
             raise ValueError(tr("Calidad desconocida: {quality}", quality=quality))
-        self.store.set_many([(name, KEEP, quality, reason)])
+        self.store.set_many([(name, KEEP, quality, clean_text(reason, 500))])
 
     # -- lifecycle ---------------------------------------------------------
     def _threads(self):
