@@ -385,12 +385,40 @@ def test_runtime_does_not_notice_an_idle_close(tmp_path):
         plc.device.stop()
 
 
+def test_modbus_tcp_never_takes_a_late_answer_for_another():
+    """The answer names its request (MBAP transaction) and a timeout closes the connection."""
+    late = threading.Event()
+
+    def handle(data, send):
+        start, count = struct.unpack(">HH", data[8:12])
+        if start == 1:
+            late.wait(5)
+        pdu = bytes((data[7], count * 2)) + struct.pack(f">{count}H", *range(1000 + start, 1000 + start + count))
+        send(data[:4] + struct.pack(">H", len(pdu) + 1) + data[6:7] + pdu)
+    device = Device(handle)
+    adapter = ModbusTCP(dict(host="127.0.0.1", port=device.port, timeout_ms=200))
+    address = lambda offset: dict(offset=offset, encoding="uint16")
+    adapter.connect()
+    try:
+        assert adapter.read(address(0), "int") == 1000
+        with pytest.raises(ConnectionError):
+            adapter.read(address(1), "int")
+        late.set()
+        assert not adapter.client.is_open
+        adapter.connect()
+        assert [adapter.read(address(offset), "int") for offset in (2, 3)] == [1002, 1003]
+    finally:
+        adapter.close()
+        device.stop()
+
+
 def test_rtu_converter_that_closes_idle_connections():
     received = []
 
     def handle(data, send):
         received.append(data[1])
-        send(frame(data[0], 3, b"\x02\x00\x2a") if data[1] == 3 else frame(data[0], data[1], data[2:6]))
+        answers = {3: frame(data[0], 3, b"\x02\x00\x2a"), 16: frame(data[0], 16, data[2:6])}
+        send(answers.get(data[1]) or frame(data[0], data[1] | 0x80, b"\x01"))
     device = Device(handle)
     adapter = ModbusRTU(tcp(device.port, timeout_ms=2000))
     adapter.connect()
@@ -406,7 +434,8 @@ def test_rtu_converter_that_closes_idle_connections():
         assert adapter.read(address, "int") == 42
         hang_up()
         adapter.write(address, "int", 7)
-        assert received == [3, 3, 16]
+        # Each opening is checked with the three functions the slave does not know, and a reading.
+        assert [sorted(received[n:n + 5]) for n in (0, 5, 10)] == [[1, 2, 3, 3, 4]] * 3 and received[15:] == [16]
     finally:
         adapter.close()
         device.stop()
@@ -448,6 +477,9 @@ def ua_server():
         for name, kind in (("b", ua.VariantType.Byte), ("f", ua.VariantType.Float)):
             node = await server.nodes.objects.add_variable_with_id(ua.NodeId(name, namespace), ua.QualifiedName(name, namespace), ua.Variant(1, kind))
             await node.set_writable()
+        # A PLC whose text is in Latin-1: its bytes are not UTF-8 on the wire.
+        await server.nodes.objects.add_variable_with_id(ua.NodeId("latin", namespace), ua.QualifiedName("latin", namespace),
+                                                        ua.Variant("Le\udcf1a", ua.VariantType.String))
         limit = server.get_node(ua.NodeId(ua.ObjectIds.Server_ServerCapabilities_OperationLimits_MaxNodesPerRead))
         state["publish"] = lambda number: asyncio.run_coroutine_threadsafe(
             limit.write_value(number, ua.VariantType.UInt32), state["loop"]).result(5)
@@ -489,6 +521,24 @@ def test_opcua_order_that_does_not_fit_and_unknown_nodes(ua_client):
             ua_client.write(address, "int", 1)
         with pytest.raises(AddressError):
             ua_client.read(address, "int")
+
+
+def test_opcua_text_that_is_not_utf8_only_loses_its_variable(ua_server, tmp_path):
+    binding = lambda name: dict(connection="ua", version=1, address=dict(node=f"nsu=urn:planta;s={name}"))
+    variables = [dict(name="Text", type="string", initial="", binding=binding("latin")),
+                 dict(name="Number", type="float", initial=0.0, binding=binding("f"))]
+    project = Project(tmp_path, dict(schema_version=1, name="UA", startup_screen="main"), {}, variables,
+                      [dict(ua_server[0], poll_ms=50)], {"main": dict(width=100, height=100, elements=[])}, {})
+    project.validate()
+    runtime = Runtime(project)
+    runtime.start()
+    try:
+        wait_for(lambda: runtime.sample("Number").quality == "good" and runtime.sample("Text").quality == "bad")
+        text = runtime.sample("Text")
+        assert "Unicode" in text.error and text.value == "" and runtime.sample("Number").value == 1.0
+        assert runtime.diagnostics()["ua"]["connected"]
+    finally:
+        runtime.stop()
 
 
 def test_opcua_asks_for_the_namespaces_once(ua_client):
@@ -595,3 +645,34 @@ def test_private_key_is_never_readable_by_others(tmp_path, monkeypatch):
     finally:
         os.umask(old)
     assert key.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.parametrize("change", [lambda data: data[:-1], lambda data: data + b"\0", lambda data: data[:4], lambda data: b""],
+                         ids=["one byte less", "one byte more", "only a code", "empty"])
+def test_ads_sum_read_of_another_length_is_not_shared_out(change):
+    """Codes and values are found by position: with one byte less every value would be another."""
+    class Plc(CountingPlc):
+        broken = False
+
+        def _command(self, cmd, payload):
+            answer = super()._command(cmd, payload)
+            if self.broken and self.commands[-1] == "sum":
+                data = change(answer[8:])
+                return answer[:4] + struct.pack("<I", len(data)) + data
+            return answer
+    plc = Plc(5)
+    adapter = None
+    try:
+        plc.start()
+        adapter = TwinCatADS(ads_config(plc.port))
+        adapter.connect()
+        resolve, read = read_groups(adapter, variables(5))
+        resolve()
+        assert read() == {n: n for n in range(5)}
+        plc.broken = True
+        with pytest.raises(ConnectionError):
+            read()
+    finally:
+        if adapter:
+            adapter.close()
+        plc.stop()

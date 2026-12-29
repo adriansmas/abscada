@@ -71,12 +71,11 @@ class ChangePasswordDialog(QDialog):
             return
         security = self.runtime.security
         try:
-            security.store.set_password(self.session.user, self.first.text(), security.policy)
+            security.change_password(self.session, self.first.text())
         except (ValueError, KeyError) as exc:
             self.error.setText(str(exc))
             return
         finally:
             self.first.clear(); self.second.clear()
-        self.session.must_change = False
         self.runtime.audit("password_changed", self.session.user, self.session)
         super().accept()

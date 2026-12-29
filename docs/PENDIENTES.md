@@ -7,7 +7,7 @@ Lista vigente, revisada el 29 de diciembre de 2026. Las funciones implementadas 
 - Comprobar en GitHub Actions el resultado de la revisión publicada; matriz Windows/Linux con Python 3.11/3.14.
 - Probar interfaz y protocolos en Linux y macOS con sesión gráfica real; añadir macOS a CI si se mantiene como plataforma soportada.
 - Ensayar PLC físicos S7-1200/1500, Beckhoff TwinCAT y servidor OPC UA de S7-1500. En especial, los códigos con que cada uno rechaza una dirección dentro de un bloque.
-- Ensayar Modbus RTU en un bus RS-485 real y la conexión serie en bruto con una báscula, por puerto COM y por conversor serie-Ethernet. Provocar respuestas más lentas que el timeout y cortes del conversor.
+- Ensayar Modbus RTU en un bus RS-485 real y la conexión serie en bruto con una báscula, por puerto COM y por conversor serie-Ethernet. Provocar respuestas más lentas que el timeout y cortes del conversor, y probar un esclavo que no admita las funciones 1, 2 y 4.
 - Verificar varios monitores, DPI 125/150 %, entrada táctil y accesibilidad en puestos reales.
 - Marcha continua de 24 y 72 h con medianoche, cortes de red y disco real. Las medidas publicadas son de unos minutos con simuladores.
 - Validar con un corte de alimentación real la recuperación del guardado y del archivo (probada matando el proceso y simulando el disco lleno).

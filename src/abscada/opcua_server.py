@@ -9,6 +9,9 @@ Access rules:
 - Sign in with an abSCADA account whose role has «Acceso por OPC UA» (``opcua``).
   Failed attempts count towards the same lockout as the HMI.
 - Writing also needs «Mandos y consignas» (``operate``).
+- A session does not end for inactivity (its client is a machine; OPC UA has its own timeout),
+  but it is worth what its account is worth now: it is closed when the account is deleted,
+  disabled, given another password or left without ``opcua``.
 - Anonymous access only if ``allow_anonymous`` is set, and always read-only.
 - Client certificates must be trusted by an administrator (pki/trusted).
 """
@@ -19,6 +22,7 @@ import logging
 import threading
 import time
 from .i18n import tr
+from .security import is_account_name
 
 log = logging.getLogger("abscada.opcua_server")
 
@@ -66,6 +70,7 @@ class OpcUaServer:
         self.served = False   # it has worked at some time
         self.namespace = None
         self.nodes = {}       # tag -> NodeId
+        self.internal = None  # CommandServer, while it runs
 
     # -- lifecycle ---------------------------------------------------------
     def start(self, timeout=20):
@@ -127,7 +132,7 @@ class OpcUaServer:
         from .opcua_service import Accounts, CommandServer, Orders, Publisher, Services
 
         project = self.runtime.project
-        internal = CommandServer(user_manager=Accounts(self.login, self.config.get("allow_anonymous", False)))
+        internal = self.internal = CommandServer(user_manager=Accounts(self.login, self.config.get("allow_anonymous", False)))
         server = Server(iserver=internal)
         await server.init()
         server.set_endpoint(endpoint(self.config))
@@ -140,7 +145,7 @@ class OpcUaServer:
             certificate, key = pki.ensure_own_certificate(project.root, uri, "abSCADA server")
             await server.load_certificate(str(certificate))
             await server.load_private_key(str(key))
-        server.set_security_policy(policies, permission_ruleset=Services(self.runtime.security))
+        server.set_security_policy(policies, permission_ruleset=Services())
         tokens = [ua.UserNameIdentityToken]
         if self.config.get("allow_anonymous"):
             tokens.append(ua.AnonymousIdentityToken)
@@ -171,6 +176,8 @@ class OpcUaServer:
             self.ready.set()
             while not self.stopping.is_set():
                 await publisher.publish_changes()
+                for session in await internal.close_accounts(lambda session: not self._admits(session)):
+                    self.runtime.audit("opcua_session_revoked", session.user, session)
                 expiry = pki.warn_expiring(project.root, "server") if certified else ""
                 if expiry:
                     self.runtime.audit("opcua_certificate_expiring", uri, detail=expiry)
@@ -205,14 +212,22 @@ class OpcUaServer:
         security = self.runtime.security
         if not security.enabled:
             return None  # no accounts to check: only anonymous read access, if allowed
+        if not is_account_name(username):   # it is not an account: do not write down what came
+            self.runtime.audit("opcua_login_failed", "", detail=tr("nombre de usuario no válido"))
+            return None
         try:
-            session = security.login(username, password)
+            session = security.login(username, password, machine=True)
         except PermissionError as exc:
             if self.runtime.operations:  # actor = the name tried, as for the HMI login
                 self.runtime.operations.audit("opcua_login_failed", username or "", actor=username or "", detail=str(exc))
             return None
-        if "opcua" not in session.permissions or session.must_change:
+        if not self._admits(session):
             self.runtime.audit("opcua_login_denied", session.user, session, "sin permiso de acceso OPC UA")
             return None
         self.runtime.audit("opcua_login", session.user, session)
         return session
+
+    def _admits(self, session):
+        """Whether an account may hold a session here. If its file cannot be read just now, the
+        sessions stay open: ``permits`` refuses their orders meanwhile."""
+        return not self.runtime.security.ended(session) and "opcua" in session.permissions and not session.must_change

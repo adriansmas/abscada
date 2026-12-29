@@ -375,6 +375,7 @@ Publica `opc.tcp://<equipo>:<port>/abscada`, namespace `urn:abscada:<proyecto>`,
 | Sin leer todavía del equipo | `BadWaitingForInitialData` | Nulo |
 | Mala | `BadCommunicationError` | Nulo: OPC UA no admite valor con un código malo (parte 4, 7.7.1) |
 | Entero que no cabe en Int64 | `BadOutOfRange` | Nulo |
+| Texto que no se puede codificar en UTF-8 | `BadEncodingError` | Nulo; los demás nodos siguen publicándose |
 
 Una petición Write se comprueba entera antes de enviar nada: si se rechaza un nodo, no se envía ninguno. Cada nodo recibe su código:
 
@@ -388,7 +389,7 @@ Una petición Write se comprueba entera antes de enviar nada: si se rechaza un n
 | `BadWriteNotSupported`, `BadIndexRangeNoData` | Se intenta escribir la calidad, otro atributo o parte del valor |
 | `BadNoCommunication`, `BadCommunicationError`, `BadDeviceFailure` | La conexión no acepta órdenes, falló al enviar o el equipo la rechazó |
 
-- Los clientes inician sesión con cuentas de abSCADA con permiso `opcua`; para escribir necesitan también `operate`. Sus escrituras son órdenes auditadas.
+- Los clientes inician sesión con cuentas de abSCADA con permiso `opcua`; para escribir necesitan también `operate`. Sus escrituras son órdenes auditadas. La sesión no caduca por inactividad, pero se cierra si la cuenta se borra, se desactiva, cambia de contraseña o pierde `opcua`.
 - El acceso anónimo, si `allow_anonymous` es true, es siempre de solo lectura.
 - Políticas: `Basic256Sha256_SignAndEncrypt`, `Aes256_Sha256_RsaPss_SignAndEncrypt`, `Aes128_Sha256_RsaOaep_SignAndEncrypt`, `Basic256Sha256_Sign` y `None` (solo pruebas).
 

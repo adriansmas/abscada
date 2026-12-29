@@ -45,7 +45,7 @@ Para reducir peticiones en S7 y Modbus, coloca juntos en la memoria del PLC los 
 - Después, cada dirección rechazada en medio de un bloque cuesta una petición más por ciclo. Lo mismo un hueco que el equipo no deja leer.
 - Lo rechazado se vuelve a probar a los 5, 10, 20, 40 y luego cada 60 s: si amplías el DB, se recupera solo.
 - Un fallo de enlace, un equipo ocupado o un esclavo que no responde nunca dividen un bloque.
-- La excepción Modbus 4 (fallo del equipo) es ambigua: algunos equipos la devuelven ante un registro que no existe. Se busca igual, con el mismo límite de 16 peticiones. Si algún tramo se lee, la culpa es de la dirección. Si fallan todos, es del equipo: el bloque pasa a *bad* entero, se le hace una sola petición por ciclo y la búsqueda no se repite hasta 5, 10… 60 s después. Con tantas direcciones inexistentes que ninguno de los tramos probados se lea, el bloque también cuenta como avería: separa esas variables o corrige sus direcciones.
+- La excepción Modbus 4 (fallo del equipo) es ambigua: algunos equipos la devuelven ante un registro que no existe. Se busca igual, con el mismo límite de 16 peticiones. Si algún tramo se lee, la culpa es de la dirección. Mientras no se lea ninguno, el bloque está en *bad* entero, se le hace una sola petición por ciclo y la búsqueda sigue cada 5 s donde se quedó, así que acaba encontrando las variables válidas por muchas que falten (un bloque de 125, en minuto y medio como mucho). Si falla hasta la última por separado, es el equipo: la búsqueda no se repite hasta 5, 10… 60 s después. Si el equipo se recupera, se nota en el ciclo siguiente.
 
 ADS y OPC UA no lo necesitan: su respuesta trae un resultado por variable. Un símbolo ADS que no existe se vuelve a buscar cada 10 s.
 
@@ -110,7 +110,28 @@ Maestro Modbus RTU con las mismas áreas, offsets base 0 y codificaciones que Mo
 - **Tramas**: respeta el silencio de 3,5 caracteres entre tramas y comprueba el CRC, el esclavo, la función y, en las escrituras, que la confirmación sea de esa dirección. *Pausa entre peticiones* añade más tiempo para equipos lentos.
 - Sin broadcast (esclavo 0).
 
-Un esclavo que no responde cuesta un *timeout* y no se le vuelve a preguntar en 1, 2, 4… hasta 30 s, para no retrasar al resto del bus.
+Un esclavo que no responde no se vuelve a preguntar en 1, 2, 4… hasta 30 s, para no retrasar al resto del bus.
+
+### Respuestas atrasadas
+
+Ni Modbus RTU ni un equipo de texto dicen en su respuesta a qué petición contestan. Tomar una respuesta atrasada por la siguiente cambiaría los valores de sitio con calidad buena. Por eso, en Modbus RTU y en «Petición y respuesta»:
+
+- Tras un *timeout*, un CRC incorrecto o una respuesta que no corresponde, no se envía nada hasta que la línea calla durante otro *timeout*. Si la respuesta llega en ese plazo, se descarta y todo sigue: solo queda en *bad* esa variable, con lo que tardó. **Si ves «respondió en 330 ms, más que el timeout de 300 ms», sube el timeout.** Una orden que se confirma en ese plazo sí cuenta como hecha.
+- Si no llega, ese equipo queda en duda. También lo están **todos al abrir la línea**: al arrancar, al reconectar y cuando el conversor cierra la conexión por inactividad. Un conversor puede guardar respuestas de la conexión anterior, de un Runtime que se cerró de golpe o de otro programa, y entregarlas al siguiente que se conecte.
+- Un equipo en duda no da ningún valor por bueno hasta comprobar que no queda nada atrasado. Los demás esclavos no esperan.
+- Una orden se envía una sola vez aunque haya duda, pero si su confirmación puede ser la de otra anterior se da por **no confirmada**: comprueba el valor leído.
+
+**La comprobación en Modbus RTU** son cinco lecturas seguidas: la que se quería, tres cuyas respuestas no se parecen a ella ni entre sí, y otra vez la primera. Añade cuatro peticiones por esclavo cada vez que se abre la línea o se pierde una respuesta. Las tres del medio son trozos de la misma lectura o, si es corta, un dato con cada una de las otras funciones de lectura; da igual que el esclavo conteste que no las admite. Puede verlo en su contador de errores.
+
+Si una clase de comprobación no sale bien, se prueba la otra. Si no sirve ninguna (el esclavo no contesta a esas lecturas o contesta otra cosa), y **siempre en «Petición y respuesta»**, donde el texto no permite distinguir nada, se comprueba escuchando: la primera respuesta se descarta y no se pregunta más hasta que el equipo calla durante 5 *timeouts*. Con el *timeout* de 1 s, los primeros valores tardan unos 5 s en aparecer.
+
+Lo que no se puede detectar:
+
+- En Modbus RTU, que queden pendientes cuatro respuestas o más con las mismas funciones y longitudes que la comprobación y en su mismo orden, que cambia al azar cada vez.
+- Al escuchar, una respuesta que llega más de 5 *timeouts* después de la anterior. Pon un *timeout* mayor que lo que tarda normalmente el equipo.
+- Otro maestro que pregunta **a la vez** por la misma línea o el mismo conversor. Si se oyen respuestas que nadie ha pedido, se vuelve a comprobar, pero no hay garantía: cada bus serie, un solo maestro. Incluye el botón de prueba de Studio con Runtime en marcha.
+
+Modbus TCP, ADS y S7 no lo necesitan: cada respuesta lleva el número de su petición. Una pasarela Modbus TCP a RTU hace este trabajo ella misma; abSCADA no puede ver si se equivoca.
 
 ### Serie / TCP en bruto
 
@@ -138,8 +159,10 @@ Los textos admiten escapes `\r`, `\n`, `\t` y `\xNN`.
 | --- | --- | --- |
 | Última trama recibida | string | La última trama completa, llegue cuando llegue |
 | Tramas recibidas | int | Contador desde la conexión; cambia aunque la trama se repita |
-| Petición y respuesta | string | En cada ciclo envía el comando y guarda la primera trama que llega antes del *timeout* |
+| Petición y respuesta | string | En cada ciclo envía el comando y guarda la primera trama que llega antes del *timeout*. Ver [Respuestas atrasadas](#respuestas-atrasadas) |
 | Enviar texto | string, escritura | Escribir la variable envía el texto (más el sufijo); leerla devuelve lo último enviado |
+
+«Petición y respuesta» espera **una trama por comando**. No la mezcles con transmisión continua ni con comandos que contestan varias tramas: no hay forma de saber cuál es la respuesta. Un comando sin respuesta se repite a los 1, 2, 4… 30 s y cada intento retrasa a los demás; si el equipo no lo contesta nunca, envíalo con *Enviar texto*. Después de *Enviar texto* o del texto de conexión, la siguiente petición espera hasta dos *timeouts* por si el equipo contesta, para no tomar ese acuse como valor.
 
 **Ejemplo: báscula KERN PNS** (1200 8N1, trama `+0075.55 G S`).
 

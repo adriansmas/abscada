@@ -37,7 +37,7 @@ Monolito modular. El dominio y las comunicaciones no importan Qt; los adaptadore
 | `locked_json` | Archivos con credenciales (`users.json`, `secrets.json`) que cambian varios programas: leer, modificar y escribir con el bloqueo tomado |
 | `image_limits` | Coste de una imagen antes de dibujarla |
 | `project_validation`, `screen_validation`, `operational_config`, `validation` | Reglas del proyecto por dominios y nombres de archivo |
-| `connectors`, `protocol_definition`, `block_reads`, `modbus`, `modbus_rtu`, `serial_link`, `serial_ascii`, `ads`, `opcua` | Transporte y esquemas de conexión y enlace (S7 está en `connectors`; `serial_link` es el puerto serie o TCP en bruto común; `block_reads` planifica y divide los bloques de S7 y Modbus) |
+| `connectors`, `protocol_definition`, `block_reads`, `modbus`, `modbus_rtu`, `serial_link`, `serial_ascii`, `ads`, `opcua` | Transporte y esquemas de conexión y enlace (S7 está en `connectors`; `serial_link` es el puerto serie o TCP en bruto común y decide qué respuestas se pueden creer (`Turns`); `block_reads` planifica y divide los bloques de S7 y Modbus) |
 | `runtime` | Punto de entrada: variables, órdenes, arranque y parada de los servicios |
 | `values` | Límites de los valores y su única conversión |
 | `tag_store` | Muestras y secuencia única de cambios; suscripciones |

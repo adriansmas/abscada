@@ -5,6 +5,7 @@ whose answers the test controls."""
 import asyncio
 import os
 import threading
+from dataclasses import replace
 import pytest
 
 pytest.importorskip("asyncua")
@@ -123,6 +124,7 @@ def plant(operational_project, monkeypatch):  # noqa: F811
     store.create("lector", PASSWORD, ["reader"], project.security, must_change=False)
     project.opcua_server = dict(default_server(), enabled=True, port=free_port(), security=["None"], allow_anonymous=True)
     project.connections = [dict(id="plc", protocol="modbus_tcp", host="127.0.0.1", port=1, poll_ms=50)]
+    project.variables.append(dict(name="Text", type="string", initial="", writable=True))
     for offset, (name, writable) in enumerate((("Setpoint", True), ("Limit", True), ("Beat", False))):
         project.variables.append(dict(name=name, type="int", initial=0, writable=writable, binding=dict(
             connection="plc", version=1, address=dict(area="holding_registers", offset=offset, encoding="int16"))))
@@ -490,3 +492,125 @@ def test_runtime_works_although_the_server_cannot_start_yet(plant, monkeypatch):
         assert runtime.opcua.restarts == 0      # it had not worked before
     finally:
         runtime.stop()
+
+
+def accounts(plant):
+    """The accounts as Studio, another program, changes them."""
+    return UserStore(users_path(plant.project.root))
+
+
+@pytest.mark.parametrize("change", [
+    lambda store, policy: store.set_disabled("mes", True), lambda store, policy: store.delete("mes"),
+    lambda store, policy: store.set_roles("mes", ["operator"], policy),
+    lambda store, policy: store.set_password("mes", "otra-clave-del-mes", policy),
+    lambda store, policy: store.set_password("mes", PASSWORD, policy, must_change=True)],
+    ids=["disabled", "deleted", "without opcua", "password", "must change"])
+def test_a_revoked_account_loses_its_open_session(plant, change):
+    async def main():
+        async with plant.client("lector") as other:
+            client = plant.client()
+            await client.connect()
+            try:
+                subscriber = await plant.subscribe(client, "Beat")
+                assert await plant.write(client, ("Setpoint", 1)) == ["Good"]
+                change(accounts(plant), plant.project.security)
+                try:    # refused by its permissions or, if it is closed already, by the session
+                    assert await plant.write(client, ("Setpoint", 2)) == ["BadUserAccessDenied"]
+                except ua.UaStatusCodeError:
+                    pass
+                archive = ArchiveReader(database_path(plant.project))
+                async with asyncio.timeout(5):
+                    while not archive.query("SELECT 1 FROM audit WHERE action='opcua_session_revoked' AND actor='mes'"):
+                        await asyncio.sleep(0.02)
+                with pytest.raises(ua.UaStatusCodeError):
+                    await plant.node(client, "Setpoint").read_value()
+                assert plant.device.written == [(0, 1)]
+                seen = len(subscriber.seen)
+                watcher = await plant.subscribe(other, "Beat")      # the others go on
+                await plant.beat(watcher)
+                assert len(subscriber.seen) == seen
+            finally:
+                try:
+                    await client.disconnect()
+                except Exception:
+                    pass
+    asyncio.run(main())
+
+
+def test_losing_the_permission_to_operate_keeps_the_session_to_read(plant):
+    async def main():
+        async with plant.client() as client:
+            assert await plant.write(client, ("Setpoint", 1)) == ["Good"]
+            accounts(plant).set_roles("mes", ["reader"], plant.project.security)
+            assert await plant.write(client, ("Setpoint", 2)) == ["BadUserAccessDenied"]
+            assert await plant.node(client, "Limit").read_value() == 20
+            assert plant.device.written == [(0, 1)]
+    asyncio.run(main())
+
+
+def test_a_client_that_only_listens_does_not_end_for_inactivity(plant):
+    plant.runtime.security.policy["session_timeout_minutes"] = 1
+
+    async def main():
+        async with plant.client() as client:
+            await plant.subscribe(client, "Beat")
+            session = next(s.user.session for s in plant.runtime.opcua.internal.clients if s.is_activated())
+            session.last_activity -= 3600
+            assert await plant.write(client, ("Setpoint", 1)) == ["Good"]
+            assert session.machine
+    asyncio.run(main())
+
+
+@pytest.mark.parametrize("account", ["nuevo", "ana"], ids=["password to be changed", "without opcua"])
+def test_who_may_not_enter(plant, account):
+    store, policy = accounts(plant), plant.project.security
+    store.create("nuevo", PASSWORD, ["mes"], policy, must_change=True)
+    store.create("ana", PASSWORD, ["operator"], policy, must_change=False)
+
+    async def main():
+        with pytest.raises(ua.UaStatusCodeError):
+            async with plant.client(account):
+                pass
+    asyncio.run(main())
+    archive = ArchiveReader(database_path(plant.project))
+    wait_for(lambda: archive.query(f"SELECT 1 FROM audit WHERE action='opcua_login_denied' AND actor='{account}'"))
+
+
+@pytest.mark.parametrize("name", ["x" * 1_000_000, "mes ", "no\nes", "ñu"], ids=["huge", "space", "line", "accent"])
+def test_a_name_that_no_account_can_have_is_not_written_down(plant, name):
+    async def main():
+        with pytest.raises(ua.UaStatusCodeError):
+            async with plant.client(name):
+                pass
+    asyncio.run(main())
+    archive = ArchiveReader(database_path(plant.project))
+    wait_for(lambda: archive.query("SELECT 1 FROM audit WHERE action='opcua_login_failed'"))
+    rows = archive.query("SELECT target, actor, detail FROM audit WHERE action='opcua_login_failed'")
+    assert [(row["target"], row["actor"]) for row in rows] == [("", "")] and len(rows[0]["detail"]) < 100
+
+
+def test_a_value_that_cannot_be_published_does_not_stop_the_others(plant):
+    """A text with a lone surrogate has no UTF-8: only its node goes bad."""
+    good = plant.runtime.sample
+
+    def sample(name):
+        return replace(good(name), value="\ud800") if name == "Text" and broken.is_set() else good(name)
+    broken = threading.Event()
+    plant.runtime.sample = sample
+
+    async def main():
+        async with plant.client() as client:
+            subscriber = await plant.subscribe(client, "Beat", "Text")
+            broken.set()
+            plant.runtime.write("Text", "cambia")
+            async with asyncio.timeout(5):
+                while ("Text", None, CODES.BadEncodingError) not in subscriber.seen:
+                    await asyncio.sleep(0.01)
+            await plant.beat(subscriber)
+            async with plant.client() as late:
+                await plant.beat(await plant.subscribe(late, "Beat"))
+            broken.clear()
+            plant.runtime.write("Text", "bien")
+            await subscriber.until("Text", "bien")
+    asyncio.run(main())
+    assert not plant.runtime.opcua.error

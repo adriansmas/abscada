@@ -132,3 +132,16 @@ def test_any_click_in_runtime_keeps_the_session_alive(operational_studio):
     QTest.mouseClick(root.view.viewport(), Qt.MouseButton.LeftButton, pos=root.view.mapFromScene(QPointF(600, 500)))
     assert not root.runtime.security.expired(root.runtime.session, root.runtime.session.last_activity + 30)
     assert root.runtime.session.last_activity > __import__("time").monotonic() - 5
+
+
+def test_revoked_account_closes_the_session_of_the_runtime(operational_studio):
+    window = operational_studio
+    store = secure(window)
+    window.start_runtime()
+    root = window.runtime_window
+    root.runtime.login("ana", "operar-la-planta")
+    root.update_session_widgets()
+    UserStore(users_path(window.project.root)).set_disabled("ana", True)
+    root.refresh()
+    assert root.runtime.session is None and "Sin sesión" in root.session_label.text()
+    assert "la cuenta ha cambiado" in root.statusBar().currentMessage()

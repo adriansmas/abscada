@@ -62,11 +62,14 @@ class ModbusRtuDevice:
     def __init__(self, table):
         def handle(data, send):
             count = struct.unpack(">H", data[4:6])[0]
-            answer = table.serve(struct.unpack(">H", data[2:4])[0], count)
+            answer = table.serve(struct.unpack(">H", data[2:4])[0], count) if data[1] == 3 else 1
             send(frame(data[0], data[1] | 0x80, bytes([answer])) if isinstance(answer, int) else
                  frame(data[0], data[1], bytes([count * 2]) + struct.pack(f">{count}H", *answer)))
         self.device = Device(handle)
         self.adapter = ModbusRTU(tcp(self.device.port, timeout_ms=2000))
+
+    def begin(self):
+        self.adapter.read(*self.address(0))     # the check of a line just opened is not counted
 
     address = staticmethod(lambda offset: (dict(unit_id=1, offset=offset, encoding="uint16"), "int"))
 
@@ -101,6 +104,7 @@ class Bench:
         self.server = kind(self.table)
         self.adapter = self.server.adapter
         self.adapter.connect()
+        getattr(self.server, "begin", lambda: None)()
 
     def prepare(self, *offsets):
         self.offsets = offsets
@@ -259,22 +263,62 @@ def test_general_fault_for_a_missing_register_is_told_from_a_faulty_device(modbu
     assert failing() <= 2 + EXTRA_PER_PASS
     assert [failing() for _ in range(5)] == [1] * 5      # and it is not searched again...
     clock.now += RETRY_FIRST
-    assert failing() > 1
-    clock.now += RETRY_FIRST
-    assert failing() == 1                                # ...but after longer and longer waits
+    assert failing() > 1 and failing() == 1              # ...until it is time to go on with it
     table.fault = None
     values, _ = modbus.cycle()                           # what was learnt is still valid
     assert modbus.good(values) == set(range(100)) - {37} and (0, 37) in table.requests
 
 
-def test_faulty_device_from_the_start_blames_no_address(modbus):
+def test_faulty_device_from_the_start_blames_no_address(modbus, clock):
     modbus.table.fault = 4
-    modbus.prepare(*range(100))
-    for expected in (1 + EXTRA_PER_PASS, 1, 1):
+    modbus.prepare(*range(20))
+
+    def failing():
         modbus.table.requests.clear()
         with pytest.raises(GroupError, match="(?i)fallo del esclavo|slave device failure"):
             modbus.groups[0]()
-        assert len(modbus.table.requests) == expected
+        return len(modbus.table.requests)
+    asked = []
+    for _ in range(400):
+        clock.now += 0.5
+        asked.append(failing())
+    searches = [n for n in asked if n > 1]
+    # 39 runs in the tree of 20 variables: the first is asked for in every pass anyway.
+    assert searches[:3] == [17, 17, 1 + 38 - 32] and max(searches) == 17
+    assert len(searches) == 3 * 6      # 6 whole searches in 200 s, 5, 10, 20, 40 and 60 s apart
+    modbus.table.fault = None
+    assert modbus.good(modbus.cycle()[0]) == set(range(20)) and modbus.table.requests == [(0, 20)]
+
+
+@pytest.mark.parametrize("missing", [
+    set(range(1, 40, 2)), set(range(40)) - {39}, set(range(40)) - {5, 6, 7}, set(range(125)) - {77}],
+    ids=["one in two", "all but the last", "all but three", "all but one of 125"])
+def test_general_fault_never_hides_the_variables_that_can_be_read(modbus, clock, missing):
+    """However many are missing, the search goes on where it was until it finds the good ones."""
+    table = modbus.table
+    table.bad, table.refusal = missing, 4
+    count = 125 if 77 not in missing and len(missing) == 124 else 40
+    modbus.prepare(*range(count))
+    values = {}
+    for _ in range(240):               # two minutes
+        clock.now += 0.5
+        table.requests.clear()
+        try:
+            values = modbus.cycle()[0]
+        except GroupError:
+            assert not values          # once found, they are not lost again
+        assert len(table.requests) <= 1 + EXTRA_PER_PASS + len(modbus.good(values))
+    assert modbus.good(values) == set(range(count)) - missing
+    assert all(isinstance(values[offset], AddressError) for offset in missing)
+
+
+def test_a_device_that_recovers_is_noticed_in_the_middle_of_a_search(modbus, clock):
+    modbus.table.fault = 4
+    modbus.prepare(*range(100))
+    for _ in range(3):
+        with pytest.raises(GroupError):
+            modbus.cycle()
+        clock.now += RETRY_FIRST
     modbus.table.fault = None
     assert modbus.good(modbus.cycle()[0]) == set(range(100)) and modbus.table.requests == [(0, 100)]
 
