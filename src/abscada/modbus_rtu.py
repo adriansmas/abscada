@@ -161,8 +161,8 @@ class ModbusRTU:
         whole = -(-count // step)
 
         def lengths():
-            others = [n for n in range(1, max(whole, 5)) if n != whole and start + n * step <= 65536]
-            return [self._reading(unit, function, start, n * step) for n in random.sample(others, min(3, len(others)))]
+            others = [n for n in range(1, max(whole, 5)) if n != whole]
+            return [self._reading(unit, function, min(start, 65536 - n * step), n * step) for n in random.sample(others, 3)]
 
         def functions():
             others = [other for other in READ_FUNCTIONS.values() if other != function]
@@ -181,6 +181,8 @@ class ModbusRTU:
         except NoAnswer:
             raise SlaveSilent(tr("El esclavo {unit} no responde", unit=unit)) from None
         except LineError as exc:
+            if order:   # sent in any case: nobody should think that it was not
+                raise DeviceError(tr("Esclavo {unit}: orden enviada, sin confirmar: {error}", unit=unit, error=exc)) from None
             raise (NotYet if isinstance(exc, NotYet) else DeviceError)(tr("Esclavo {unit}: {error}", unit=unit, error=exc)) from None
         if message[1] & 0x80:
             code = message[2]

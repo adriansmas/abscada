@@ -57,7 +57,7 @@ class Bus:
             return frame(unit, function | 0x80, b"\x02")
         if function < 3:
             return frame(unit, function, bytes([(count + 7) // 8]) + bytes((count + 7) // 8))
-        return frame(unit, function, bytes([count * 2]) + struct.pack(f">{count}H", *range(unit * 1000 + start, unit * 1000 + start + count)))
+        return frame(unit, function, bytes([count * 2]) + struct.pack(f">{count}H", *(value % 65536 for value in range(unit * 1000 + start, unit * 1000 + start + count))))
 
     def ask(self, data):
         now, unit = self.time.now, data[0]
@@ -291,12 +291,12 @@ def test_a_slave_always_slower_than_the_timeout_is_never_good(plant, factor):
             plant.read(0)
 
 
-def test_opening_costs_three_requests_per_slave(plant):
+def test_opening_costs_four_requests_per_slave(plant):
     for unit in (1, 2):
         for offset in (0, 10, 20):
             assert plant.read(offset, unit) == unit * 1000 + offset
-    assert [unit for _, unit, _ in plant.bus.requests] == [1] * 6 + [2] * 6
-    assert plant.bus.time.now < 1000.3
+    assert [unit for _, unit, _ in plant.bus.requests] == [1] * 7 + [2] * 7
+    assert plant.bus.time.now < 1000.4
 
 
 @pytest.mark.parametrize("others", ["exception", "mute", "answer"])
@@ -355,15 +355,31 @@ def test_an_order_after_opening_is_sent_once_and_confirmed_by_its_own_answer(pla
         plant.restart()
     else:
         plant.bus.cut()
-    lost = [None]
     plant.bus.delay = lambda unit, idle: 0.02 if plant.bus.requests[-1][2] != 16 else None
     plant.bus.time.now += 2.8
-    with pytest.raises(DeviceError):       # not confirmed by the old one
+    with pytest.raises(DeviceError, match="orden enviada, sin confirmar|no responde"):   # not by the old one
         plant.write(0)
     assert [function for _, _, function in plant.bus.requests].count(16) == 2
     plant.bus.delay = lambda unit, idle: 0.02
     plant.write(0)
     assert [function for _, _, function in plant.bus.requests].count(16) == 3
+
+
+def test_the_check_of_a_reading_at_the_end_of_the_area(plant):
+    """There is no room for longer readings after the last register: they begin before it."""
+    plant.adapter.turns.ways[1] = 0
+    assert plant.read(65535) == (1000 + 65535) % 65536
+    checks = [plant.adapter._check(1, 3, 65535, 1).ways[0]() for _ in range(50)]
+    assert all(len({request.detail for request in check}) == 3 for check in checks)
+    assert all(sum(struct.unpack(">HH", request.data[2:6])) <= 65536 for check in checks for request in check)
+
+
+def test_an_order_that_cannot_be_confirmed_says_that_it_was_sent(plant):
+    bus = plant.bus
+    bus.others, bus.missing = lambda unit: "mute", {1, 2, 3, 4}
+    with pytest.raises(DeviceError, match="orden enviada, sin confirmar"):
+        plant.write(0)
+    assert [function for _, _, function in bus.requests].count(16) == 1
 
 
 def test_an_order_is_sent_even_if_the_slave_is_in_doubt(plant):
@@ -405,13 +421,14 @@ def test_a_slave_that_does_not_answer_the_check_is_listened_to(plant):
         except DeviceError:
             bus.time.now += 0.1
     assert bus.time.now - started < 15
+    bus.cut()
+    for _ in range(2):                      # the check and the reading that begins the listening
+        with pytest.raises(NotYet, match="comprobación|petición anterior"):
+            plant.read(0)
     asked = len(bus.requests)
-    bus.cut()                               # the next time it is known
-    with pytest.raises(NotYet, match="petición anterior"):
-        plant.read(0)
     with pytest.raises(NotYet, match="sin preguntar"):
         plant.read(0)
-    assert len(bus.requests) == asked + 1
+    assert len(bus.requests) == asked
     bus.time.now += Turns.PATIENCE * TIMEOUT
     assert plant.read(0) == 1000
 

@@ -1883,5 +1883,7 @@
  "No existe la variable «{name}»: añade una fila con su nombre y su tipo de datos": "The variable “{name}” does not exist: add a row with its name and its data type",
  "«{name}» no es un campo simple de «{root}»": "“{name}” is not a simple field of “{root}”",
  "«{root}» no tiene el campo «{field}»": "“{root}” does not have the field “{field}”",
- "Comparte dirección con «{name}»": "Shares its address with “{name}”"
+ "Comparte dirección con «{name}»": "Shares its address with “{name}”",
+ "no contesta a las lecturas de comprobación": "it does not answer the check readings",
+ "Esclavo {unit}: orden enviada, sin confirmar: {error}": "Slave {unit}: order sent, not confirmed: {error}"
 }

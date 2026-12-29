@@ -435,7 +435,7 @@ def test_rtu_converter_that_closes_idle_connections():
         hang_up()
         adapter.write(address, "int", 7)
         # Each opening is checked with the three functions the slave does not know, and a reading.
-        assert [sorted(received[n:n + 4]) for n in (0, 4, 8)] == [[1, 2, 3, 4]] * 3 and received[12:] == [16]
+        assert [sorted(received[n:n + 5]) for n in (0, 5, 10)] == [[1, 2, 3, 3, 4]] * 3 and received[15:] == [16]
     finally:
         adapter.close()
         device.stop()

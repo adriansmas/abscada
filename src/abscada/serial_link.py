@@ -241,7 +241,6 @@ class _Doubt:
         self.anything, self.requests = anything, set()
         self.quiet_until = None   # listening: in step again if nothing comes until then
         self.way = way            # of the check; the one after the last is to listen
-        self.retried = False      # it answers, and the ways were tried again knowing it
 
     def may_cause(self, answer):
         return self.anything or any(answer.fits(request) for request in self.requests)
@@ -268,11 +267,12 @@ class Turns:
     A device in doubt answers in order, so whatever it owes comes before the answer to anything
     asked now. There are two ways to know that nothing is left:
 
-    - The check (``Check``), if the line can make requests with different answers: some of them
-      and then the wanted one. An answer that fits its request is its own or was left from before.
-      One that is its own proves that all the previous ones have come. So this only fails if there
-      were as many answers left as requests in the check, of the same functions and lengths and in
-      the same order, which changes every time.
+    - The check (``Check``), if the line can make requests with different answers: the wanted one,
+      to know that it is there; some of the others; and the wanted one again. An answer that fits
+      its request is its own or was left from before, and one that is its own proves that all the
+      previous ones have come. So this only fails if the answers left are at least as many as the
+      requests before the last, of the same functions and lengths and in the same order, which
+      changes every time.
     - Listening: the first answer is dropped and nothing that could be confused is asked until the
       device has been silent for ``PATIENCE`` timeouts. It misses an answer that comes later than
       that after the one before.
@@ -286,7 +286,7 @@ class Turns:
         self.line, self.timeout, self.clock = line, timeout, clock
         self.known = set()     # peers in step, or whose doubt is written down
         self.doubts = {}       # peer -> _Doubt
-        self.ways = {}         # peer -> the way that worked the last time
+        self.ways = {}         # peer -> the way of the check that works with it
 
     def opened(self):
         """The line is new, or somebody else speaks on it: anything may come from anybody."""
@@ -300,8 +300,6 @@ class Turns:
             self.doubts[peer] = _Doubt(True, self.ways.get(peer))
         doubt = self.doubts.get(peer)
         if doubt and doubt.quiet_until is not None and self.clock() >= doubt.quiet_until:
-            if doubt.way is not None:
-                self.ways[peer] = doubt.way
             del self.doubts[peer]
             return None
         return doubt
@@ -317,13 +315,10 @@ class Turns:
             else:
                 self._disturbed()
         doubt = self.doubt(request.peer)
-        listening = check is None
         if doubt and doubt.confuses(request):
-            if check:
-                if doubt.way is None:
-                    doubt.way = check.first
-                listening = doubt.way == len(check.ways)
-            if not listening:
+            if check and doubt.way is None:
+                doubt.way = check.first
+            if check and doubt.way < len(check.ways):
                 try:
                     answer, elapsed = self._check(doubt, check)
                     if check.wanted == request:
@@ -333,19 +328,11 @@ class Turns:
                         raise
             elif doubt.quiet_until is not None and not always:
                 raise OutOfStep(tr("sin preguntar: se espera a que no lleguen respuestas atrasadas"))
-        try:
-            answer, elapsed, _ = self._exchange(request)
-        except NoAnswer:
-            if check and listening:
-                self.doubts[request.peer].way = 0   # it is off: begin again when it comes back
-            raise
+        answer, elapsed, _ = self._exchange(request)
         doubt = self.doubts.get(request.peer)
         if doubt:
             if doubt.may_cause(answer):
-                if check and listening and not doubt.retried and self.ways.get(request.peer) != doubt.way:
-                    doubt.way, doubt.retried = 0, True   # it was off when the ways were tried
-                else:
-                    self._heard(request.peer)
+                self._heard(request.peer)
                 raise OutOfStep(tr("respuesta descartada: puede ser la de una petición anterior"))
             del self.doubts[request.peer]
         return self._content(answer, elapsed)
@@ -359,14 +346,15 @@ class Turns:
     def _check(self, doubt, check):
         """Get in step with a peer: the answer to ``wanted`` and its delay if it was late."""
         peer = check.wanted.peer
+        self._exchange(check.wanted)     # whether it is there: from here on, silence is a refusal
         for _ in range(self.ROUNDS):
             requests = [*check.ways[doubt.way](), check.wanted]
             for request in requests:
                 try:
                     answer, elapsed, clean = self._exchange(request)
                 except NoAnswer:
-                    doubt.way += 1   # off, or it does not answer this
-                    raise
+                    doubt.way += 1
+                    raise OutOfStep(tr("no contesta a las lecturas de comprobación")) from None
                 if answer.detail is None and sum(r.function == request.function for r in requests) > 1:
                     doubt.way += 1   # an exception that might be the answer to several of them
                     raise OutOfStep(tr("respuesta descartada: puede ser la de una petición anterior"))

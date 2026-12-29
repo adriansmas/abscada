@@ -32,7 +32,7 @@ def probe(config,binding,kind,writable,project_root=None):
         try: adapter.connect()
         except Exception as exc: return tr("Equipo inaccesible o conexión rechazada. Detalle: {exc}", exc=exc)
         if not binding: return tr('Conexión establecida. No se han enviado escrituras.')
-        try: value=read_once(adapter,binding,kind,10*config.get('timeout_ms',1000)/1000)
+        try: value=read_once(adapter,binding,kind,15*config.get('timeout_ms',1000)/1000)
         except Exception as exc: return tr("Conexión establecida; no se pudo leer la dirección. Detalle: {exc}", exc=exc)
         access = tr('Lectura y escritura') if writable else tr('Solo lectura')
         return tr("Valor: {value} · Calidad: buena · {time:%H:%M:%S}\n{access} · {location}", value=value, time=datetime.now(),

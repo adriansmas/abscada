@@ -121,7 +121,7 @@ Ni Modbus RTU ni un equipo de texto dicen en su respuesta a qué petición conte
 - Un equipo en duda no da ningún valor por bueno hasta comprobar que no queda nada atrasado. Los demás esclavos no esperan.
 - Una orden se envía una sola vez aunque haya duda, pero si su confirmación puede ser la de otra anterior se da por **no confirmada**: comprueba el valor leído.
 
-**La comprobación en Modbus RTU** son cuatro lecturas seguidas cuyas respuestas no se parecen: tres distintas y la que se quería. Añade tres peticiones por esclavo cada vez que se abre la línea o se pierde una respuesta. Las tres son trozos de la misma lectura o, si es corta, un dato con cada una de las otras funciones de lectura; da igual que el esclavo conteste que no las admite. Puede verlo en su contador de errores.
+**La comprobación en Modbus RTU** son cinco lecturas seguidas: la que se quería, tres cuyas respuestas no se parecen a ella ni entre sí, y otra vez la primera. Añade cuatro peticiones por esclavo cada vez que se abre la línea o se pierde una respuesta. Las tres del medio son trozos de la misma lectura o, si es corta, un dato con cada una de las otras funciones de lectura; da igual que el esclavo conteste que no las admite. Puede verlo en su contador de errores.
 
 Si el esclavo ni siquiera contesta a esas lecturas, y **siempre en «Petición y respuesta»**, donde el texto no permite distinguir nada, se comprueba escuchando: la primera respuesta se descarta y no se pregunta más hasta que el equipo calla durante 5 *timeouts*. Con el *timeout* de 1 s, los primeros valores tardan unos 5 s en aparecer.
 
