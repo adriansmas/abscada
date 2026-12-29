@@ -71,6 +71,6 @@ def wrapped_size(family, size, bold, text, width, height):
     for smaller in range(int(size), 5, -1):
         metrics = _metrics(family, smaller, bool(bold))
         needed = metrics.boundingRect(QRectF(0, 0, width, 100000), Qt.TextFlag.TextWordWrap, text)
-        if needed.width() <= width and (needed.height() <= height or needed.height() < 2 * metrics.height()):
+        if needed.width() <= width and (needed.height() <= height or needed.height() < 1.5 * metrics.height()):
             return size if smaller == int(size) else smaller
     return min(size, 5)

@@ -6,7 +6,7 @@ from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QFontMetricsF
 from PySide6.QtWidgets import QApplication
 
-from abscada import graphics
+from abscada import graphics, paint_objects
 from abscada.paint_objects import font, wrapped_size
 from abscada.project import Project
 
@@ -26,6 +26,22 @@ def test_a_text_that_does_not_fit_gets_smaller_and_the_others_stay():
     box = QFontMetricsF(font(family, small, True)).boundingRect(QRectF(0, 0, 60, 1000), Qt.TextFlag.TextWordWrap, "SIN ALARMA")
     assert box.width() <= 60 and box.height() <= 20
     assert wrapped_size(family, 12, True, "W" * 500, 40, 20) == 5       # there is no letter for that
+
+
+def test_two_lines_that_are_close_together_are_still_two(monkeypatch):
+    """With the letters of Windows, two lines measure a little less than twice one line."""
+    class Metrics:
+        def __init__(self, size):
+            self.size = size
+
+        def height(self):
+            return self.size + 2
+
+        def boundingRect(self, room, flags, text):
+            wide = self.size * 6
+            return QRectF(0, 0, wide, self.size + 2) if wide <= room.width() else QRectF(0, 0, wide / 2, 2 * self.size + 3)
+    monkeypatch.setattr(paint_objects, "_metrics", lambda family, size, bold: Metrics(size))
+    assert wrapped_size("of a test", 12, True, "SIN ALARMA", 60, 20) == 10
 
 
 @pytest.mark.parametrize("example", ["hydro", "brewery", "beckhoff", "showcase"])
@@ -51,5 +67,5 @@ def test_no_text_of_the_examples_is_cut(example, monkeypatch):
     assert asked
     for text, size, width, height, metrics in asked:
         box = metrics.boundingRect(QRectF(0, 0, width, 100000), Qt.TextFlag.TextWordWrap, text)
-        assert box.width() <= width and (box.height() <= height or box.height() < 2 * metrics.height()), (text, size)
+        assert box.width() <= width and (box.height() <= height or box.height() < 1.5 * metrics.height()), (text, size)
         assert size >= 7, text
