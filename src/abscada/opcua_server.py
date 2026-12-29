@@ -94,7 +94,7 @@ class OpcUaServer:
         """Serve until ``stop``. If the first start fails, ``start`` tells whoever asked for it;
         after that nobody is waiting: it is noted and tried again until it works."""
         self.stopping = asyncio.Event()
-        delay, audited = RETRY_FIRST, None
+        delay, audited = 0, None
         while not self.stopping.is_set():
             self.serving_since = None
             try:
@@ -107,7 +107,8 @@ class OpcUaServer:
                 reason = str(exc) or type(exc).__name__
                 self.error = tr("Servidor OPC UA parado; se reintenta solo: {reason}", reason=reason)
                 if self.serving_since is not None and time.monotonic() - self.serving_since > RETRY_MAX:
-                    delay, audited = RETRY_FIRST, None
+                    delay, audited = 0, None
+                delay = min(2 * delay, RETRY_MAX) if delay else RETRY_FIRST
                 log.error("OPC UA server stopped: %s; next attempt in %s s", reason, delay, exc_info=exc if reason != audited else None)
                 if reason != audited:   # one line per reason, not per attempt
                     self.runtime.audit("opcua_server_failed", endpoint(self.config), detail=reason)
@@ -120,7 +121,7 @@ class OpcUaServer:
             try:
                 await asyncio.wait_for(self.stopping.wait(), delay)
             except asyncio.TimeoutError:
-                delay = min(2 * delay, RETRY_MAX)
+                pass
 
     async def _main(self):
         from asyncua import Server, ua
