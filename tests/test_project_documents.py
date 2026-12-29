@@ -7,7 +7,8 @@ from pathlib import Path
 import pytest
 from abscada import project_documents
 from abscada.opcua_server import default_server
-from abscada.project import Project, coerce
+from abscada.project import Project
+from abscada.values import coerce
 from abscada.project_files import safe_stem
 from abscada.recording import path as recording_path
 from abscada.runtime import Runtime
@@ -300,7 +301,7 @@ def test_each_domain_keeps_its_own_restrictions(root):
 
 
 def test_coerce_keeps_an_integer_and_refuses_a_boolean():
-    assert coerce(7, "int") == 7 and coerce(10 ** 30, "int") == 10 ** 30 and coerce(7.0, "int") == 7 and coerce("8", "int") == 8
+    assert coerce(7, "int") == 7 and coerce(2 ** 63, "int") == 2 ** 63 and coerce(7.0, "int") == 7 and coerce("8", "int") == 8
     for value in (True, False, 1.5, "x", None, float("nan")):
         with pytest.raises(ValueError):
             coerce(value, "int")

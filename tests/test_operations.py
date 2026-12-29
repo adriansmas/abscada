@@ -81,7 +81,7 @@ def test_alarm_occurrence_ack_return_and_reactivation(repository, operational_pr
     assert state(repository.open_occurrences()[0]) == "Activa · pendiente ACK"
     assert repository.acknowledge([first],101,"Ana","Revisado") == 1
     assert repository.acknowledge([first],102,"Ana") == 0
-    assert state(repository.open_occurrences()[0]) == "Activa"
+    assert state(repository.open_occurrences()[0]) == "Activa · reconocida"
     engine.observe(0, "good", 2, 103)
     engine.observe(95, "good", 3, 104)
     second = engine.active["high"]

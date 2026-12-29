@@ -147,7 +147,7 @@ def test_disabled_or_locked_account_is_named_only_with_its_password(tmp_path):
     policy = default_security()
     store = UserStore(tmp_path / "users.json")
     store.create("ana", "Clave-segura-123", ["operator"], policy, must_change=False)
-    store._update("ana", lambda user: user.update(disabled=True))
+    store._update("ana", disabled=True)
     with pytest.raises(AuthenticationError, match="incorrectos"):
         store.authenticate("ana", "otra", policy)
     with pytest.raises(AuthenticationError, match="desactivado"):

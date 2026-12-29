@@ -1,21 +1,22 @@
 """Local Git history of the project, one version per save. No GUI dependencies.
 
 A version is made from a ``Snapshot``: the bytes of one save, not whatever the folder holds when
-Git gets to it. It is committed through an index and a folder of its own, so neither the working
-files nor what the user has staged take part. Which documents belong to the project, and
+Git gets to it. It is committed through an index of its own, so neither the working files nor what
+the user has staged take part, and nothing in the repository (hooks, signatures, filters) can
+change it, prevent it or run because of it. Which documents belong to the project, and
 therefore which removals are recorded, comes from ``project_documents``.
 """
+import json
 import logging
 import os
-import subprocess
-import sys
-import tempfile
 import threading
+import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from .git_repository import GitError, GitRepository, IndexLocked
 from .i18n import tr
 from .project_documents import is_managed, is_manifest
 from .project_files import WORKING_FILES
@@ -27,7 +28,11 @@ log = logging.getLogger("abscada.versions")
 # certificates. The passwords of the connections and the private key never are.
 _FOLDERS = ("assets", "pki/trusted")
 _FILES = ("users.json", ".gitignore")
-_IGNORED = ("/runtime/", "/secrets.json", "/pki/own/", "/pki/rejected/", "__pycache__/", "*.pyc")
+_IGNORED = (*("/" + name for name in WORKING_FILES), "/runtime/", "/secrets.json", "/pki/own/", "/pki/rejected/", "__pycache__/", "*.pyc")
+_AUTHOR = ("abSCADA", "abscada@localhost")
+_SHORT = 10
+# Another Git program (an editor asking for the status) uses the index only for a moment.
+_INDEX_SECONDS = 3
 _UNFINISHED = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply")
 
 
@@ -58,25 +63,16 @@ def _others(root, known):
     return result
 
 
+def _mode(entry):
+    """That of the last version, if it was also a file: links and submodules are something else."""
+    return entry[0] if entry and entry[0].startswith("100") else "100644"
+
+
 class ProjectGit:
+    """The versions of a project. The commands and what they may obey are in ``git_repository``."""
     def __init__(self, project):
         self.project = project
         self.root = Path(project.root).resolve()
-
-    def _git(self, *args, input=None, env=None, cwd=None):
-        environment = {key: value for key, value in os.environ.items() if key not in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")}
-        environment.update(env or {}, GIT_TERMINAL_PROMPT="0")
-        if args[0] != "check-ignore":     # it only takes paths, and refuses the option
-            args = ("--literal-pathspecs", *args)
-        return subprocess.run(["git", *args], cwd=cwd or self.root, env=environment, capture_output=True, text=True,
-                              encoding="utf-8", errors="surrogateescape", input=input, timeout=120,
-                              creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0)
-
-    def run(self, *args, **options):
-        result = self._git(*args, **options)
-        if result.returncode:
-            raise ValueError(result.stderr.strip() or result.stdout.strip() or tr('Error de Git'))
-        return result.stdout
 
     def enabled(self):
         return (self.root / ".git").exists()
@@ -84,18 +80,18 @@ class ProjectGit:
     def prepare(self):
         """Create the repository, still without versions."""
         if not self.enabled():
-            self.run("init")
-        self._ignore(*_IGNORED)
+            GitRepository(self.root).create()
+        self._ignore()
 
     def initialize(self):
         self.prepare()
         self.commit(tr('Proyecto inicial'))
 
-    def _ignore(self, *lines):
+    def _ignore(self):
         path = self.root / ".gitignore"
         content = path.read_bytes() if path.exists() else b""
         present = {line.strip() for line in content.decode("utf-8", "replace").splitlines()}
-        missing = [line for line in lines if line not in present]
+        missing = [line for line in _IGNORED if line not in present]
         if missing:
             separator = b"\n" if content and not content.endswith(b"\n") else b""
             path.write_bytes(content + separator + "".join(line + "\n" for line in missing).encode("utf-8"))
@@ -106,46 +102,66 @@ class ProjectGit:
         disk = self.project.disk
         if disk is None or disk.revision.root != self.root:
             raise ValueError(tr("Guarda el proyecto antes de crear una versión"))
-        # Projects whose repository was created by an older version did not ignore all of them.
-        self._ignore(*("/" + name for name in WORKING_FILES))
+        # Older versions did not ignore all of them, nor the passwords and the private key.
+        self._ignore()
         manifests = frozenset(entry.name for entry in os.scandir(self.root) if is_manifest(entry.name))
-        return Snapshot(disk.revision, _others(self.root, known or {}), manifests, message or tr('Guardar proyecto'))
+        return Snapshot(disk.revision, _others(self.root, known or {}), manifests, (message or "").strip() or tr('Guardar proyecto'))
 
     def commit(self, message=None):
         """Version of the last save, now. Its short identifier, or None if nothing changed."""
-        return self.record(self.snapshot(message)) if self.enabled() else None
+        return self.record(self.snapshot(message))[0] if self.enabled() else None
 
     def record(self, snapshot):
-        folder = Path(self.run("rev-parse", "--absolute-git-dir").strip())
-        if any((folder / name).exists() for name in _UNFINISHED):
-            raise ValueError(tr("El repositorio tiene una fusión o un cambio de base a medias; termínalo o cancélalo en Git"))
-        with tempfile.TemporaryDirectory(prefix="abscada-git-") as temporary:
-            tree, own = Path(temporary) / "tree", {"GIT_INDEX_FILE": str(Path(temporary) / "index")}
-            tree.mkdir()
-            head = self._git("rev-parse", "--verify", "-q", "HEAD^{tree}").stdout.strip()
-            if head:
-                self.run("read-tree", "HEAD", env=own)
-            tracked = {name for name in self.run("ls-files", "-z", env=own).split("\0") if name}
+        """(short identifier or None if nothing changed, notice for the user or "")."""
+        with GitRepository(self.root) as repository:
+            if any((repository.folder / name).exists() for name in _UNFINISHED):
+                raise ValueError(tr("El repositorio tiene una fusión o un cambio de base a medias; termínalo o cancélalo en Git"))
+            parent = repository.head()
+            tracked = repository.files(parent)
             files, kept = self._files(snapshot, tracked)
-            for name in self._excluded(files.keys() - tracked):
+            for name in repository.ignored(files.keys() - tracked.keys()):
                 del files[name]
-            for name, content in files.items():
-                (tree / name).parent.mkdir(parents=True, exist_ok=True)
-                (tree / name).write_bytes(content)
-            gone = {name for name in tracked - files.keys() - kept if self._ours(name, snapshot)}
-            paths = "\0".join(sorted(files.keys() | gone))
-            listed = ("--pathspec-from-file=-", "--pathspec-file-nul")
-            # A document in the index that is not in this folder is recorded as removed.
-            self.run("--git-dir", str(folder), "--work-tree", str(tree), "add", "-A", "-f", *listed, input=paths, env=own, cwd=tree)
-            revision = None
-            if self.run("write-tree", env=own).strip() != head:
+            entries = {name: (_mode(tracked.get(name)), repository.identifier(content)) for name, content in files.items()}
+            changes = {name: entry for name, entry in entries.items() if tracked.get(name) != entry}
+            # A document in the last version that is not in this one is recorded as removed.
+            changes.update((name, None) for name in tracked.keys() - files.keys() - kept if self._ours(name, snapshot))
+            index, revision = _PendingIndex(repository.folder), None
+            if changes:
+                repository.store([files[name] for name, entry in changes.items() if entry])
                 when = datetime.fromtimestamp(snapshot.revision.time).astimezone().strftime("%Y-%m-%dT%H:%M:%S%z")
-                self.run("-c", "user.name=abSCADA", "-c", "user.email=abscada@localhost", "commit", "-q", "-m", snapshot.message,
-                         env=dict(own, GIT_AUTHOR_DATE=when, GIT_COMMITTER_DATE=when))
-                revision = self.run("rev-parse", "--short", "HEAD").strip()
-            # The user's own index: only the files of the project move to the new version.
-            self.run("reset", "-q", "HEAD", *listed, input=paths)
-        return revision
+                # Written down before: if the program dies in between, the next version finishes it.
+                index.add(changes)
+                commit = repository.commit(parent, changes, snapshot.message, _AUTHOR, when)
+                revision = commit[:_SHORT]
+                tracked = {name: entry for name, entry in {**tracked, **changes}.items() if entry}
+                try:
+                    repository.pack(commit)
+                except (GitError, OSError) as exc:
+                    log.warning("Objects of %s not packed: %s", self.root, exc)
+            return revision, self._move_index(repository, index, tracked)
+
+    @staticmethod
+    def _move_index(repository, pending, tracked):
+        """Move the index of the user to the version, only for the files that changed. The version
+        exists already: if the index is in use, that is a notice and not a failure."""
+        names = pending.names()
+        if not names:
+            return ""
+        deadline = time.monotonic() + _INDEX_SECONDS
+        while True:
+            try:
+                repository.update_user_index({name: tracked.get(name) for name in names})
+                pending.clear()
+                return ""
+            except IndexLocked as exc:
+                if time.monotonic() < deadline:
+                    time.sleep(0.1)
+                    continue
+                reason = str(exc)
+            except (GitError, OSError) as exc:
+                reason = str(exc)
+            return tr("el área de preparación de Git no se ha actualizado y mostrará cambios que no son tuyos hasta la próxima "
+                      "versión: {reason}", reason=reason)
 
     def _files(self, snapshot, tracked):
         """({file: content} to record, files that stay as the last version has them)."""
@@ -169,18 +185,40 @@ class ProjectGit:
         return (is_managed(name, snapshot.revision.manifest_file) or name in _FILES
                 or name.startswith(tuple(folder + "/" for folder in _FOLDERS)))
 
-    def _excluded(self, names):
-        """The ones the user keeps out of Git."""
-        if not names:
-            return []
-        result = self._git("check-ignore", "-z", "--stdin", input="\0".join("./" + name for name in sorted(names)))
-        if result.returncode not in (0, 1):
-            raise ValueError(result.stderr.strip() or tr('Error de Git'))
-        return [name.removeprefix("./") for name in result.stdout.split("\0") if name]
-
     def history(self):
-        if not self.enabled(): return tr('Control de versiones desactivado')
-        return self.run('log','-30','--date=local','--format=%h  %ad  %s')
+        """The last versions, one per line."""
+        return self._show("log", "-30", "--date=local", "--format=%h  %ad  %s")
+
+    def last_changes(self):
+        """What the last version changed."""
+        return self._show("show", "--format=medium")
+
+    def _show(self, *command):
+        if not self.enabled():
+            return tr('Control de versiones desactivado')
+        with GitRepository(self.root) as repository:
+            head = repository.head()
+            return repository.git(*command, head).decode("utf-8", "replace") if head else tr("Todavía no hay versiones")
+
+
+class _PendingIndex:
+    """Files whose entry in the index of the user is still that of an earlier version. It lives in
+    the repository, because the program may end before the index can be updated."""
+    def __init__(self, folder):
+        self.path = folder / "abscada-index.json"
+
+    def names(self):
+        try:
+            found = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return set()
+        return {name for name in found if isinstance(name, str)} if isinstance(found, list) else set()
+
+    def add(self, names):
+        self.path.write_text(json.dumps(sorted(self.names().union(names))), encoding="utf-8")
+
+    def clear(self):
+        self.path.unlink(missing_ok=True)
 
 
 @dataclass(frozen=True)
@@ -189,6 +227,7 @@ class Outcome:
     snapshot: Snapshot
     revision: str | None     # None: nothing changed, or an error
     error: str = ""
+    notice: str = ""         # the version exists, but something around it needs attention
     waiting: int = 0         # saves of that project still without a version
 
 
@@ -245,13 +284,13 @@ class VersionQueue:
             if git.root in stopped:
                 continue
             try:
-                revision, error = git.record(snapshot), ""
+                (revision, notice), error = git.record(snapshot), ""
             except Exception as exc:
-                revision, error = None, str(exc)
+                revision, notice, error = None, "", str(exc)
                 stopped.add(git.root)
                 log.warning("Version of %s not created: %s", git.root, exc)
             with self._lock:
                 if not error:
                     self._waiting.remove(entry)
                 waiting = sum(other.root == git.root for other, _ in self._waiting)
-            self._outcomes.append(Outcome(snapshot, revision, error, waiting))
+            self._outcomes.append(Outcome(snapshot, revision, error, notice, waiting))

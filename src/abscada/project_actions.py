@@ -101,6 +101,8 @@ class ProjectActions:
             elif outcome.revision:
                 self.log.appendPlainText(tr("Versión {revision} · guardado de las {time}", revision=outcome.revision, time=saved))
                 self.statusBar().showMessage(tr("Proyecto guardado · versión ") + outcome.revision, 5000)
+            if outcome.notice:
+                self.log.appendPlainText(tr("Versión del guardado de las {time}: {notice}", time=saved, notice=outcome.notice))
 
     def wait_for_version(self):
         """Before closing: finish the pending versions, telling what the window is waiting for."""

@@ -23,7 +23,7 @@ from asyncua.server.internal_server import InternalServer
 from asyncua.server.internal_session import InternalSession
 
 from .acquisition import OrderRejected
-from .project import coerce
+from .values import coerce
 from .protocol_definition import ValueRangeError
 from .i18n import tr
 

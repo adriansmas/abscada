@@ -1,3 +1,6 @@
+import os
+import subprocess
+import sys
 import time
 import pytest
 from abscada.security import (SecurityService, UserStore, AuthenticationError, default_security, hash_password,
@@ -227,13 +230,62 @@ def test_changing_the_own_password_ends_the_other_sessions_only(operational_proj
 
 def test_accounts_are_read_only_when_their_file_changes(operational_project, monkeypatch):
     studio = secured(operational_project)
+    path = users_path(operational_project.root)
+
+    def age():     # as if it had been written an hour ago
+        os.utime(path, (time.time() - 3600,) * 2)
+    age()
     service = SecurityService(operational_project)
     ana = service.login("ana", "operar-la-planta")
     reads, load = [], service.store.load
     monkeypatch.setattr(service.store, "load", lambda: reads.append(1) or load())
     assert all(service.permits(ana, "operate") for _ in range(100)) and len(reads) == 1
     studio.set_roles("vera", ["operator"], operational_project.security)
+    age()
     assert all(service.permits(ana, "operate") for _ in range(100)) and len(reads) == 2
+
+
+def test_two_changes_in_the_same_instant_are_both_seen(operational_project):
+    """Same date, size and inode: a fast change after another on a file system with a coarse clock."""
+    secured(operational_project)
+    path = users_path(operational_project.root)
+    service = SecurityService(operational_project)
+    ana = service.login("ana", "operar-la-planta")
+    before, stat = path.read_text(encoding="utf-8"), path.stat()
+    assert service.permits(ana, "operate")
+    after = before.replace('"operator"', '"viewer"  ')
+    assert len(after) == len(before)
+    with path.open("r+", encoding="utf-8", newline="\n") as stream:
+        stream.write(after)
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    same = path.stat()
+    assert (same.st_ino, same.st_size, same.st_mtime_ns) == (stat.st_ino, stat.st_size, stat.st_mtime_ns)
+    assert not service.permits(ana, "operate")
+
+
+def test_every_change_of_another_process_is_seen_at_once(operational_project):
+    secured(operational_project)
+    service = SecurityService(operational_project)
+    ana = service.login("ana", "operar-la-planta")
+    code = """
+import sys
+from abscada.security import UserStore
+store = UserStore(sys.argv[1])
+for order in sys.stdin:
+    store.set_disabled("ana", order.strip() == "off")
+    print("done", flush=True)
+"""
+    with subprocess.Popen([sys.executable, "-c", code, str(users_path(operational_project.root))],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as studio:
+        try:
+            for _ in range(25):      # many changes in the same second, back and forth
+                for order in ("off", "on"):
+                    studio.stdin.write(order + "\n")
+                    studio.stdin.flush()
+                    assert studio.stdout.readline() == "done\n"
+                    assert service.permits(ana, "operate") is (order == "on")
+        finally:
+            studio.stdin.close()
 
 
 def test_nobody_has_permissions_while_the_accounts_cannot_be_read(operational_project):

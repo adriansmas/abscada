@@ -45,6 +45,7 @@ class ScreenContainer:
         self.root.setPen(QPen(QColor(0, 0, 0, 0)))
         self.scene = ContainerItems(self)
         self.dependents, self.animated, self.items_shown = {}, [], []
+        self.index_state = {}
         self.initializing = True
         if self.document_name:
             self.select_screen(self.document_name)

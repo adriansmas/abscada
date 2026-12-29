@@ -36,9 +36,9 @@ a = Analysis(
     ],
     # Simulators, protocol adapters and Qt modules are imported lazily by name.
     hiddenimports=collect_submodules("abscada") + collect_submodules("plc_simulators") + collect_submodules("snap7") + collect_submodules("pyModbusTCP")
-    + collect_submodules("asyncua") + collect_submodules("serial") + ["PySide6.QtSvg", "PySide6.QtCharts"],
+    + collect_submodules("asyncua") + collect_submodules("serial") + ["PySide6.QtSvg"],
     excludes=["tkinter", "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.Qt3DCore",
-              "PySide6.QtQuick", "PySide6.QtQml", "PySide6.QtMultimedia", "pytest"],
+              "PySide6.QtCharts", "PySide6.QtQuick", "PySide6.QtQml", "PySide6.QtMultimedia", "pytest"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)

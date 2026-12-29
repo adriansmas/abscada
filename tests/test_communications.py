@@ -1,0 +1,239 @@
+"""Status bar and window of the communications: signals without a valid value and connections."""
+import os
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import csv
+import time
+import pytest
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
+from abscada import acquisition, communications_window
+from abscada.communications_window import CommunicationsWindow, assessment, cause_text, duration, is_mute
+from abscada.protocol_definition import AddressError, Uncertain
+from abscada.runtime import Runtime
+from abscada.runtime_window import RuntimeWindow
+from test_operational_ui import pump_until
+from test_runtime_core import REGISTRY, Plc, plant, register
+
+
+@pytest.fixture
+def station(tmp_path, monkeypatch):
+    """A main window over a PLC of the test, with its clock stopped: ``tick`` moves it."""
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(acquisition, "RECONNECT_FIRST", 0)
+    device = Plc()
+    register("test_plc", device)
+    window = RuntimeWindow(plant(tmp_path, linked=True, protocol="test_plc"))
+    window.show()
+    def tick():
+        window.next_band = 0.0
+        window.refresh()
+    yield device, window, tick
+    device.fail = None
+    for gate in device.gates.values():
+        gate.set()
+    window.close(); app.processEvents()
+    REGISTRY.pop("test_plc")
+
+
+def refuse(device, *keys):
+    for key in keys:
+        device.values[key] = AddressError("no existe")
+
+
+LEVEL, NORMAL = ("%DB1.DBW0", "DB1.W0"), ("%DB1.DBW2", "DB1.W2")
+
+
+def shown(window, text):
+    def check():
+        window[2]()
+        return window[1].signals_button.text() == text
+    pump_until(check)
+
+
+def rows(view):
+    return [[view.model().index(row, column).data() for column in range(view.model().columnCount())] for row in range(view.model().rowCount())]
+
+
+def test_the_bar_counts_the_signals_without_a_valid_value(station):
+    device, window, _ = station
+    window.start(); window.timer.stop()
+    shown(station, "0 señales sin dato válido")
+    assert window.comms_button.text() == "Comunicaciones: 1 de 1" and "c0392b" not in window.signals_button.styleSheet()
+    refuse(device, *NORMAL)
+    shown(station, "1 señal sin dato válido")
+    assert "c0392b" in window.signals_button.styleSheet()
+    device.fail = "cable"
+    shown(station, "2 señales sin dato válido")
+    assert window.comms_button.text() == "Comunicaciones: 0 de 1" and "c0392b" in window.comms_button.styleSheet()
+
+
+def test_a_connection_that_gives_nothing_of_use_does_not_look_normal(station, monkeypatch):
+    device, window, tick = station
+    monkeypatch.setattr(communications_window, "MUTE_SECONDS", 0.2)
+    refuse(device, *LEVEL, *NORMAL)
+    window.start(); window.timer.stop()
+    def attention():
+        tick()
+        return window.conditions_label.text()
+    pump_until(attention)
+    assert window.runtime.diagnostics()["PLC"]["connected"]
+    assert window.comms_button.text() == "Comunicaciones: 0 de 1" and window.conditions_label.text() == "Conectada, pero sin ningún dato válido: PLC"
+    device.values.update({key: 3 for key in LEVEL + NORMAL})
+    pump_until(lambda: not attention())
+    assert window.comms_button.text() == "Comunicaciones: 1 de 1"
+
+
+@pytest.mark.parametrize("values,invalid,expected", [
+    (dict(connected=False, without_data_ms=60_000, connected_ms=0), 2, False),          # that is said already
+    (dict(connected=True, without_data_ms=60_000, connected_ms=1_000), 2, False),       # just connected again
+    (dict(connected=True, without_data_ms=60_000, connected_ms=60_000), 1, False),      # some of them are good
+    (dict(connected=True, without_data_ms=60_000, connected_ms=60_000), 2, True),
+    (dict(connected=True, without_data_ms=0, connected_ms=60_000), 2, True)])           # all of them old
+def test_when_a_connection_is_mute(values, invalid, expected):
+    assert is_mute(values, invalid, 2) is expected
+
+
+def test_signals_window_from_the_keyboard_with_causes_search_and_csv(station, monkeypatch, tmp_path):
+    device, window, _ = station
+    window.start(); window.timer.stop()
+    shown(station, "0 señales sin dato válido")
+    device.values[NORMAL[0]] = device.values[NORMAL[1]] = Uncertain(3, "sensor en duda")
+    refuse(device, *LEVEL)
+    shown(station, "2 señales sin dato válido")
+    assert window.signals_button.focusPolicy() & Qt.FocusPolicy.TabFocus
+    window.signals_button.setFocus()
+    QTest.keyClick(window.signals_button, Qt.Key.Key_Space)
+    diagnosis = window.communications
+    assert diagnosis.isVisible() and diagnosis.pages.currentIndex() == 0
+    level, normal = rows(diagnosis.signals_table)
+    assert level[:2] == ["Level", "PLC"] and level[2] and level[3:5] == ["El equipo rechaza la dirección", "no existe"]
+    assert level[5] not in ("Nunca", "—") and level[6].split()[1] in ("ms", "s")       # it was good before
+    assert normal[3:5] == ["El equipo lo da por incierto", "sensor en duda"]
+    # The selection survives the next readings and the search.
+    diagnosis.signals_table.selectRow(1)
+    diagnosis.search.setText("norm")
+    assert [row[0] for row in rows(diagnosis.signals_table)] == ["Normal"] and diagnosis.count.text() == "1 de 2 señales sin dato válido"
+    assert [index.row() for index in diagnosis.signals_table.selectionModel().selectedRows()] == [0]
+    diagnosis.search.clear()
+    diagnosis.cause.setCurrentIndex(diagnosis.cause.findData("address"))
+    target = tmp_path / "senales.csv"
+    monkeypatch.setattr("abscada.viewer_tools.QFileDialog.getSaveFileName", lambda *a: (str(target), "CSV"))
+    diagnosis.export.click()
+    line, = csv.DictReader(target.open(encoding="utf-8-sig"))
+    assert line["variable"] == "Level" and line["cause"] == "El equipo rechaza la dirección" and line["last_good"].endswith("+00:00")
+    diagnosis.cause.setCurrentIndex(0)
+    diagnosis.signals_table.horizontalHeader().setSortIndicator(0, Qt.SortOrder.DescendingOrder)
+    assert [row[0] for row in rows(diagnosis.signals_table)] == ["Normal", "Level"]
+    QTest.keyClick(diagnosis, Qt.Key.Key_Escape)
+    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert window.communications is None
+    # The key works too, also from a pop-up; and it is always the same window.
+    popup = window.open_popup(window.document_name)
+    popup.diagnosis.activated.emit()
+    first = window.communications
+    window.diagnosis.activated.emit()
+    assert first is not None and window.communications is first
+
+
+def test_connections_page_explains_itself(station):
+    device, window, tick = station
+    window.start(); window.timer.stop()
+    shown(station, "0 señales sin dato válido")
+    window.runtime.write("Level", 4).result(5)
+    pump_until(lambda: window.runtime.diagnostics()["PLC"]["period_p50_ms"] is not None)
+    window.comms_button.click()
+    diagnosis = window.communications
+    assert diagnosis.pages.currentIndex() == 1
+    row, = rows(diagnosis.connections_table)
+    assert row[0] == "PLC" and row[2] == "0 de 2"
+    facts = {key: label.text() for key, label in diagnosis.facts.items()}
+    assert facts["signals"] == "0 de 2 sin dato válido" and facts["without"] == "No: está dando datos"
+    assert facts["period"].startswith("Configurado cada") and "como mucho" in facts["period"]
+    assert facts["orders"].startswith("Enviadas casi siempre") and facts["age"].startswith("hace")
+    device.fail = "cable"
+    pump_until(lambda: not window.runtime.diagnostics()["PLC"]["connected"])
+    diagnosis.refresh()
+    assert diagnosis.advice.text().startswith("No hay conexión") and diagnosis.facts["without"].text().startswith("desde hace")
+
+
+def test_assessment_says_what_to_look_at():
+    good = dict(connected=True, without_data_ms=0, connected_ms=60_000, poll_ms=250, period_p95_ms=260, cycle_p95_ms=40)
+    assert assessment(good, 0, 10) == (False, "Funciona con normalidad.")
+    assert "Sube el periodo" in assessment(dict(good, period_p95_ms=900, cycle_p95_ms=880), 0, 10)[1]
+    assert "ordenador" in assessment(dict(good, period_p95_ms=900), 0, 10)[1]
+    assert "algunas" in assessment(good, 3, 10)[1]
+    assert "dejado de contestar" in assessment(good, 10, 10)[1]
+    assert "ningún dato válido" in assessment(dict(good, without_data_ms=60_000), 10, 10)[1]
+    assert assessment(dict(good, without_data_ms=300, connected_ms=300), 10, 10)[0] is False
+    assert [duration(s) for s in (0.25, 12.4, 600, 9000, 200_000)] == ["250 ms", "12 s", "10 min", "2 h 30 min", "2 días 7 h"]
+
+
+def test_diagnosis_speaks_the_language_of_the_station(station):
+    device, window, _ = station
+    window.project.manifest["languages"] = ["es", "en"]
+    refuse(device, *LEVEL)
+    window.start(); window.timer.stop()
+    shown(station, "1 señal sin dato válido")
+    window.open_communications("signals")
+    window.runtime.set_language("en")
+    window.next_band = 0.0; window.refresh()
+    assert window.signals_button.text() == "1 signal without a valid value"
+    diagnosis = window.communications
+    diagnosis.poll()
+    assert diagnosis.windowTitle() == "Communications diagnosis" and diagnosis.pages.tabText(1) == "Connections"
+    assert diagnosis.search.placeholderText().startswith("Variable, device")
+    assert rows(diagnosis.signals_table)[0][3] == "The device refuses the address"
+    assert diagnosis.signals.headerData(3, Qt.Orientation.Horizontal) == "Cause"
+
+
+def test_activity_in_the_windows_of_the_station_keeps_the_session(station, monkeypatch):
+    _, window, _ = station
+    window.start(); window.timer.stop()
+    window.runtime.session = object()
+    touched = []
+    monkeypatch.setattr(window.runtime.security, "touch", touched.append)
+    window.open_communications("signals")
+    key = QEvent(QEvent.Type.KeyPress)
+    window.eventFilter(window.communications.search, key)
+    assert len(touched) == 1
+    window.eventFilter(QApplication.instance(), key)
+    assert len(touched) == 1
+    window.runtime.session = None
+
+
+def test_ten_thousand_signals_cost_little(tmp_path):
+    """Each second the bar looks at all of them, and the window reads the ones that are wrong."""
+    app = QApplication.instance() or QApplication([])
+    project = plant(tmp_path, linked=True)
+    model = project.variables[0]
+    project.variables = [dict(model, name=f"V{i}") for i in range(10_000)]
+    project.alarms["items"], project.historian = [], dict(files=[], retention_days=1)
+    project.trends, project.screens["main"]["elements"] = {}, []
+    runtime = Runtime(project)
+    def fastest(action):
+        times = []
+        for _ in range(5):
+            began = time.perf_counter(); action(); times.append(time.perf_counter() - began)
+        return min(times)
+    assert sum(map(len, runtime.invalid_names().values())) == 10_000
+    assert fastest(runtime.invalid_names) < 0.02
+    window = CommunicationsWindow(runtime, None)
+    window.show()
+    window.refresh()
+    assert window.signals.rowCount() == 10_000
+    assert fastest(window.refresh) < 1.0
+    assert window.next_refresh - time.monotonic() > 1      # and it is not done again at once
+    window.close(); app.processEvents()
+
+
+def test_every_cause_has_its_text():
+    assert all(cause_text(cause) != cause for cause in communications_window.CAUSES)
+
+
+def test_internal_variables_marked_as_not_valid_count_too(tmp_path):
+    runtime = Runtime(plant(tmp_path))
+    assert runtime.invalid_names() == {}
+    runtime.set_quality("Level", "bad", "marcada por un script")
+    assert runtime.invalid_names() == {"": ["Level"]}
+    assert runtime.reading("Level")["cause"] == "value" and runtime.reading("Level")["reason"] == "marcada por un script"
