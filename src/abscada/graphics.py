@@ -307,9 +307,9 @@ def _paint(painter, e, host, rect):
             painter.setPen(QColor('#17273d'));painter.drawText(rect,Qt.AlignmentFlag.AlignCenter,'!')
         return
     if kind == "gauge":
-        from .gauges import paint_gauge
+        from .gauges import paint_gauge, with_limits
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        paint_gauge(painter, e, rect, value, good, design)
+        paint_gauge(painter, with_limits(e, host.project), rect, value, good, design)
         return
     if kind == "bar":
         painter.setBrush(QColor("#f0f4f8"))

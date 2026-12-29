@@ -356,3 +356,12 @@ def test_ten_thousand_rows_are_planned_quickly(project):
     start = time.perf_counter(); again = importer.plan(table); second = time.perf_counter() - start
     print(f"first {first:.3f} s, after editing a cell {second:.3f} s")
     assert not plan.errors and again.errors == 1 and second < first and first < 5
+
+
+def test_the_row_of_a_structure_may_come_after_its_fields(project):
+    project.types["Motor"] = dict(marcha="bool", velocidad="float")
+    _, plan = paste(project, "Nombre\tTipo\tInicial\tEscritura\nM.velocidad\t\t2,5\t\nOtra\tint\t\t\nM\tMotor\t\tSí\n")
+    assert not plan.errors
+    plan.apply(project); project.validate()
+    assert [v["name"] for v in project.variables] == ["M", "Otra"]
+    assert project.variables[0]["initial"] == dict(marcha=False, velocidad=2.5) and project.tags()["M.velocidad"]["writable"]

@@ -41,6 +41,8 @@ Monolito modular. El dominio y las comunicaciones no importan Qt; los adaptadore
 | `security`, `pki`, `opcua_server`, `opcua_service` | Usuarios y roles, certificados y servidor OPC UA (`opcua_service` separa lo que se publica de las órdenes de los clientes) |
 | `scripting`, `script_runner` | Cola de eventos y proceso Python por ejecución |
 | `ui`, `studio_shell`, `graphics`, `graphic_properties`, `*_editor` | Studio |
+| `table_text`, `variable_table`, `variable_import_dialog` | Tabla de variables: texto de hojas de cálculo, comprobación celda a celda y exportación (ambos sin Qt), y diálogo |
+| `tag_picker`, `engineering` | Selector único de variables; listas y formularios de alarmas, registros y visores |
 | `history`, `drafts`, `project_index`, `variable_tree`, `geometry` | Base de Studio: deshacer, texto sin confirmar, datos derivados de las variables, lista de variables y límites de tamaño |
 | `runtime_window`, `screen_container`, `operation_windows`, `viewers` | Runtime |
 | `project_languages`, `i18n`, `locales/` | Textos del proyecto y de la interfaz |
@@ -98,6 +100,7 @@ Las reglas nuevas van en el módulo de su dominio, dentro de `with located("docu
    - `plan_reads(config, requests)`, método de clase: las mismas peticiones calculadas sin conectar, para `connectors.read_plan`.
    - `transport_requests`: entero creciente con las peticiones enviadas al equipo desde que se creó el adaptador. Un adaptador nuevo (cada reconexión) empieza en 0.
 3. Publica `Factory.definition` como `ProtocolDefinition`: campos de conexión y de enlace con tipos, límites y etiquetas, normalización, validación, resumen y versión del enlace. Studio genera los formularios a partir de ella.
+   - Para la tabla de variables (`variable_table.py`), la definición admite, todo opcional: `notation` (`AddressNotation`: cómo se escribe una dirección en una sola celda y cómo se lee), `extent(address, kind)` (`Extent`: qué ocupa, para avisar de solapes), `place(address, kind, position)` (la dirección que sigue a una posición ocupada, para numerar) y `synonyms` (otras formas de escribir el valor de un campo, como `CDAB`). Sin ellos cada campo va en su columna, sin solapes ni numeración.
 4. Regístralo con `register("protocol_id", Factory)` y añade la dependencia como extra opcional.
 5. Prueba contra un servidor TCP real, incluidos fallos de conexión.
 

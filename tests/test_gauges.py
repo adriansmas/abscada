@@ -51,6 +51,44 @@ def test_gauge_needs_a_numeric_tag(tmp_path):
         make_project(tmp_path, gauge(tag="Txt")).validate()
 
 
+def linked(tmp_path, element=None, **alarm):
+    project = make_project(tmp_path, element or gauge(limits=dict(warning="aviso", alarm="alto")))
+    base = dict(tag="P", category="c", message="Alta", condition="high")
+    project.alarms = dict(categories=[dict(id="c", name="C")], items=[dict(base, id="aviso", threshold=70), dict(base, id="alto", **{"threshold": 85, **alarm})])
+    return project
+
+
+def test_bands_follow_the_threshold_of_the_alarms(tmp_path):
+    project = linked(tmp_path)
+    project.validate(); project.save()
+    project = Project.load(project.root)
+    element = project.screens["main"]["elements"][0]
+    assert gauges.with_limits(element, project)["alarm"] == 85
+    project.alarms["items"][1]["threshold"] = 90
+    shown = gauges.with_limits(element, project)
+    assert (shown["warning"], shown["alarm"]) == (70, 90) and "alarm" not in element
+    independent = gauge(warning=1, alarm=2)
+    assert gauges.with_limits(independent, project) is independent
+
+
+@pytest.mark.parametrize("element, alarm, message", [
+    (None, dict(threshold=60), "umbral de alarma"),
+    (None, dict(condition="low"), "misma variable"),
+    (gauge(limits=dict(alarm="otra")), {}, "«otra», que no existe"),
+    (gauge(limits=dict(alarm="alto"), alarm=3), {}, "no las dos"),
+    (gauge(limits=dict(low="alto")), {}, "limits"),
+    (gauge(limits="alto"), {}, "limits"),
+])
+def test_a_wrong_link_to_an_alarm_is_rejected(tmp_path, element, alarm, message):
+    with pytest.raises(ValueError, match=message):
+        linked(tmp_path, element, **alarm).validate()
+
+
+def test_an_object_cannot_be_linked_to_an_alarm(tmp_path):
+    with pytest.raises(ValueError, match="objeto de librería"):
+        make_project(tmp_path, gauge(limits=dict(alarm="alto")), faceplate=True).validate()
+
+
 @pytest.mark.parametrize("style", sorted(gauges.STYLES))
 def test_valid_gauge_round_trips_and_works_in_faceplates(tmp_path, style):
     element = gauge(gauge_style=style, unit="bar", decimals=1, text="Presión", warning=70, alarm=85,

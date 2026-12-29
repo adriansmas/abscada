@@ -742,8 +742,9 @@ class Importer:
         # 2. Each row on its own.
         signature = (tuple(table.columns), self.decimal)
         writables, assumed = {}, {}
-        for cells, row in zip(table.rows, rows):
-            if row.status == BLANK or not row.path or row.issues:
+        for number_ in whole_first(rows):
+            cells, row = table.rows[number_], rows[number_]
+            if row.issues:
                 continue
             root, is_field = structures.root(row.path), structures.root(row.path) != row.path
             existing = root in reader.variables
@@ -846,6 +847,17 @@ class Importer:
                     last = item
 
 
+def whole_first(rows):
+    """Positions of the rows with a name, as they come, but the row of a structure before those of
+    its fields: these depend on it wherever it is written."""
+    first = {}
+    for number_, row in enumerate(rows):
+        if row.path:
+            first.setdefault(structures.root(row.path), number_)
+    return sorted((number_ for number_, row in enumerate(rows) if row.path),
+                  key=lambda number_: (first[structures.root(rows[number_].path)], structures.root(rows[number_].path) != rows[number_].path))
+
+
 class Plan:
     def __init__(self, importer, rows, update):
         self.importer, self.rows, self.update = importer, rows, update
@@ -874,7 +886,8 @@ class Plan:
         from .screen_tree import ensure_folder
         variables = {variable["name"]: variable for variable in project.variables}
         recorded = {}
-        for row in self.rows:
+        for number_ in whole_first(self.rows):
+            row = self.rows[number_]
             if row.status not in (NEW, UPDATE):
                 continue
             state, root = row.state, structures.root(row.path)

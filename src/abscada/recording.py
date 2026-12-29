@@ -54,7 +54,6 @@ def assign(project, tag, file_id):
 
 def assign_all(project, chosen):
     """``{tag: file identifier, or ""}`` in one go: each tag leaves the file it was in."""
-    migrate(project)
     for file in files(project):
         if any(chosen.get(tag, file["id"]) != file["id"] for tag in file["variables"]):
             file["variables"] = [tag for tag in file["variables"] if chosen.get(tag, file["id"]) == file["id"]]

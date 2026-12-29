@@ -11,7 +11,7 @@ from .operational_config import OPERATORS, ALARM_COLUMNS, DEFAULT_ALARM_COLUMNS,
 from . import recording
 from .dialogs import EditorDialog
 from .i18n import tr
-from .project_languages import resolve, default_language
+from .project_languages import default_language, localized, resolve
 from .tag_picker import TagField, TagPicker, TagPickerDialog
 from .validation import RuleError
 
@@ -377,7 +377,8 @@ class CategoryField(QWidget):
         dialog = RecordDialog(self, tr("Categoría de alarmas"), category_fields(used), required=("id", "name"))
         def check():
             try:
-                validate_categories(self.categories() + [{**dialog.data(), "name": dialog.fields["name"].text()}])
+                validate_categories([dict(category, name=category["id"]) for category in self.categories()]
+                                    + [dict(dialog.data(), name=dialog.fields["name"].text())])
             except ValueError as exc:
                 dialog.refuse(exc)
         dialog.validator = check
@@ -415,7 +416,6 @@ def custom(key, label, factory, default=None):
 
 class OperationalEngineering:
     def __init__(self, host):
-        recording.migrate(host.project)
         self.host, self.pages = host, []
         self.alarms = QTabWidget()
         self.alarm_definitions = self.records(lambda: host.project.alarms["items"], lambda rows: host.project.alarms.__setitem__("items", rows),
@@ -551,7 +551,7 @@ class OperationalEngineering:
         for label, widget in ((tr("Título"), title), (tr("Ventana (s)"), seconds)):
             form.addRow(label, widget)
         layout.addLayout(form); tabs = QTabWidget(); layout.addWidget(tabs)
-        studio, tags = self.host, self.host.index.tags()
+        studio, tags, default = self.host, self.host.index.tags(), default_language(self.host.project)
         class DraftHost:
             """What the lists edit: the draft of this dialog. The project gets it when it is accepted."""
             project = studio.project
@@ -559,7 +559,9 @@ class OperationalEngineering:
             def change(inner, callback):
                 before = copy.deepcopy(draft)
                 try:
-                    callback(); validate_axes(draft["axes"]); validate_curves(draft, tags)
+                    callback()
+                    named = localized(draft, default, default)
+                    validate_axes(named["axes"]); validate_curves(named, tags)
                 except ValueError:
                     draft.clear(); draft.update(before)
                     raise

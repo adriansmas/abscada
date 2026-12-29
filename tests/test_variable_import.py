@@ -221,12 +221,15 @@ def test_export_and_open_the_file_again(studio, tmp_path, monkeypatch):
 def test_the_example_of_the_guide_is_imported_as_it_says(studio):
     guide = (ROOT / "docs/STUDIO.md").read_text(encoding="utf-8")
     text = guide.split("<!-- tabla de ejemplo -->")[1].split("```")[1].removeprefix("text\n")
-    studio.project.connections.append(dict(id="plc", protocol="modbus_tcp", host="127.0.0.1"))
-    studio.project.types["Motor"] = dict(marcha="bool", velocidad="float")
-    studio.project.historian["files"].append(dict(id="proceso", name="Proceso", interval_ms=1000, variables=[]))
+    def prepare():
+        studio.project.connections.append(dict(id="plc", protocol="modbus_tcp", host="127.0.0.1", port=502, unit_id=1, poll_ms=500))
+        studio.project.types["Motor"] = dict(marcha="bool", velocidad="float")
+        studio.project.historian["files"].append(dict(id="proceso", name="Proceso", interval_ms=1000, variables=[]))
+    studio.change(prepare)
     dialog = opened(studio); clip(text); keys(dialog.view, "Ctrl+V")
     assert not dialog.model.plan.errors, [row.issues for row in dialog.model.plan.rows]
     accept(dialog)
+    assert not studio.errors and not dialog.isVisible(), dialog.validation_error.text()
     tags = studio.project.tags()
     assert tags["Nivel"]["binding"]["address"]["word_order"] == "little" and tags["Nivel"]["initial"] == 1.5
     assert tags["Motor1.velocidad"]["writable"] and not tags["Motor1.marcha"]["writable"]
