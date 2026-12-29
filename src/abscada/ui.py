@@ -1487,7 +1487,6 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
             self.runtime_window.refresh()
 
     def closeEvent(self, event):
-        self.settle_edits()
         if self.maybe_save() and self.stop_runtime():
             self.drafts.discard()       # hiding the window would confirm what the user chose to leave
             self.wait_for_version()
