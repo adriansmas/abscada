@@ -32,7 +32,7 @@ Lo que exige atención mientras dura (el archivo no puede escribir o pierde dato
 
 **Conexiones** dice de cada una si va bien o qué conviene revisar, y debajo los datos: desde cuándo está sin datos, la lectura más antigua, cada cuánto lee de verdad frente a lo configurado, lo que tarda, las peticiones que hace, lo que tardan en salir las órdenes y las reconexiones. Los valores habituales y máximos son de los últimos 240 ciclos u órdenes. Un resumen aparece también en Studio, pestaña Conexiones, mientras Runtime está abierto, y cada cinco minutos en el registro del programa.
 
-**Un dato antiguo no se trata como bueno.** Pasados 5 s sin lecturas nuevas (o tres periodos, si es más), los controles lo muestran como incierto, con su marca «!» y el motivo en la ayuda; no se puede alternar ni usar un pulsador a partir de él; la tendencia corta la curva y el registro lo guarda como `uncertain`. Vuelve solo a la normalidad con la siguiente lectura. Las alarmas, los scripts y los clientes OPC UA siguen viendo el último valor con la calidad que dio el equipo.
+**Un dato antiguo no se trata como bueno.** Pasados 5 s sin lecturas nuevas (o tres periodos, si es más), los controles lo muestran como incierto, con su marca «!» y «calidad Incierta» en la ayuda; las órdenes que parten del valor presente y los pulsadores se rechazan diciendo el motivo, y un pulsador que estaba apretado se suelta; la tendencia corta la curva y el registro lo guarda como `uncertain`. Vuelve solo a la normalidad con la siguiente lectura. Las alarmas, los scripts y los clientes OPC UA siguen viendo el último valor con la calidad que dio el equipo.
 
 ### Refresco y sesión
 
