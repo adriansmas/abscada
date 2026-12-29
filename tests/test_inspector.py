@@ -24,7 +24,7 @@ class Panel:
     def widgets(self):
         panel = self.studio.inspector.element
         found = {name: part.widget for name, part in panel.properties.items() if name != "bindings"}
-        return found | {("bindings", key): combo for key, combo in panel.properties["bindings"].combos.items()}
+        return found | {("bindings", key): line for key, line in panel.properties["bindings"].lines.items()}
 
     def visible(self):
         return {key for key, widget in self.widgets().items() if widget.isVisible()}
@@ -134,7 +134,7 @@ SHOWN = {
     "text_list": TEXT | {"tag", "tooltip"},
     "lamp": {"tag", "tooltip"},
     "bar": {"tag", "tooltip", "min", "max"},
-    "gauge": {"text", "tag", "unit", "decimals", "tooltip", "min", "max", "gauge_style", "warning", "alarm", "color"},
+    "gauge": {"text", "tag", "unit", "decimals", "tooltip", "min", "max", "gauge_style", "warning", "alarm", "warning_from", "alarm_from", "color"},
     "image": {"tooltip"},
     "button": TEXT | {"text", "tag", "tooltip", "action"},
     "rectangle": STROKE | {"filled", "color"}, "ellipse": STROKE | {"filled", "color"},
@@ -181,7 +181,7 @@ def test_every_property_is_edited_saved_and_reopened(studio, errors, kind):
     place(studio, kind)
     panel, expected = Panel(studio), {}
     for key in sorted(COMMON | SHOWN[kind], key=str):
-        if key in {"action", ("bindings", "run"), ("bindings", "speed")}:
+        if key in {"action", "warning_from", "alarm_from", ("bindings", "run"), ("bindings", "speed")}:
             continue       # they have their own tests
         if key == "tag":
             written = stored = TAGS[kind]
@@ -246,11 +246,11 @@ def test_limits(studio, kind, key, low, high):
 
 
 def test_only_compatible_variables_are_offered(studio):
-    offered = lambda: [combo.itemText(i) for combo in [Panel(studio).widgets()["tag"]] for i in range(combo.count())]
+    offered = lambda: Panel(studio).widgets()["tag"].options()
     for kind, names in (("text", ["Run", "Stop", "Level", "Count", "Name", "Seen", "Lit"]), ("lamp", ["Run", "Stop", "Lit"]),
                         ("bar", ["Level", "Count", "Seen"]), ("input", ["Run", "Stop", "Level", "Count", "Name"])):
         place(studio, kind, id=kind)
-        assert offered() == [""] + names, kind
+        assert offered() == names, kind
 
 
 def test_texts_are_edited_in_the_language_chosen(studio):
@@ -272,14 +272,14 @@ def test_the_layout_of_a_container_offers_what_it_can_show(studio):
 def test_the_parameters_of_an_object(studio):
     place(studio, "faceplate")
     panel = Panel(studio)
-    combo = panel.widgets()[("bindings", "speed")]
-    assert [combo.itemText(i) for i in range(combo.count())] == ["(sin asignar)", "Level", "Seen"]
+    line = panel.widgets()[("bindings", "speed")]
+    assert line.options() == ["Level", "Seen"] and line.placeholderText() == "(sin asignar)"
     panel[("bindings", "run")] = "Run"; panel[("bindings", "speed")] = "Seen"
     assert selected(studio)["bindings"] == {"run": "Run", "speed": "Seen"} and "tag" not in selected(studio)
     again = reopened(studio)
     assert Panel(again)[("bindings", "run")] == "Run" and Panel(again)[("bindings", "speed")] == "Seen"
     again.close()
-    panel[("bindings", "run")] = "(sin asignar)"
+    panel[("bindings", "run")] = ""
     assert selected(studio)["bindings"] == {"run": "", "speed": "Seen"}
 
 

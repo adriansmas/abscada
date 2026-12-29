@@ -158,8 +158,8 @@ def test_inspector_configures_faceplate_popup_and_saves(studio):
     item.setSelected(True)
     assert studio.inspector.element["action"].currentData() == "faceplate_popup"
     assert studio.inspector.element["template"].currentText() == "detail"
-    assert set(studio.inspector.element.properties["bindings"].combos) == {"level", "fault"}
-    studio.inspector.element.properties["bindings"].combos["level"].setCurrentText("Level2")
+    assert set(studio.inspector.element.properties["bindings"].lines) == {"level", "fault"}
+    studio.inspector.element.properties["bindings"].lines["level"].setText("Level2")
     studio.inspector.element["monitor"].setCurrentIndex(studio.inspector.element["monitor"].findData(2))
     studio.inspector.element["on_top"].setChecked(True)
     studio.inspector.element["mode"].setCurrentIndex(studio.inspector.element["mode"].findData("maximized"))
@@ -182,8 +182,8 @@ def test_inspector_inside_faceplate_offers_own_parameters(studio):
     studio.open_faceplate_template("icon")
     item = next(i for i in studio.scene.items() if getattr(i, "element", {}).get("id") == "open")
     item.setSelected(True)
-    options = [studio.inspector.element.properties["bindings"].combos["level"].itemText(i) for i in range(studio.inspector.element.properties["bindings"].combos["level"].count())]
-    assert options[:2] == ["(sin asignar)", "$level"] and "Level2" in options
+    options = studio.inspector.element.properties["bindings"].lines["level"].options()
+    assert options[0] == "$level" and "Level2" in options
 
 
 def test_project_settings_edit_operation_windows_with_undo(studio):

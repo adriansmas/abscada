@@ -15,7 +15,7 @@ from queue import Empty, Queue
 from threading import Event, Thread
 import time
 from .connectors import binding_summary, create, read_groups
-from .project import coerce
+from .values import coerce
 from .metrics import milliseconds as _ms, percentile
 from .protocol_definition import AddressError, GroupError, Uncertain
 from .tag_store import KEEP
@@ -41,16 +41,18 @@ class OrderRejected(ValueError):
 
 
 class Order:
-    __slots__ = ("name", "value", "completion", "session", "release", "asked")
+    __slots__ = ("name", "value", "completion", "session", "release", "asked", "actor", "note")
 
-    def __init__(self, name, value, session, release):
+    def __init__(self, name, value, session, release, actor="", note=""):
+        """``actor`` and ``note`` (its origin and value) go to the audit trail with the outcome."""
+        self.actor, self.note = actor, note
         self.name, self.value, self.session, self.release = name, value, session, release
         self.completion, self.asked = Future(), time.monotonic()
 
 
 class ConnectionWorker:
     def __init__(self, config, tags, store, root, report):
-        """``report(name, ok, text, action)`` tells the outcome of every order."""
+        """``report(order, ok, text, action)`` tells the outcome of every order."""
         self.config, self.store, self.root, self.report = config, store, root, report
         self.id = config["id"]
         self.tags = tags
@@ -84,9 +86,11 @@ class ConnectionWorker:
         # Metrics (guarded by store.lock)
         self.cycle = dict(cycle_ms=None, requests=0, errors=0, last_read=None)
         self.reconnects, self.overruns, self.connect_ms = 0, 0, None
+        self.connected_since = 0.0
         self.past_requests = 0     # sent in the sessions already closed
         self.work, self.periods, self.latencies = (deque(maxlen=HISTORY) for _ in range(3))
         self.last_start = None
+        self.with_data = set()     # groups whose last answer brought some valid value
         self.without_data_since = None
         self.telemetry = dict(cycles=0, busy=0.0, worst=0.0, requests=0, errors=0, since=time.monotonic())
 
@@ -128,7 +132,7 @@ class ConnectionWorker:
             return tr("Dirección con error; escritura descartada: {error}", error=fault)
         return tr("La última lectura ha fallado; escritura descartada: {error}", error=fault)
 
-    def admit(self, name, value, release=False):
+    def admit(self, name, value, release=False, actor="", note=""):
         """Queue an order for the current session or raise OrderRejected."""
         with self.store.lock:
             reason = self.refusal(name, release)
@@ -136,7 +140,7 @@ class ConnectionWorker:
                 reason = tr("Cola de órdenes llena: la conexión {connection} no da abasto; inténtalo de nuevo", connection=self.id)
             if reason:
                 raise OrderRejected(reason)
-            order = Order(name, value, self.session, release)
+            order = Order(name, value, self.session, release, actor, note)
             self.orders.put(order)
         return order.completion
 
@@ -175,7 +179,7 @@ class ConnectionWorker:
             self.adapter.write(tag["binding"]["address"], tag["type"], order.value)
         except Exception as exc:
             order.completion.set_exception(exc)
-            self.report(name, False, str(exc), "write_failed")
+            self.report(order, False, str(exc), "write_failed")
             return
         with self.store.lock:
             self.latencies.append(time.monotonic() - order.asked)
@@ -185,12 +189,12 @@ class ConnectionWorker:
             self.read_everything = True   # its group is not known yet
         else:
             self.urgent.add(group)
-        self.report(name, True, tr("Escritura enviada; pendiente de lectura"), "write_sent")
+        self.report(order, True, tr("Escritura enviada; pendiente de lectura"), "write_sent")
 
     def _reject(self, order, reason):
         if order.completion.running() or order.completion.set_running_or_notify_cancel():
             order.completion.set_exception(OrderRejected(reason))
-            self.report(order.name, False, reason, "write_rejected")
+            self.report(order, False, reason, "write_rejected")
 
     # -- readings ----------------------------------------------------------
     def _run(self):
@@ -242,7 +246,7 @@ class ConnectionWorker:
             if self.failures:
                 self.reconnects += 1
             self.session += 1
-            self.connected = True
+            self.connected, self.connected_since = True, time.monotonic()
 
     def _disconnected(self, exc):
         """The connection failed: every reading is invalid. Seconds until the next attempt."""
@@ -272,6 +276,7 @@ class ConnectionWorker:
         for name in self.names:
             if self.store.samples[name].quality == "good":
                 self._note_last_good(name)
+        self.with_data.clear()
         if self.without_data_since is None:
             self.without_data_since = time.monotonic()
         self.store.apply([(name, KEEP, quality, error) for name in self.names])
@@ -369,7 +374,13 @@ class ConnectionWorker:
                     self.left_out.pop(name, None)
             if len(invalid) < len(updates):
                 self.read_at[number] = time.monotonic()
+                self.with_data.add(number)
                 self.without_data_since = None
+            elif updates:
+                self.with_data.discard(number)
+                if not self.with_data and self.without_data_since is None:
+                    # It still answers, but nothing it says is of use: since the last value that was.
+                    self.without_data_since = max((at for at in self.read_at if at is not None), default=time.monotonic())
             self.store.apply(updates)
         return errors
 
@@ -403,6 +414,37 @@ class ConnectionWorker:
         at = self.last_good_at(name)
         return at is not None and now - at > self.stale_after
 
+    def stale_names(self, now):
+        """Those shown as good that have not been read again for too long. Holds store.lock."""
+        # Only what is in a group that has been waiting that long, or that its group left out.
+        found = set(self.left_out)
+        for number, at in enumerate(self.read_at):
+            if at is not None and now - at > self.stale_after:
+                found.update(self.names[index] for index in self.members[number])
+        return [name for name in found if self.is_stale(name, now)]
+
+    def stale_text(self, name, now):
+        return tr("Sin lecturas nuevas desde hace {seconds} s", seconds=round(now - self.last_good_at(name)))
+
+    def invalid_names(self, now):
+        """The variables without a valid reading now, old ones included. Holds store.lock."""
+        samples, stale = self.store.samples, set(self.stale_names(now))
+        return [name for name in self.names if samples[name].quality != "good" or name in stale]
+
+    def cause(self, name, now):
+        """Why ``name`` has no valid reading, or "" if it has one. The caller holds store.lock."""
+        quality = self.store.samples[name].quality
+        if quality == "good":
+            return "stale" if self.is_stale(name, now) else ""
+        if not self.connected:
+            return "disconnected"
+        fault = self.faults.get(name)
+        if fault is not None:
+            return "address" if isinstance(fault, AddressError) else "no_answer"
+        if self.position[name] not in self.group_of:
+            return "unread"
+        return "uncertain" if quality == "uncertain" else "value"
+
     def address_text(self, name):
         if name not in self._addresses:
             tag = self.tags[name]
@@ -415,6 +457,7 @@ class ConnectionWorker:
         ages = [now - at for at in self.read_at if at is not None]
         return dict(self.cycle, poll_ms=round(self.poll * 1000), groups=len(self.groups),
                     requests_total=self.past_requests + _requests(self.adapter), connected=self.connected, reconnects=self.reconnects,
+                    connected_ms=_ms(now - self.connected_since) if self.connected else 0,
                     cycle_p95_ms=_ms(percentile(self.work, .95)), cycle_max_ms=_ms(max(self.work, default=None)),
                     period_p50_ms=_ms(percentile(self.periods, .5)), period_p95_ms=_ms(percentile(self.periods, .95)),
                     period_max_ms=_ms(max(self.periods, default=None)), overruns=self.overruns,

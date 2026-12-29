@@ -6,9 +6,35 @@ Cómo se comporta Runtime: mandos, alarmas, registro, tendencias y almacenamient
 
 La ventana principal, sus contenedores y las emergentes comparten comunicaciones, idioma, sesión, alarmas y registros. Runtime solo añade controles comunes de sesión, idioma y diagnóstico; la navegación de proceso la hacen los botones de las pantallas.
 
-La barra inferior de la ventana principal muestra siempre las alarmas activas y sin reconocer (en rojo si hay alguna sin reconocer) y cuántas conexiones están comunicando; su ayuda emergente da el estado de cada conexión con su ciclo real frente al configurado, las peticiones por ciclo, las variables con error y las reconexiones. Lo mismo aparece en Studio, pestaña Conexiones, mientras Runtime está abierto, y cada cinco minutos en el registro del programa.
+La barra inferior de la ventana principal muestra siempre tres cosas, en rojo si piden atención:
 
-Lo que exige atención mientras dura (el archivo no puede escribir o pierde datos, un registro se salta periodos, el servidor OPC UA falla) aparece en rojo en la barra de todas las ventanas y sigue ahí hasta que se resuelve; los mensajes puntuales no lo tapan. A pantalla completa flota sobre la pantalla.
+- **Alarmas**: activas y sin reconocer.
+- **Comunicaciones: N de M**: conexiones que están dando datos. Una conexión establecida que lleva más de 5 s sin un solo dato válido no cuenta, y además se avisa: «Conectada, pero sin ningún dato válido».
+- **N señales sin dato válido**: variables cuyo valor no se puede usar ahora mismo.
+
+Las dos últimas son botones: se pulsan con el ratón o con el tabulador y la barra espaciadora. **F9** abre lo mismo desde cualquier ventana, también a pantalla completa, y Escape lo cierra.
+
+Lo que exige atención mientras dura (el archivo no puede escribir o pierde datos, un registro se salta periodos, el servidor OPC UA falla, una conexión no da ningún dato) aparece en rojo en la barra de todas las ventanas y sigue ahí hasta que se resuelve; los mensajes puntuales no lo tapan. A pantalla completa flota sobre la pantalla.
+
+### Diagnóstico de comunicaciones
+
+**Señales sin dato válido** lista cada variable con su equipo, dirección, causa, detalle, último dato bueno y antigüedad. Se busca por texto, se filtra por causa, se ordena por cualquier columna y se exporta a CSV lo que se ve. Se actualiza cada 2 s; con miles de señales, más despacio.
+
+| Causa | Qué significa | Qué mirar |
+| --- | --- | --- |
+| Sin conexión con el equipo | La conexión entera está caída | Alimentación, red, IP y puerto |
+| El equipo rechaza la dirección | Contesta, pero no tiene ese dato | La dirección y los permisos de acceso del equipo |
+| Falló su última lectura | No contestó o estaba ocupado | El esclavo, el bus, la carga del equipo |
+| Todavía sin leer | Acaba de conectar | Esperar a la primera lectura |
+| Valor no válido | Contestó algo que no es un valor de su tipo (NaN, un BOOL que vale 2) | El programa del equipo o el tipo de la variable |
+| El equipo lo da por incierto | Calidad incierta del propio equipo, o de un script | El sensor o el módulo |
+| Dato antiguo | El último valor era bueno, pero no se ha vuelto a leer | Un equipo colgado que mantiene la conexión |
+
+**Conexiones** dice de cada una si va bien o qué conviene revisar, y debajo los datos: desde cuándo está sin datos, la lectura más antigua, cada cuánto lee de verdad frente a lo configurado, lo que tarda, las peticiones que hace, lo que tardan en salir las órdenes y las reconexiones. Los valores habituales y máximos son de los últimos 240 ciclos u órdenes. Un resumen aparece también en Studio, pestaña Conexiones, mientras Runtime está abierto, y cada cinco minutos en el registro del programa.
+
+**Un dato antiguo no se trata como bueno.** Pasados 5 s sin lecturas nuevas (o tres periodos, si es más), los controles lo muestran como incierto, con su marca «!» y «calidad Incierta» en la ayuda; las órdenes que parten del valor presente y los pulsadores se rechazan diciendo el motivo, y un pulsador que estaba apretado se suelta; la tendencia corta la curva y el registro lo guarda como `uncertain`. Vuelve solo a la normalidad con la siguiente lectura. Las alarmas, los scripts y los clientes OPC UA siguen viendo el último valor con la calidad que dio el equipo.
+
+### Refresco y sesión
 
 Las pantallas se redibujan solo donde cambia algo: un valor que no cambia no consume procesador. El periodo de refresco (100 ms por defecto) se ajusta en **Ajustes del proyecto → Operación → Refresco de pantalla**; en puestos lentos, 250 ms.
 
@@ -31,7 +57,8 @@ Cada activación crea una **ocurrencia** y cada transición un **evento**. Si un
 | Estado | Condición | Reconocimiento |
 | --- | --- | --- |
 | Activa · pendiente ACK | Activa | Pendiente |
-| Activa | Activa | Reconocida o sin ACK |
+| Activa · reconocida | Activa | Reconocida |
+| Activa | Activa | Sin ACK |
 | Retornada · pendiente ACK | Inactiva | Pendiente |
 | Cerrada | Inactiva | Reconocida o sin ACK |
 
@@ -43,7 +70,14 @@ Cada activación crea una **ocurrencia** y cada transición un **evento**. Si un
 
 **Reinicio.** Los estados activos y los ACK se recuperan de SQLite; los retardos pendientes no. Eliminar o deshabilitar una alarma no borra sus ocurrencias: las activas se pueden seguir reconociendo y no se inventa su retorno: se anota el evento `disabled` con la hora del arranque.
 
-**Visor.** Pestañas Pendientes, Activas, Histórico y Eventos. El histórico filtra por fecha de entrada y los eventos por fecha del evento. Las horas se muestran en hora local y se exportan en ISO 8601 UTC. Cada consulta devuelve como máximo 2000 filas. La columna Calidad es la calidad actual de la variable, no la de la ocurrencia.
+**Visor.** Cuatro vistas: Pendientes, Activas, Histórico y Eventos.
+
+- **Periodo.** El histórico filtra por la fecha de entrada y los eventos por la del evento. «Última hora», «Últimas 24 horas» y similares terminan siempre ahora y avanzan solas. Al elegir **Entre fechas…**, o tocar una fecha, el periodo se queda fijo hasta que se elija otro.
+- **Eventos** muestra la hora del evento, qué pasó (entrada, salida, reconocimiento), quién y con qué comentario, y la hora de entrada de su alarma. Va de lo más reciente a lo más antiguo; pulsa una cabecera para ordenar por otra columna.
+- **Reconocer.** Los botones dicen a cuántas alarmas afectan y se desactivan si no hay ninguna. «Reconocer todas» son las pendientes que se ven, con los filtros puestos. Tras un ACK correcto el comentario se vacía; si falla, se conserva.
+- **Marcas.** Lo que falta por reconocer va en negrita y con «●»; lo reconocido, con «✓» y en letra normal.
+- **Límite.** Cada consulta devuelve como máximo 2000 filas, y si hay más lo avisa: acota las fechas o los filtros.
+- **CSV.** Exporta las filas que se ven, en su orden. Las horas se muestran en hora local y se exportan en ISO 8601 UTC. La columna Calidad es la calidad actual de la variable, no la de la ocurrencia.
 
 ![Visor de alarmas](img/alarms.png)
 
@@ -53,18 +87,24 @@ El ciclo de la conexión decide cada cuánto se lee el PLC. El intervalo del reg
 
 Cada fichero de registro tiene su propio ciclo y guarda en cada uno todas sus variables con valor, calidad, hora de registro y hora de recepción (la del Runtime, no la del PLC). No interpola ni depende de que haya una tendencia abierta, y no garantiza capturar cambios más breves que su intervalo.
 
-Los periodos siguen una rejilla fija desde el arranque, sin deriva. Si un periodo no se puede guardar (el anterior aún no ha terminado o el fichero no se puede escribir) se pierde ese periodo, no se rellena: se cuenta, se avisa mientras ocurre y al terminar queda en la auditoría como `recording_gap`, con el número de periodos, el intervalo y el error. El registro toma las muestras cuando le toca, así que no le afecta cuántas variables cambien ni a qué ritmo.
+Los periodos siguen una rejilla fija desde el arranque, sin deriva. Si un periodo no se puede guardar (el anterior aún no ha terminado o el fichero no se puede escribir) se pierde ese periodo, no se rellena: se cuenta, se avisa mientras ocurre y al terminar queda en la auditoría como `recording_gap`, con el número de periodos, el intervalo y el error. Además cada fichero anota los tramos que ha registrado sin faltar ninguno, en la misma transacción que las muestras: también tras un corte de luz se sabe hasta cuándo registró, y las tendencias enseñan el hueco. El registro toma las muestras cuando le toca, así que no le afecta cuántas variables cambien ni a qué ritmo.
 
 Como orientación, en un i7-4700MQ con SSD y 10.000 variables cambiando a 250 ms se guardaron sin perder periodos las 10.000 cada 500 ms (20.000 filas por segundo), y cada 250 ms ya se perdían. El límite de cada instalación se ve en los periodos perdidos.
 
 ## Tendencias
 
-- **Tiempo real** guarda en memoria un punto por cada cambio de valor o calidad (hasta 50000 por variable) y se redibuja como mucho dos veces por segundo. Ese búfer se pierde al cambiar de pantalla.
-- **Histórico** consulta los SQLite de los días elegidos.
+- **Tiempo real** recibe todos los cambios de valor y calidad, también los que ocurren entre dos refrescos de pantalla (hasta 50000 por variable), y se redibuja como mucho dos veces por segundo. Cada valor se mantiene hasta el siguiente, así que la curva es escalonada. Empieza al abrir la pantalla y se pierde al cambiar de pantalla.
+- **Histórico** consulta los SQLite de los días elegidos y une las muestras con rectas; las variables bool son escalonadas.
 
-**Seguir** desplaza la ventana de tiempo; desactivado, permite elegir inicio y fin. El cursor muestra la muestra más cercana de cada curva con su calidad. La calidad mala corta la curva y las variables bool se dibujan escalonadas.
+**Seguir** desplaza la ventana de tiempo; desactivado, aparecen el inicio y el fin para elegirlos. Arrastra sobre la gráfica para ampliar una zona, y **Quitar zoom** o el botón derecho para volver. Al pasar el puntero se leen el valor y la calidad de cada curva. **Curvas** muestra u oculta la lista de curvas, que se pliega sola en un visor pequeño, y **Ejes** elige los ejes.
 
-Las consultas grandes se reducen a unos 5000 puntos por curva conservando de cada intervalo los extremos de los datos válidos, el primer y el último dato y los huecos de calidad. El CSV del histórico exporta los datos originales, hasta 100000 registros; en tiempo real exporta el búfer.
+**Qué se dibuja.** Solo los datos válidos forman la curva y ajustan la escala. Donde no los hay, la curva se corta y una banda tramada del color de la curva lo marca al pie. Si el ordenador no pudo atender todos los cambios, el hueco se ve como una franja tramada de arriba abajo («Faltan cambios») y el pie dice cuántos se perdieron. Si un equipo se queda mudo sin cerrar la conexión, la curva termina en su última lectura y sigue la banda («Dato antiguo») hasta que vuelva a contestar.
+
+**Sin registro.** En histórico, la misma franja de arriba abajo marca el tiempo que no se registró: Runtime parado o cortado, periodos sin guardar, la variable fuera del registro o un cambio de hora del ordenador. Nunca se unen los dos lados. Ahí, y antes de la primera o después de la última muestra, el puntero dice «sin registro».
+
+Los archivos de versiones anteriores no llevan esa anotación. En ellos se toma como hueco toda separación de más de 2,5 veces la habitual de las muestras de alrededor, así que un solo periodo perdido no se distingue de uno que se guardó tarde, y una muestra aislada se dibuja como un punto. Los datos no se modifican.
+
+Las consultas grandes se reducen a unos 5000 puntos por curva conservando de cada intervalo los extremos de los datos válidos, el primer y el último dato y los huecos de calidad. El CSV contiene las curvas visibles en el periodo mostrado, hasta 100000 registros: en histórico, los datos originales, y la columna `not_recorded_before` marca los que van después de un tiempo sin registro; en tiempo real, los cambios recibidos, con `changes_lost_before` en los que van después de una pérdida y calidad `stale` donde el dato pasó a ser antiguo.
 
 ![Tendencias](img/trends.png)
 
@@ -82,9 +122,34 @@ runtime/
 - Un único escritor por proyecto: un bloqueo de archivo impide arrancar dos Runtime sobre la misma carpeta. Si al cerrar una comunicación o el archivo tardan más de 5 s, el bloqueo se mantiene hasta que terminan y se suelta solo.
 - Alarmas, auditoría y registro van por caminos separados: ninguno puede retrasar ni desplazar a otro. Las alarmas se evalúan en memoria al llegar cada lectura; el disco solo recibe sus entradas y retornos.
 - Si el archivo no puede escribir (disco lleno, base bloqueada), se avisa, lo pendiente se conserva y se reintenta cada segundo; al recuperarse se guarda con sus horas originales, sin reiniciar Runtime. Caben 50.000 ocurrencias de alarma y 20.000 líneas de auditoría. Si aun así se agota, **las órdenes siguen adelante** (impedir una parada sería peor que no anotarla), lo perdido se cuenta por separado y queda en la auditoría como `archive_overflow` con su intervalo. De las alarmas solo se pierden las que entraron y salieron sin sitio; las que siguen activas se guardan después con su hora real. Lo pendiente se pierde si se cierra Runtime antes de recuperar el disco.
-- Un ACK que falla devuelve el error al operador y no se aplica. Un archivo dañado detiene la escritura de alarmas y auditoría, aunque las alarmas se siguen evaluando y contando en la barra: corrige la causa y reinicia Runtime.
+- Un ACK que falla devuelve el error al operador y no se aplica.
 - La retención se aplica al arrancar y cada hora: borra los días caducados, también de los registros retirados, y las ocurrencias cerradas antiguas, nunca las activas o pendientes de ACK. Borrar datos no reduce el tamaño del archivo; no ejecutes VACUUM durante la adquisición.
+- La auditoría se conserva los mismos días que las alarmas, con un máximo de un millón de líneas de cada acción: algo que se repite sin fin (un script que ordena en bucle, intentos de acceso fallidos) solo desplaza sus propias líneas antiguas. Las órdenes de los scripts se cuentan aparte y nunca desplazan las de las personas. El resultado de cada orden (enviada o fallida) indica también quién la dio, su origen y su valor. Si se llega al máximo queda anotado como `audit_trimmed`. Los textos muy largos se recortan y dicen cuántos caracteres faltan.
+- Si el archivo no puede guardar un valor concreto, guarda el resto del ciclo, marca el hueco de esa variable con calidad mala, la nombra en el aviso y lo anota como `recording_rejected`.
 - Usa almacenamiento local. Para copiar en caliente, usa **Herramientas → Copia de seguridad de los registros**: copiar solo el `.sqlite3` puede perder lo que aún está en el WAL.
+
+### Base de datos dañada
+
+Runtime arranca y sigue registrando aunque encuentre dañado `scada.sqlite3` o el fichero de un día. No borra nada: aparta el archivo, con sus `-wal` y `-shm`, como `<nombre>.damaged-<fecha UTC>` en la misma carpeta, empieza uno nuevo, lo avisa en pantalla durante 24 horas y lo anota como `archive_damaged`. Si el daño aparece en marcha, las alarmas abiertas pasan al nuevo con su número, sus horas y su ACK. Si se descubre al arrancar, las que siguen cumpliéndose vuelven a entrar con la hora del arranque.
+
+Un archivo bloqueado, sin permiso, de solo lectura o con el disco lleno **no** está dañado y no se aparta: se reintenta, o Runtime no arranca y dice por qué.
+
+El historial anterior deja de verse en los visores, pero suele poder recuperarse en gran parte. Con la herramienta `sqlite3` de sqlite.org, sobre una **copia** de los tres archivos en otra carpeta y sin cambiar sus nombres entre sí:
+
+```text
+sqlite3 scada.sqlite3.damaged-20261229T031500Z "PRAGMA integrity_check"
+sqlite3 scada.sqlite3.damaged-20261229T031500Z ".recover" | sqlite3 recuperado.sqlite3
+```
+
+- Un fichero diario recuperado se puede devolver a su carpeta con su nombre original (`2026-12-29.sqlite3`) si ese día no tiene ya uno nuevo; hazlo con Runtime parado.
+- `scada.sqlite3` recuperado se consulta aparte: no lo mezcles con el nuevo, porque sus números de alarma se repetirían.
+- Los archivos apartados no caducan. Bórralos tú cuando ya no los necesites, y revisa el disco: un daño rara vez viene solo.
+
+### Hora del equipo
+
+Los retardos y la duración de las alarmas no dependen de la hora del equipo. Un cambio de 10 s o más en marcha, o una hora anterior a la última guardada al arrancar, queda en la auditoría como `clock_jump` (también aparece al volver de una suspensión). Si la hora se atrasa durante una alarma, su retorno se calcula con lo que duró: nunca es anterior a la entrada.
+
+Si la hora avanza de golpe más de 30 días, o más de la mitad de la retención más corta si es menos (mínimo un día), Runtime no borra datos caducados durante 3 días y avisa: compruébala. Si era correcta, por ejemplo tras una parada larga, no hay que hacer nada.
 
 ## Auditoría
 

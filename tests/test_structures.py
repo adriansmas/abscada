@@ -295,10 +295,10 @@ def test_studio_offers_structures_nests_objects_and_edits_motion(tmp_path, monke
         dialog = DynamicDialog(window, fan)
         motion = dialog.motion
         motion.rotation[0].setChecked(True)
-        motion.rotation[1]["tag"].setCurrentText("$motor.velocidad")
+        motion.rotation[1]["tag"].setText("$motor.velocidad")
         motion.rotation[1]["to"].setValue(180)
         motion.fill[0].setChecked(True)
-        motion.fill[1]["tag"].setCurrentText("$motor.temps[0]")
+        motion.fill[1]["tag"].setText("$motor.temps[0]")
         data = dialog.data()["dynamics"]
         assert data["rotation"] == {"tag": "$motor.velocidad", "min": 0, "max": 100, "from": 0, "to": 180}
         assert data["fill"]["tag"] == "$motor.temps[0]" and data["spin"]["seconds"] == 2

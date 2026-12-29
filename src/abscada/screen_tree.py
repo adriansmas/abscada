@@ -92,6 +92,17 @@ def add_folder(project, parent, name, kind="screens"):
     return path
 
 
+def ensure_folder(project, path, kind="screens"):
+    """The folder ``path`` with every level it needs; one that is there with other capitals serves.
+    Returns the path as it is in the project."""
+    known = {folder.casefold(): folder for folder in folders(project, kind)}
+    built = ""
+    for part in clean_folder(path).split("/"):
+        wanted = f"{built}/{part}" if built else part
+        built = known.get(wanted.casefold()) or add_folder(project, built, part, kind)
+    return built
+
+
 def rename_folder(project, path, name, kind="screens"):
     name = clean_folder(name)
     if not name or "/" in name:

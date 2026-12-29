@@ -81,7 +81,7 @@ def test_alarm_occurrence_ack_return_and_reactivation(repository, operational_pr
     assert state(repository.open_occurrences()[0]) == "Activa · pendiente ACK"
     assert repository.acknowledge([first],101,"Ana","Revisado") == 1
     assert repository.acknowledge([first],102,"Ana") == 0
-    assert state(repository.open_occurrences()[0]) == "Activa"
+    assert state(repository.open_occurrences()[0]) == "Activa · reconocida"
     engine.observe(0, "good", 2, 103)
     engine.observe(95, "good", 3, 104)
     second = engine.active["high"]
@@ -186,9 +186,10 @@ def test_the_old_logging_format_exists_only_until_it_is_loaded(operational_proje
     write_historian(project, dict(saved, tags=[dict(tag="Fault", interval_ms=50)]))
     with pytest.raises(ValueError, match="historian.json.*formato antiguo"):
         Project.load(project.root)
-    for wrong in ([dict(tag="Level"), dict(tag="Level", interval_ms=50)], [dict(tag="Nada")]):
+    for wrong, reason in (([dict(tag="Level"), dict(tag="Level", interval_ms=50)], "«Level» está dos veces"),
+                          ([dict(tag="Nada")], "no existe la variable «Nada»")):
         write_historian(project, dict(tags=wrong))
-        with pytest.raises(ValueError, match="historian.json.*inexistente o duplicada"):
+        with pytest.raises(ValueError, match=f"historian.json.*{reason}"):
             Project.load(project.root)
     # And nothing in memory takes it back to disk.
     operational_project.historian = dict(tags=[dict(tag="Level", interval_ms=50)])

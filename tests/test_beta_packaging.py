@@ -80,7 +80,7 @@ def test_every_shipped_example_has_an_abscada_file(example):
 
 def test_child_commands_for_source_and_frozen(monkeypatch):
     assert app_paths.script_runner_command()[-1].endswith("script_runner.py")
-    assert app_paths.simulator_command("hydro")[1:] == ["-m", "abscada", "--simulador", "hydro"]
+    assert app_paths.simulator_command("hydro")[1:] == ["-P", "-m", "abscada", "--simulador", "hydro"]
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "executable", r"C:\abSCADA\abscada.exe")
     assert app_paths.script_runner_command() == [r"C:\abSCADA\abscada.exe", "--script-runner"]

@@ -211,7 +211,7 @@ def test_editor_canvas_is_unchanged_by_acquisition(studio):
 
 def test_button_set_action_has_an_editable_typed_value(studio):
     studio.add_element("button")
-    studio.inspector.element["tag"].setCurrentText("Pump1.setpoint")
+    studio.inspector.element["tag"].setText("Pump1.setpoint")
     studio.inspector.element.apply_now()
     studio.inspector.element["action"].setCurrentIndex(1)
     studio.inspector.element.apply_now()

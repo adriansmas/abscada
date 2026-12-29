@@ -16,6 +16,14 @@ def examples():
     return {name: Project.load(ROOT / "examples" / name) for name in ("demo", "showcase")}
 
 
+def alarm(**values):
+    """An alarm that only has wrong what is given."""
+    def change(project):
+        project.alarms["categories"].append(dict(id="c", name="C"))
+        project.alarms["items"].append({**dict(id="a", message="Alta", tag="Nivel", category="c", condition="high", threshold=1), **values})
+    return change
+
+
 def put(*path, value):
     def change(project):
         owner = project
@@ -60,9 +68,15 @@ CASES = [
     ("cycle", put("connections", 0, "poll_ms", value=10), "poll_ms", "connections.json"),
     ("port", put("connections", 0, "port", value=0), "fuera de rango", "connections.json"),
     # operations and access
-    ("alarm", lambda p: p.alarms["items"].append(dict(id="a", tag="No", category="c")), "alarma inexistente", "alarms.json"),
+    ("alarm message", alarm(message=" "), "a: falta el mensaje", "alarms.json"),
+    ("alarm variable", alarm(tag="No"), "no existe la variable «No»", "alarms.json"),
+    ("alarm without variable", alarm(tag=""), "falta la variable", "alarms.json"),
+    ("alarm category", alarm(category="x"), "no existe la categoría «x»", "alarms.json"),
+    ("alarm without category", alarm(category=""), "falta la categoría", "alarms.json"),
+    ("alarm of a bool by value", alarm(tag="Marcha"), "«Marcha» es bool", "alarms.json"),
+    ("alarm priority", alarm(priority=0), "a: .*fuera de rango", "alarms.json"),
     ("retention", put("alarms", "retention_days", value=0), "fuera de rango", "alarms.json"),
-    ("log", lambda p: p.historian["files"].append(dict(id="f", name="F", interval_ms=1000, variables=["No"])), "histórica inexistente", "historian.json"),
+    ("log", lambda p: p.historian["files"].append(dict(id="f", name="F", interval_ms=1000, variables=["No"])), "no existe la variable «No»", "historian.json"),
     ("log name", lambda p: p.historian["files"].append(dict(id="CON", name="F", interval_ms=1000, variables=[])), "reservado", "historian.json"),
     ("trend", put("trends", "t", value=dict(title="", axes=[], curves=[])), "nombre y título", "trends.json"),
     ("alarm view", put("alarm_views", "v", value=dict(title="V", categories=["x"])), "Visor de alarmas", "alarm_views.json"),

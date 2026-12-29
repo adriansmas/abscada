@@ -52,15 +52,23 @@ class FlowLayout(QLayout):
     def arrange(self, rect, apply):
         margins = self.contentsMargins()
         area = rect.adjusted(margins.left(), margins.top(), -margins.right(), -margins.bottom())
-        x, y, line_height = area.x(), area.y(), 0
+        lines, x = [[]], area.x()
         for item in self.items:
             if item.isEmpty():
                 continue
             hint = item.sizeHint()
-            if x + hint.width() > area.right() + 1 and line_height:
-                x, y, line_height = area.x(), y + line_height + self.gap, 0
-            if apply:
-                item.setGeometry(QRect(QPoint(x, y), hint))
+            if x + hint.width() > area.right() + 1 and lines[-1]:
+                lines.append([])
+                x = area.x()
+            lines[-1].append((item, x, hint))
             x += hint.width() + self.gap
-            line_height = max(line_height, hint.height())
-        return y + line_height - rect.y() + margins.bottom()
+        y = area.y()
+        for number, line in enumerate(lines):
+            height = max((hint.height() for _, _, hint in line), default=0)
+            y += self.gap if number else 0
+            if apply:
+                for item, x, hint in line:
+                    # Boxes and buttons of different heights share the middle of their line.
+                    item.setGeometry(QRect(QPoint(x, y + (height - hint.height()) // 2), hint))
+            y += height
+        return y - rect.y() + margins.bottom()

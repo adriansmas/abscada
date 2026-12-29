@@ -13,6 +13,7 @@ from abscada.project import Project
 from abscada.security import default_security
 from abscada.versioning import ProjectGit, VersionQueue
 from crash_driver import contents, project
+from git_user import call
 from test_operational_ui import pump_until
 
 pytestmark = pytest.mark.skipif(not shutil.which("git"), reason="needs Git")
@@ -57,7 +58,7 @@ def slow_git(monkeypatch):
 
 
 def revisions(git):
-    return git.run("rev-list", "--reverse", "HEAD").split()
+    return call(git.root, "rev-list", "--reverse", "HEAD").split()
 
 
 def checkout(git, revision, target):
@@ -75,13 +76,13 @@ def test_returning_optional_documents_to_their_default_is_versioned(versioned):
     p.security["session_timeout_minutes"] = 30
     p.save()
     assert git.commit()
-    assert json.loads(git.run("show", "HEAD:opcua_server.json"))["enabled"] is True
+    assert json.loads(call(git.root, "show", "HEAD:opcua_server.json"))["enabled"] is True
     p.opcua_server, p.security = default_server(), default_security()
     p.save()
     assert git.commit()
-    files = git.run("ls-tree", "-r", "--name-only", "HEAD").split()
+    files = call(git.root, "ls-tree", "-r", "--name-only", "HEAD").split()
     assert "opcua_server.json" not in files and "security.json" not in files
-    assert git.run("status", "--porcelain") == ""
+    assert call(git.root, "status", "--porcelain") == ""
 
 
 def test_three_saves_with_a_slow_git_give_three_exact_versions(studio, versioned, slow_git, tmp_path):
@@ -111,18 +112,18 @@ def test_three_saves_with_a_slow_git_give_three_exact_versions(studio, versioned
 def test_what_the_user_has_staged_stays_staged(versioned):
     p, git = versioned
     (p.root / "notas.txt").write_text("una\n")
-    git.run("add", "notas.txt")
-    git.run("-c", "user.name=x", "-c", "user.email=x@x", "commit", "-m", "notas")
+    call(git.root, "add", "notas.txt")
+    call(git.root, "-c", "user.name=x", "-c", "user.email=x@x", "commit", "-m", "notas")
     (p.root / "notas.txt").write_text("dos\n")
     (p.root / "otro.txt").write_text("nuevo\n")
-    git.run("add", "notas.txt", "otro.txt")
+    call(git.root, "add", "notas.txt", "otro.txt")
     (p.root / "notas.txt").write_text("tres\n")
     p.manifest["name"] = "Nueva"
     p.save()
     assert git.commit()
-    assert git.run("show", "--name-only", "--format=", "HEAD").split() == ["Planta.abscada"]
-    assert git.run("diff", "--cached", "--name-only").split() == ["notas.txt", "otro.txt"]
-    assert git.run("show", ":notas.txt") == "dos\n" and (p.root / "notas.txt").read_text() == "tres\n"
+    assert call(git.root, "show", "--name-only", "--format=", "HEAD").split() == ["Planta.abscada"]
+    assert call(git.root, "diff", "--cached", "--name-only").split() == ["notas.txt", "otro.txt"]
+    assert call(git.root, "show", ":notas.txt") == "dos\n" and (p.root / "notas.txt").read_text() == "tres\n"
 
 
 def test_images_accounts_and_certificates_are_versioned_with_their_removals(versioned):
@@ -132,11 +133,11 @@ def test_images_accounts_and_certificates_are_versioned_with_their_removals(vers
         (p.root / name).parent.mkdir(parents=True, exist_ok=True)
         (p.root / name).write_text(name)
     assert git.commit()
-    files = git.run("ls-tree", "-r", "--name-only", "HEAD").split()
+    files = call(git.root, "ls-tree", "-r", "--name-only", "HEAD").split()
     assert set(names) < set(files) and not {"secrets.json", "pki/own/key.pem", "runtime/x.sqlite3"} & set(files)
     (p.root / "assets/a.svg").unlink()
     assert git.commit()
-    assert "assets/a.svg" not in git.run("ls-tree", "-r", "--name-only", "HEAD").split()
+    assert "assets/a.svg" not in call(git.root, "ls-tree", "-r", "--name-only", "HEAD").split()
 
 
 def test_an_image_is_versioned_as_it_was_at_each_save(versioned, slow_git):
@@ -152,12 +153,12 @@ def test_an_image_is_versioned_as_it_was_at_each_save(versioned, slow_git):
     allowed.set()
     pump_until(lambda: not queue.busy, 30)
     assert [outcome.error for outcome in queue.outcomes()] == [""] * 3
-    assert [git.run("show", f"{revision}:assets/a.svg") for revision in revisions(git)[1:]] == ["uno", "dos", "dos"]
+    assert [call(git.root, "show", f"{revision}:assets/a.svg") for revision in revisions(git)[1:]] == ["uno", "dos", "dos"]
 
 
 def test_a_failed_version_is_told_and_made_later_in_its_place(studio, versioned, monkeypatch, tmp_path):
     p, git = versioned
-    (git.root / ".git" / "MERGE_HEAD").write_text(git.run("rev-parse", "HEAD"))
+    (git.root / ".git" / "MERGE_HEAD").write_text(call(git.root, "rev-parse", "HEAD"))
     for step in ("A", "B"):
         p.manifest["name"] = step
         studio.history.reset(studio.project)
@@ -171,7 +172,7 @@ def test_a_failed_version_is_told_and_made_later_in_its_place(studio, versioned,
     studio.history.reset(studio.project)
     assert studio.save_project()
     studio.wait_for_version()
-    names = [json.loads(git.run("show", f"{revision}:Planta.abscada"))["name"] for revision in revisions(git)]
+    names = [json.loads(call(git.root, "show", f"{revision}:Planta.abscada"))["name"] for revision in revisions(git)]
     assert names == ["Planta", "A", "B", "C"] and studio.versions.waiting == 0
 
 
@@ -231,7 +232,7 @@ def test_documents_the_user_ignores_stay_out(versioned):
     p.scripts["privado"] = "print(2)\n"
     p.save()
     assert git.commit()
-    files = git.run("ls-tree", "-r", "--name-only", "HEAD").split()
+    files = call(git.root, "ls-tree", "-r", "--name-only", "HEAD").split()
     assert "scripts/privado.py" not in files and "scripts/tarea.py" in files
 
 
@@ -242,10 +243,10 @@ def test_working_files_are_ignored_also_in_a_repository_of_an_older_version(vers
     p.save()
     assert git.commit()
     assert (p.root / ".gitignore").read_bytes().startswith(b"/runtime/\r\nmio\n/.abscada-save-*")
-    for name in (".abscada-save-x/commit.json", ".abscada-save.lock", ".abscada-recovery-x/a", ".secrets-x", ".users-x"):
-        (p.root / name).parent.mkdir(exist_ok=True)
+    for name in ("secrets.json", "pki/own/client.pem", ".abscada-save-x/commit.json", ".abscada-save.lock", ".abscada-recovery-x/a", ".secrets-x", ".users-x"):
+        (p.root / name).parent.mkdir(parents=True, exist_ok=True)
         (p.root / name).write_text("x")
-    assert git.run("status", "--porcelain", "--untracked-files=all") == ""
+    assert call(git.root, "status", "--porcelain", "--untracked-files=all") == ""
     before = (p.root / ".gitignore").read_bytes()
     git.commit()
     assert (p.root / ".gitignore").read_bytes() == before
@@ -262,7 +263,7 @@ def test_the_version_has_the_time_of_the_save(versioned):
     p.manifest["name"] = "Nueva"
     p.save()
     assert git.commit()
-    assert int(git.run("log", "-1", "--format=%at")) == int(p.disk.revision.time)
+    assert int(call(git.root, "log", "-1", "--format=%at")) == int(p.disk.revision.time)
 
 
 def test_the_version_dialog_shows_the_version_it_has_just_made(studio, versioned):
@@ -282,3 +283,177 @@ def test_activating_git_from_the_dialog(studio, versioned):
     dialog = VersionDialog(studio)
     dialog.initialize()
     assert len(revisions(git)) == 1 and "Proyecto inicial" in dialog.history.toPlainText()
+
+
+def renamed(p, name):
+    p.manifest["name"] = name
+    p.save()
+
+
+@pytest.fixture
+def impatient(monkeypatch):
+    monkeypatch.setattr("abscada.versioning._INDEX_SECONDS", 0)
+
+
+def test_a_locked_index_does_not_hide_that_the_version_exists(studio, versioned, impatient):
+    p, git = versioned
+    lock = p.root / ".git" / "index.lock"
+    lock.write_text("")
+    p.manifest["name"] = "A"
+    p.scripts["nuevo"] = "print(1)\n"
+    studio.history.reset(studio.project)
+    assert studio.save_project()
+    studio.wait_for_version()
+    assert studio.errors == [] and studio.versions.waiting == 0 and len(revisions(git)) == 2
+    assert "index.lock" in studio.log.toPlainText()
+    # The next version, which no longer has that script, puts the index right.
+    lock.unlink()
+    del p.scripts["nuevo"]
+    studio.history.reset(studio.project)
+    assert studio.save_project()
+    studio.wait_for_version()
+    assert len(revisions(git)) == 3 and call(git.root, "status", "--porcelain") == ""
+    assert not (p.root / ".git" / "abscada-index.json").exists()
+
+
+def test_the_index_left_behind_is_put_right_by_another_session_without_changes(versioned, impatient):
+    p, git = versioned
+    lock = p.root / ".git" / "index.lock"
+    lock.write_text("")
+    renamed(p, "A")
+    assert git.commit()
+    lock.unlink()
+    assert call(git.root, "diff", "--cached", "--name-only").split() == ["Planta.abscada"]
+    assert ProjectGit(Project.load(p.root)).commit() is None
+    assert call(git.root, "status", "--porcelain") == ""
+
+
+def test_an_index_in_use_for_a_moment_is_waited_for(versioned):
+    p, git = versioned
+    lock = p.root / ".git" / "index.lock"
+    lock.write_text("")
+    threading.Timer(0.3, lock.unlink).start()
+    renamed(p, "A")
+    revision, notice = git.record(git.snapshot())
+    assert revision and notice == "" and call(git.root, "status", "--porcelain") == ""
+
+
+def test_a_branch_moved_meanwhile_loses_nothing(versioned, monkeypatch):
+    from abscada.git_repository import GitRepository
+    p, git = versioned
+    renamed(p, "A")
+    files = GitRepository.files
+
+    def moved(self, commit):
+        monkeypatch.setattr(GitRepository, "files", files)
+        call(git.root, "-c", "user.name=x", "-c", "user.email=x@x", "commit", "--allow-empty", "-m", "ajena")
+        return files(self, commit)
+    monkeypatch.setattr(GitRepository, "files", moved)
+    with pytest.raises(ValueError):
+        git.commit()
+    assert git.commit()
+    assert call(git.root, "log", "--reverse", "--format=%s").split("\n")[1:3] == ["ajena", "Guardar proyecto"]
+
+
+def test_a_detached_head_moves_and_no_branch_does(versioned):
+    p, git = versioned
+    branch, first = call(git.root, "symbolic-ref", "--short", "HEAD").strip(), revisions(git)[0]
+    call(git.root, "checkout", "-q", "--detach")
+    renamed(p, "A")
+    assert git.commit()
+    assert call(git.root, "rev-parse", branch).strip() == first and len(revisions(git)) == 2
+
+
+def test_a_linked_worktree_gives_its_versions_to_its_branch(versioned, tmp_path):
+    p, git = versioned
+    call(git.root, "worktree", "add", "-q", str(tmp_path / "otra"), "-b", "rama")
+    other = Project.load(tmp_path / "otra")
+    renamed(other, "A")
+    assert ProjectGit(other).commit()
+    assert len(revisions(git)) == 1 and len(call(git.root, "rev-list", "rama").split()) == 2
+    assert call(other.root, "status", "--porcelain") == "" == call(git.root, "status", "--porcelain")
+
+
+@pytest.mark.parametrize("kind", ["split-index", "sha256", "reftable", "shallow"])
+def test_other_layouts_of_the_repository(tmp_path, kind):
+    p = project(tmp_path / "p")
+    p.save()
+    options = {"sha256": ["--object-format=sha256"], "reftable": ["--ref-format=reftable"]}.get(kind, [])
+    if subprocess.run(["git", "init", "-q", *options, str(p.root)], capture_output=True).returncode:
+        pytest.skip("this Git does not know that layout")
+    git = ProjectGit(p)
+    git.initialize()
+    for name in ("A", "B"):
+        renamed(p, name)
+        assert git.commit()
+    if kind == "split-index":
+        call(git.root, "update-index", "--split-index")
+        assert list((p.root / ".git").glob("sharedindex.*"))
+    if kind == "shallow":
+        call(tmp_path, "clone", "-q", "--depth=1", p.root.as_uri(), "clon")
+        p = Project.load(tmp_path / "clon")
+        git = ProjectGit(p)
+    before = len(revisions(git))
+    renamed(p, "C")
+    assert git.commit() and "Guardar proyecto" in git.history()
+    assert len(revisions(git)) == before + 1 and call(git.root, "status", "--porcelain") == ""
+    assert call(git.root, "fsck", "--strict", "--no-dangling") == ""
+
+
+def test_a_version_has_the_exact_bytes_whatever_the_line_endings_of_git(versioned):
+    p, git = versioned
+    call(git.root, "config", "core.autocrlf", "true")
+    (p.root / ".gitattributes").write_text("* text=auto eol=crlf\n")
+    (p.root / "assets").mkdir()
+    (p.root / "assets" / "a.svg").write_bytes(b"<svg>\r\n</svg>\r\n")
+    assert git.commit()
+    content = subprocess.run(["git", "cat-file", "blob", "HEAD:assets/a.svg"], cwd=p.root, capture_output=True, check=True).stdout
+    assert content == b"<svg>\r\n</svg>\r\n"
+
+
+def test_a_link_that_becomes_a_file_is_versioned_as_a_file(versioned):
+    p, git = versioned
+    image = p.root / "assets" / "a.svg"
+    image.parent.mkdir()
+    try:
+        image.symlink_to("destino")
+    except OSError:
+        pytest.skip("this account cannot create links")
+    call(git.root, "add", "assets")
+    call(git.root, "-c", "user.name=x", "-c", "user.email=x@x", "commit", "-m", "enlace")
+    image.unlink()
+    image.write_text("<svg/>")
+    assert git.commit()
+    assert call(git.root, "ls-tree", "HEAD", "assets/a.svg").startswith("100644")
+
+
+def test_loose_objects_are_packed_now_and_then(versioned, monkeypatch):
+    p, git = versioned
+    monkeypatch.setattr("abscada.git_repository._LOOSE_OBJECTS", -1)
+    objects = p.root / ".git" / "objects"
+    (objects / "17").mkdir(exist_ok=True)
+    (p.root / "suelto.txt").write_text("sin versionar")
+    loose = call(git.root, "hash-object", "-w", "suelto.txt").strip()
+    renamed(p, "A")
+    assert git.commit()
+    assert list((objects / "pack").glob("*.pack")) and call(git.root, "cat-file", "-t", loose).strip() == "blob"
+    assert call(git.root, "count-objects").startswith("1 ")
+    renamed(p, "B")
+    assert git.commit() and call(git.root, "fsck", "--strict", "--no-dangling") == "" and len(revisions(git)) == 3
+
+
+def test_the_passwords_and_private_keys_stay_out_also_for_the_user(versioned):
+    p, git = versioned
+    for name in ("secrets.json", "pki/own/client.pem", "pki/rejected/x.der", "runtime/a.sqlite3", ".secrets.lock"):
+        (p.root / name).parent.mkdir(parents=True, exist_ok=True)
+        (p.root / name).write_text("x")
+    call(git.root, "add", "-A")
+    assert call(git.root, "diff", "--cached", "--name-only") == ""
+
+
+def test_without_versions_yet_the_dialog_says_so(tmp_path):
+    p = project(tmp_path / "p")
+    p.save()
+    git = ProjectGit(p)
+    git.prepare()
+    assert git.history() == git.last_changes() == "Todavía no hay versiones"

@@ -1,6 +1,7 @@
 """Rendering shared by a design-only canvas and an operational canvas."""
 from __future__ import annotations
 import copy
+import logging
 import math
 import shiboken6
 from PySide6.QtCore import Qt, QRectF, QPointF, QTimer, QEvent, Signal
@@ -8,10 +9,13 @@ from PySide6.QtGui import QColor, QPainter, QPen, QPixmap, QIcon, QImage, QFont,
 from PySide6.QtWidgets import QGraphicsObject, QGraphicsItem, QGraphicsView, QGraphicsScene, QGraphicsProxyWidget, QLabel, QLineEdit
 
 from .text_lists import display_text
+from .paint_objects import color as shared_color, font as shared_font, is_dark, pen as shared_pen, rectangle, text_width
 from .drawing import PATH_KINDS, SHAPE_KINDS, stroke_width, world_points, set_points
 from .geometry import minimum_size
 from .vector_graphics import element_path, paint_vector, DrawingInteraction
 from .i18n import tr, tr_existing, using_language
+
+log = logging.getLogger("abscada.images")
 
 TOOL_NAMES = {"text": tr("Texto"), "lamp": tr("Piloto"), "button": tr("Botón"),
            "input": tr("Entrada"), "bar": tr("Barra"), "gauge": tr("Indicador"), "image": tr("Imagen"), "faceplate": tr("Objeto de librería"),
@@ -69,6 +73,7 @@ def tool_icon(kind):
 
 _SVG = {}
 _PIXMAPS = {}
+_REFUSED = {}
 _STATS = {}
 # A file edited while the program runs is noticed within this time, without a file system
 # call at every repaint.
@@ -90,6 +95,23 @@ def _version(path):
     return None if known[1] is None else (key, known[1])
 
 
+def _drawable(key, path):
+    """False if the image cannot be read or would stop the interface; ``image_problem`` says why."""
+    from .image_limits import read_image
+    try:
+        read_image(path)
+        return True
+    except (ValueError, OSError) as exc:
+        _REFUSED[key] = str(exc)
+        log.warning("%s", exc)
+        return False
+
+
+def image_problem(path):
+    """Why an image already asked for is not drawn, or ""."""
+    return _REFUSED.get(_version(path), "")
+
+
 def svg_renderer(path):
     """Cached QSvgRenderer per file and modification time; None if the SVG is invalid."""
     from PySide6.QtSvg import QSvgRenderer
@@ -97,10 +119,10 @@ def svg_renderer(path):
     if key is None:
         return None
     if key not in _SVG:
-        renderer = QSvgRenderer(str(path))
+        renderer = QSvgRenderer()
         if hasattr(renderer, "setAspectRatioMode"):  # Qt 6.7+: symbols keep their proportions
             renderer.setAspectRatioMode(Qt.AspectRatioMode.KeepAspectRatio)
-        _SVG[key] = renderer if renderer.isValid() else None
+        _SVG[key] = renderer if _drawable(key, path) and renderer.load(str(path)) else None
     return _SVG[key]
 
 
@@ -110,7 +132,7 @@ def pixmap(path):
     if key is None:
         return QPixmap()
     if key not in _PIXMAPS:
-        _PIXMAPS[key] = QPixmap(str(path))
+        _PIXMAPS[key] = QPixmap(str(path)) if _drawable(key, path) else QPixmap()
     return _PIXMAPS[key]
 
 
@@ -144,7 +166,7 @@ def index_items(host, items):
 
 
 def draw_element(painter, e, host, rect=None):
-    rect = rect or QRectF(0, 0, e["w"], e["h"])
+    rect = rect or rectangle(0, 0, e["w"], e["h"])
     from .dynamics import effective
     e=effective(e,host.samples,host.design_mode)
     angle, fill, offset, scale = e.get("_angle"), e.get("_fill"), e.get("_offset"), e.get("_scale")
@@ -219,7 +241,7 @@ def painted_texts(e, code, default):
 
 def text_color(e):
     """The one of the element or, without it, one that can be read on its background."""
-    return e.get("text_color") or ("#f8fafc" if QColor(e.get("color", "#f1f5f9")).lightness() < 110 else "#273b53")
+    return e.get("text_color") or ("#f8fafc" if is_dark(e.get("color", "#f1f5f9")) else "#273b53")
 
 
 def border_color(e):
@@ -240,15 +262,13 @@ def _paint(painter, e, host, rect):
     sample = None if design else host.samples.get(e.get("tag"))
     value = sample.value if sample else None
     good = sample is None or sample.quality == "good"
-    border = QColor(border_color(e))
-    background = QColor(e.get("color", "#f1f5f9"))
-    foreground = QColor(text_color(e))
-    painter.setPen(QPen(border, 1))
-    painter.setBrush(background)
-    font = QFont(host.font())
-    font.setPixelSize(int(e.get("font_size", 15)))
-    font.setBold(e.get("bold",False))
-    painter.setFont(font)
+    background = e.get("color", "#f1f5f9")
+    foreground = shared_color(text_color(e))
+    painter.setPen(shared_pen(border_color(e)))
+    painter.setBrush(shared_color(background))
+    family, size, bold = host.font().family(), int(e.get("font_size", 15)), e.get("bold", False)
+    painter.setFont(shared_font(family, size, bold))
+    x, y, w, h = rect.x(), rect.y(), rect.width(), rect.height()
     if kind == "screen_container":
         if design:
             document = host.project.screens.get(e.get("screen"))
@@ -290,50 +310,48 @@ def _paint(painter, e, host, rect):
             painter.restore()
         return
     if kind in {"trend", "alarm_view"}:
-        painter.setBrush(QColor("#ffffff")); painter.drawRoundedRect(rect, 5, 5)
-        painter.setPen(QColor("#506176"))
-        views = host.project.trends if kind == "trend" else host.project.alarm_views
-        title = resolve(views.get(e.get("view"), {}).get("title", tr_existing(TOOL_NAMES[kind])), code, default_language(host.project))
-        painter.drawText(rect.adjusted(14, 8, -14, -rect.height()+42), title)
-        painter.setPen(QPen(QColor("#dde5ed"), 1))
-        for y in range(55, int(rect.height())-15, 35):
-            painter.drawLine(15, y, int(rect.width())-15, y)
-        if kind == "trend":
-            painter.setPen(QPen(QColor("#147d75"), 2))
-            points = [QPointF(20+i*(rect.width()-40)/8, rect.height()*fraction) for i, fraction in enumerate((0.7,0.65,0.72,0.48,0.53,0.37,0.43,0.31,0.34))]
-            painter.drawPolyline(points)
+        if not design and not getattr(host, "preview_mode", False):
+            return   # in operation the control itself is there (see ElementItem)
+        from .viewers import picture
+        shown = painter.worldTransform()
+        scale = math.hypot(shown.m11(), shown.m12())
+        device = painter.device()
+        if device is not None and hasattr(device, "devicePixelRatioF"):
+            scale *= device.devicePixelRatioF()
+        image = picture(host.project, e, w, h, scale, code)
+        if image is not None:
+            painter.drawPixmap(rect, image, rectangle(0, 0, image.width(), image.height()))
         return
     if kind == "lamp":
         color = "#97a9ba" if design else e.get("lamp_color", "#e5a339")
-        painter.setPen(QPen(QColor(color).darker(115), 1))
-        painter.setBrush(QColor(color))
-        diameter = min(rect.width(), rect.height()) - 10
-        painter.drawEllipse(QRectF((rect.width()-diameter)/2, (rect.height()-diameter)/2, diameter, diameter))
-        painter.setBrush(QColor(255, 255, 255, 90))
+        painter.setPen(shared_pen(color, darker=115))
+        painter.setBrush(shared_color(color))
+        diameter = min(w, h) - 10
+        painter.drawEllipse(rectangle((w-diameter)/2, (h-diameter)/2, diameter, diameter))
+        painter.setBrush(shared_color("#5affffff"))
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.drawEllipse(QRectF(rect.width()/2 - diameter/4, rect.height()/2 - diameter/3, diameter/3, diameter/4))
+        painter.drawEllipse(rectangle(w/2 - diameter/4, h/2 - diameter/3, diameter/3, diameter/4))
         if not design and not good:
-            painter.setPen(QColor('#17273d'));painter.drawText(rect,Qt.AlignmentFlag.AlignCenter,'!')
+            painter.setPen(shared_color('#17273d')); painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, '!')
         return
     if kind == "gauge":
-        from .gauges import paint_gauge
+        from .gauges import paint_gauge, with_limits
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        paint_gauge(painter, e, rect, value, good, design)
+        paint_gauge(painter, with_limits(e, host.project), rect, value, good, design)
         return
     if kind == "bar":
-        painter.setBrush(QColor("#f0f4f8"))
-        painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 8, 8)
+        painter.setBrush(shared_color("#f0f4f8"))
+        painter.drawRoundedRect(rectangle(x+1, y+1, w-2, h-2), 8, 8)
         try:
             ratio = 0.4 if design else max(0, min(1, (float(value) - e.get("min", 0)) / (e.get("max", 100) - e.get("min", 0))))
         except (TypeError, ValueError, ZeroDivisionError):
             ratio = 0
-        inner = rect.adjusted(6, 6, -6, -6)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#bfccd9" if design else e.get('color',"#3da9bf" if good else "#e5a339")))
-        painter.drawRoundedRect(QRectF(inner.left(), inner.bottom()-inner.height()*ratio, inner.width(), inner.height()*ratio), 4, 4)
+        painter.setBrush(shared_color("#bfccd9" if design else e.get('color', "#3da9bf" if good else "#e5a339")))
+        painter.drawRoundedRect(rectangle(x+6, y+h-6-(h-12)*ratio, w-12, (h-12)*ratio), 4, 4)
         return
     if kind == "image":
-        image = QPixmap()
+        image, problem = QPixmap(), ""
         try:
             source = e.get("source", "")
             path = host.project.asset(source) if source else None
@@ -344,6 +362,7 @@ def _paint(painter, e, host, rect):
                     return
             elif path is not None:
                 image = pixmap(path)
+            problem = image_problem(path) if path is not None else ""
         except ValueError:
             pass
         if not image.isNull():
@@ -353,15 +372,15 @@ def _paint(painter, e, host, rect):
         painter.setBrush(QColor("#f3f6fa"))
         painter.drawRoundedRect(rect, 5, 5)
         painter.setPen(QColor("#8092a7"))
-        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, tr("Imagen"))
+        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, problem or tr("Imagen"))
         return
     if kind == "button":
-        painter.setBrush(QColor(e.get("color", "#e6f3f1")))
-        painter.setPen(QPen(border, 1))
-        painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 6, 6)
+        painter.setBrush(shared_color(e.get("color", "#e6f3f1")))
+        painter.setPen(shared_pen(border_color(e)))
+        painter.drawRoundedRect(rectangle(x+1, y+1, w-2, h-2), 6, 6)
     elif kind == "input":
-        painter.setBrush(QColor(e.get("color", "#ffffff")))
-        painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 5, 5)
+        painter.setBrush(shared_color(e.get("color", "#ffffff")))
+        painter.drawRoundedRect(rectangle(x+1, y+1, w-2, h-2), 5, 5)
     elif "color" in e or e.get("tag"):
         painter.drawRoundedRect(rect, 5, 5)
     text = display_text(e, sample, design=design) if kind == "text_list" and not e.get('_text_override') else e.get("text", tr_existing(TOOL_NAMES[kind]))
@@ -374,21 +393,22 @@ def _paint(painter, e, host, rect):
             display = "—"
         text = f"{text}  {display} {e.get('unit', '')}".strip()
 
-    painter.setPen(foreground if good or 'text_color' in e else QColor("#b57519"))
-    alignment = {"left":Qt.AlignmentFlag.AlignLeft,"center":Qt.AlignmentFlag.AlignHCenter,"right":Qt.AlignmentFlag.AlignRight}[e.get("text_align","center")]
-    bounds=rect.adjusted(8,3,-8,-3)
+    painter.setPen(foreground if good or 'text_color' in e else shared_color("#b57519"))
+    alignment = {"left": Qt.AlignmentFlag.AlignLeft, "center": Qt.AlignmentFlag.AlignHCenter,
+                 "right": Qt.AlignmentFlag.AlignRight}[e.get("text_align", "center")]
+    room = w - 16
     if not design and not good:
-        painter.drawText(QRectF(rect.right()-18,1,16,16),Qt.AlignmentFlag.AlignCenter,'!')
-        bounds.adjust(0,0,-14,0)
+        painter.drawText(rectangle(x+w-18, 1, 16, 16), Qt.AlignmentFlag.AlignCenter, '!')
+        room -= 14
     # Keep values on one line; scale to fit instead of inserting status words.
-    if (e.get('tag') and kind in {'text','input'}) or kind=='button':
-        metrics=painter.fontMetrics()
-        if metrics.horizontalAdvance(text)>bounds.width() and bounds.width()>0:
-            font.setPixelSize(max(5,int(font.pixelSize()*bounds.width()/metrics.horizontalAdvance(text))))
-            painter.setFont(font)
-        flags=alignment | Qt.AlignmentFlag.AlignVCenter
-    else: flags=alignment | Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextWordWrap
-    painter.drawText(bounds,flags,text)
+    if (e.get('tag') and kind in {'text', 'input'}) or kind == 'button':
+        needed = text_width(family, size, bold, text)
+        if needed > room > 0:
+            painter.setFont(shared_font(family, max(5, int(size*room/needed)), bold))
+        flags = alignment | Qt.AlignmentFlag.AlignVCenter
+    else:
+        flags = alignment | Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextWordWrap
+    painter.drawText(rectangle(x+8, y+3, room, h-6), flags, text)
 
 
 class CanvasScene(QGraphicsScene):
@@ -577,6 +597,7 @@ class ElementItem(QGraphicsObject):
     def __init__(self, host, element):
         super().__init__()
         self.host, self.element = host, element
+        self.fixed_bounds = self.bounds()
         self.resizing = False
         self.node_index = None
         self.selection_only = False
@@ -595,9 +616,9 @@ class ElementItem(QGraphicsObject):
                 from .screen_container import ScreenContainer
                 host.containers[element['id']] = ScreenContainer(host, element, self)
             if element["kind"] in {"trend", "alarm_view"} and not getattr(host,"preview_mode",False):
-                from .viewers import TrendViewer, AlarmViewer
+                from .viewers import create
                 self.proxy = QGraphicsProxyWidget(self)
-                widget = TrendViewer(host.project, host.project.trends[element["view"]], host.runtime) if element["kind"] == "trend" else AlarmViewer(host.project, host.runtime, host.project.alarm_views[element["view"]])
+                widget = create(host.project, element, host.runtime)
                 self.proxy.setWidget(widget)
                 widget.setMinimumSize(0, 0)
                 # Laid out at its own size: the view scales it uniformly with the rest of the screen.
@@ -646,6 +667,11 @@ class ElementItem(QGraphicsObject):
         return super().sceneEvent(event)
 
     def boundingRect(self):
+        # In operation nothing moves or resizes the element, and Qt asks for this many times
+        # in each repaint.
+        return self.bounds() if self.host.design_mode else self.fixed_bounds
+
+    def bounds(self):
         pad = max(8, self.element.get("stroke_width", stroke_width(self.element["kind"]))*2)
         w, h = self.element["w"], self.element["h"]
         dynamics = {} if self.host.design_mode else self.element.get("dynamics", {})

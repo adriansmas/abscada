@@ -113,10 +113,10 @@ def test_live_chart_does_not_require_recording(operational_project):
     try:
         runtime.write("Level", 42)
         pump_until(lambda: any(r["numeric"] == 42 for r in viewer.data.get("Level", [])))
-        assert any(s.name() == "Level" for s in viewer.chart.series())
+        assert viewer.plot.curves[0].segments
         assert not database_path(operational_project).exists()
     finally:
-        viewer.timer.stop(); viewer.close(); app.processEvents()
+        viewer.close(); app.processEvents()
 
 
 def test_configured_files_have_independent_recording_frequencies(operational_project):
@@ -156,9 +156,9 @@ def test_chart_queries_previous_days_across_daily_files(operational_project):
     try:
         pump_until(lambda: len(viewer.data.get("Level",[])) == 2)
         assert [r["numeric"] for r in viewer.data["Level"]] == [12,34]
-        assert sum(s.count() for s in viewer.chart.series()) == 2
+        assert [value for curve in viewer.plot.curves for part in curve.segments for _, value in part] == [12, 34]
     finally:
-        viewer.timer.stop(); viewer.close(); app.processEvents()
+        viewer.close(); app.processEvents()
 
 
 def test_variable_table_assigns_moves_and_unsets_recording_with_undo(operational_studio):

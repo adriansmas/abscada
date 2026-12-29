@@ -4,28 +4,15 @@ from PySide6.QtWidgets import (QVBoxLayout, QHBoxLayout, QFormLayout, QComboBox,
                                QTableWidgetItem, QHeaderView, QWidget)
 from .dialogs import EditorDialog
 from .i18n import tr
+from .tag_picker import TagLine
 
 
-def binding_combo(studio, template, parameter, kind, current):
-    """Editable list of what can fill a parameter; also takes typed paths such as Juegos[Sel]."""
-    combo = QComboBox(); combo.setEditable(True)
-    combo.addItem(tr("(sin asignar)"), "")
-    for option in studio.popup_binding_options(template, parameter, kind):
-        combo.addItem(option, option)
-    index = combo.findData(current)
-    if index >= 0:
-        combo.setCurrentIndex(index)
-    else:
-        combo.setCurrentText(current)
-    combo.setToolTip(tr("Tipo {kind}. También puedes escribir una ruta con índice variable, como Juegos[Seleccion]", kind=kind))
-    return combo
-
-
-def combo_value(combo):
-    """The chosen option's value, or the text typed by hand."""
-    if combo.currentIndex() >= 0 and combo.itemText(combo.currentIndex()) == combo.currentText():
-        return combo.currentData() or ""
-    return combo.currentText().strip()
+def binding_line(studio, template, parameter, kind, current):
+    """What fills a parameter: one of those that fit, or a typed path such as Juegos[Sel]."""
+    line = TagLine(studio, current, lambda: studio.popup_binding_options(template, parameter, kind))
+    line.setPlaceholderText(tr("(sin asignar)"))
+    line.setToolTip(tr("Tipo {kind}. También puedes escribir una ruta con índice variable, como Juegos[Seleccion]", kind=kind))
+    return line
 
 
 def describe(variant):
@@ -68,12 +55,12 @@ class VariantDialog(EditorDialog):
         for parameter, kind in self.studio.project.faceplates.get(template, {}).get("parameters", {}).items():
             # Same parameter name in the button's object: proposed by default.
             current = bindings.get(parameter, self.element.get("bindings", {}).get(parameter, ""))
-            combo = binding_combo(self.studio, template, parameter, kind, current)
-            self.fields[parameter] = combo; self.bindings_form.addRow(parameter, combo)
+            line = binding_line(self.studio, template, parameter, kind, current)
+            self.fields[parameter] = line; self.bindings_form.addRow(parameter, line)
 
     def variant(self):
         result = dict(when=self.condition.data(), template=self.template.currentText(),
-                      bindings={parameter: combo_value(combo) for parameter, combo in self.fields.items()})
+                      bindings={parameter: line.text().strip() for parameter, line in self.fields.items()})
         if self.title.text() or isinstance(self.title.original, dict):
             result["title"] = self.title.translated_value()
         return result

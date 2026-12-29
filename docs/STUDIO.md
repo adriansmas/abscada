@@ -70,6 +70,28 @@ El historial ya grabado se sigue mostrando con el nombre nuevo. Los scripts no s
 
 **¿Dónde se usa?** lista los usos de una variable o de una parte de ella. **Eliminar** se niega mientras la variable se use en algún sitio.
 
+### Importar y exportar una tabla de variables
+
+**Importar tabla…** crea o actualiza muchas variables de una vez desde Excel, LibreOffice o un texto. Copia las celdas, con su fila de títulos, y pégalas (Ctrl+V), o abre un CSV. Por ejemplo, con una conexión Modbus `plc`, un registro `proceso` y un tipo `Motor` con los campos `marcha` y `velocidad`:
+
+<!-- tabla de ejemplo -->
+```text
+Nombre	Tipo	Inicial	Conexión	Dirección	Área	Codificación	Orden de bytes	Escritura	Registro	Descripción
+Nivel	float	1,5	plc	100	holding_registers	float32	CDAB		proceso	Nivel del depósito
+Motor1.marcha	bool		plc	10	coils					
+Motor1.velocidad	float		plc	102	holding_registers	float32		Sí		
+Motor1	Motor									
+```
+
+- **Títulos**: se reconocen en español y en inglés, en cualquier orden; el resto se asigna a mano en el desplegable de cada columna. Sin títulos, la primera columna se toma como nombre. El separador y la coma decimal se detectan y se pueden cambiar.
+- **Nombre**: el de la variable, o la ruta de un campo (`Motor1.velocidad`, `Niveles[2]`), que hereda el tipo de su estructura. La carpeta va en su columna.
+- **Dirección**: como se escribe en cada protocolo (`DB5.DBD10`, `100`, `GVL.nivel`, `ns=2;s=Nivel`) o en columnas sueltas. **Numerar direcciones** da a las filas elegidas direcciones seguidas a partir de la primera, según lo que ocupa cada dato, en los protocolos con direcciones numéricas.
+- **Vista previa**: cada fila dice si es nueva, si actualiza una variable (con el valor anterior y el nuevo) o si queda igual, y cada error o aviso se marca en su celda: nombre inválido o repetido, tipo, conexión inexistente, dirección mal formada o que se solapa con otra. **Solo con problemas** filtra la lista. Las celdas se corrigen ahí mismo, se copian y se pegan, y **Poner en las elegidas** escribe un valor (conexión, orden de bytes, escritura, registro…) en todas las filas seleccionadas.
+- Una columna que no está en la tabla no cambia nada en las variables existentes.
+- Se importa todo o nada y se deshace con un solo Ctrl+Z. Si cierras el diálogo, la tabla pegada sigue ahí al volver a abrirlo, hasta que cierres Studio.
+
+**Más → Exportar variables a CSV…** y **Copiar variables como tabla** escriben esa misma tabla, que al importarla deja las variables exactamente igual. El CSV es UTF-8 con BOM. Las celdas que una hoja de cálculo tomaría por una fórmula (`=`, `+`, `-`, `@`) llevan un apóstrofo delante, que se quita al importar.
+
 ### Importar un DB de TIA Portal
 
 **Más → Importar DB de TIA Portal…** (o clic derecho sobre una carpeta) crea un DB completo de una vez:
@@ -139,15 +161,23 @@ Hay un solo nivel: una pantalla alojada no puede tener contenedores. Todas las z
 ## Alarmas
 
 - **Alarmas → Categorías**: ID, nombre y color. Los visores filtran por categoría.
-- **Alarmas → Alarmas**: ID, mensaje, variable, categoría, condición, umbral, histéresis, prioridad (1000 es la más alta), retardos de entrada y salida, ACK obligatorio y habilitación.
+- **Alarmas → Alarmas**: ID, mensaje, variable, categoría, condición, umbral, histéresis, prioridad (1000 es la más alta), retardos de entrada y salida, ACK obligatorio y habilitación. Mensaje, variable y categoría son obligatorios: el formulario indica los que faltan y, si algo no es válido, marca el campo. **Nueva…**, junto a la categoría, crea una sin salir de la alarma.
+
+Un proyecto nuevo empieza con la categoría «General». Las columnas de la lista se ajustan arrastrando sus bordes y conservan su ancho; el mensaje ocupa el espacio que sobra.
+
+### Elegir variables
+
+Toda la aplicación usa el mismo selector: alarmas, registros, curvas, propiedades de un elemento, acciones, condiciones y enlaces de un objeto. En un campo, lo abre el icono de lista (o Alt+Abajo) y solo ofrece lo que encaja, incluidas las estructuras completas y los parámetros `$` del objeto de librería que se edita. Busca por ruta, tipo, conexión o dirección, y filtra por conexión, tipo y registro. Al elegir varias, marcar una carpeta, una estructura o un array marca todo lo que se ve de él; Espacio marca las filas seleccionadas. El resumen dice cuántas hay elegidas y si el filtro oculta alguna. Donde se elige una sola, también se puede escribir la ruta, que se completa al teclear.
+
+En un **Indicador**, **Aviso según** y **Alarma según** dan a cada límite un valor propio o el umbral de una alarma «Mayor o igual» de su variable; vinculado, la banda sigue al umbral. Si borras esa alarma o le cambias la variable o la condición, Studio no lo acepta: dice en qué pantalla está el indicador y ofrece ir a él.
 
 El comportamiento en operación está en [OPERATIONS.md](OPERATIONS.md#alarmas). No reutilices el ID de una alarma para otro proceso: su histórico se mezclaría.
 
 ## Registros, tendencias y visores de alarmas
 
-**Registros** crea ficheros con ID, nombre, intervalo en milisegundos y variables. En **Variables**, el desplegable **Registro** de cada hoja asigna un fichero o Ninguno; una variable solo puede estar en un fichero. La retención se configura en días.
+**Registros** crea ficheros con ID, nombre, intervalo en milisegundos y variables. En **Variables**, el desplegable **Registro** de cada hoja asigna un fichero o Ninguno; una variable solo puede estar en un fichero. Si en un registro eliges variables que están en otro, el selector lo avisa y al aceptar pasan a este. La retención se configura en días.
 
-Los controles **Tendencia** y **Alarmas** se insertan desde las herramientas de dibujo. Cada uno recibe su configuración al insertarlo; **Configurar…** o doble clic la edita, y el selector permite reutilizar otra. En una tendencia se eligen variables, colores, grosores y de 1 a 64 ejes. En un visor de alarmas, título, modo inicial, categorías, prioridad mínima, columnas y si permite ACK.
+Los controles **Tendencia** y **Alarmas** se insertan desde las herramientas de dibujo. Cada uno recibe su configuración al insertarlo; **Configurar…** o doble clic la edita, y el selector permite reutilizar otra. En una tendencia, **+ Añadir** de **Curvas** permite elegir varias variables a la vez, cada una con un color distinto; **Editar…** cambia variable, eje, color y grosor. Hay de 1 a 64 ejes. La columna **Histórico** dice en qué registro está cada curva y cada cuánto se guarda, o «Solo tiempo real». En un visor de alarmas, título, modo inicial, categorías, prioridad mínima, columnas y si permite ACK.
 
 Mostrar una variable en una tendencia no la registra: para ver su pasado tiene que estar en un registro.
 
@@ -204,6 +234,10 @@ Las carpetas `.abscada-save-*` y `.abscada-recovery-*` de versiones 0.5.0b5 y an
 
 **Archivo → Versiones del proyecto… → Activar Git** (requiere Git 2.25 o posterior en PATH) crea un commit por cada guardado con cambios, con el contenido exacto de ese guardado, incluidos los documentos que desaparecen. Se crean en segundo plano y en orden; el resultado de cada una queda en el registro de mensajes. Lo que tengas preparado (`git add`) de otros archivos se conserva como estaba. No configura remoto ni hace push.
 
+Las versiones de abSCADA contienen los bytes exactos del guardado y no dependen de la configuración del repositorio, que puede venir de otra persona: **no ejecutan sus hooks ni los tuyos, no se firman y no aplican filtros ni cambios de fin de línea** (tampoco Git LFS). Sí respetan tu `.gitignore`. Los commits que hagas tú con Git siguen usando tu configuración. Si necesitas comprobar o firmar lo que publicas, hazlo en ese paso: con un hook `pre-push`, en el servidor o con un commit o una etiqueta firmados por ti.
+
 Si una versión falla (por ejemplo, hay una fusión a medias en el repositorio), Studio lo avisa, el proyecto queda guardado igualmente y la versión se reintenta, antes que las siguientes, en el próximo guardado y al cerrar. Al cerrar se espera a las pendientes; **No esperar** cierra la ventana y las termina en segundo plano. Las que sigan fallando al cerrar no se conservan: el siguiente guardado con Git disponible recoge el estado de ese momento.
+
+Si otro programa de Git tiene bloqueado el repositorio (`.git/index.lock`), la versión se crea igualmente y el registro de mensajes avisa de que `git status` mostrará diferencias hasta la próxima. Si el bloqueo quedó de un programa que ya no está en marcha, borra ese archivo.
 
 Se versionan los documentos del proyecto, las imágenes, las cuentas y los certificados de confianza. No se versionan `runtime/`, las contraseñas de conexión (`secrets.json`) ni las claves privadas. **Protege la carpeta y el repositorio** ([HARDENING.md](HARDENING.md)).

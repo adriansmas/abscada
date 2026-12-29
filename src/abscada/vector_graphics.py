@@ -2,28 +2,31 @@
 import math
 from PySide6.QtCore import Qt, QPointF
 from PySide6.QtGui import QColor, QPainterPath, QPen, QPolygonF
+from .paint_objects import color, pen
 from .drawing import SHAPE_KINDS, stroke_color, stroke_width
 from .i18n import tr
 
 
 def element_path(element):
+    """Outline of a line, polyline or pipe. A new one each time: its caller may change it."""
     path = QPainterPath()
     for index, (x,y) in enumerate(element["points"]):
-        point = QPointF(x*element["w"],y*element["h"])
-        path.moveTo(point) if index == 0 else path.lineTo(point)
+        move = path.moveTo if index == 0 else path.lineTo
+        move(x*element["w"], y*element["h"])
     return path
 
 
 def paint_vector(painter, element, rect):
     kind = element["kind"]
-    color = QColor(element.get("stroke_color", stroke_color(kind)))
+    name = element.get("stroke_color", stroke_color(kind))
     width = element.get("stroke_width", stroke_width(kind))
     style = {"solid":Qt.PenStyle.SolidLine,"dash":Qt.PenStyle.DashLine,"dot":Qt.PenStyle.DotLine}[element.get("stroke_style","solid")]
-    pen = QPen(color,width,style,Qt.PenCapStyle.RoundCap,Qt.PenJoinStyle.RoundJoin)
-    painter.setPen(pen); painter.setBrush(Qt.BrushStyle.NoBrush)
+    def line(width=width, **shade):
+        return pen(name, width, style, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin, **shade)
+    painter.setPen(line()); painter.setBrush(Qt.BrushStyle.NoBrush)
     if kind in SHAPE_KINDS:
         if element.get("filled", True):
-            painter.setBrush(QColor(element.get("color", "#e9eef3")))
+            painter.setBrush(color(element.get("color", "#e9eef3")))
         if kind == "ellipse":
             painter.drawEllipse(rect)
         else:
@@ -31,9 +34,9 @@ def paint_vector(painter, element, rect):
         return
     path = element_path(element)
     if kind == "pipe":
-        pen.setColor(color.darker(155)); painter.setPen(pen); painter.drawPath(path)
-        pen.setWidthF(max(1,width-3)); pen.setColor(color); painter.setPen(pen); painter.drawPath(path)
-        pen.setWidthF(max(1,width*.23)); pen.setColor(color.lighter(135)); painter.setPen(pen); painter.drawPath(path)
+        painter.setPen(line(darker=155)); painter.drawPath(path)
+        painter.setPen(line(max(1,width-3))); painter.drawPath(path)
+        painter.setPen(line(max(1,width*.23), lighter=135)); painter.drawPath(path)
     else:
         painter.drawPath(path)
     arrows = element.get("arrows","none")
@@ -42,7 +45,7 @@ def paint_vector(painter, element, rect):
         if enabled:
             angle = math.atan2(end.y()-adjacent.y(),end.x()-adjacent.x())
             length = max(10,width*2)
-            painter.setPen(Qt.PenStyle.NoPen); painter.setBrush(color)
+            painter.setPen(Qt.PenStyle.NoPen); painter.setBrush(color(name))
             painter.drawPolygon(QPolygonF([end, end-QPointF(math.cos(angle-.45)*length, math.sin(angle-.45)*length),
                 end-QPointF(math.cos(angle+.45)*length, math.sin(angle+.45)*length)]))
 

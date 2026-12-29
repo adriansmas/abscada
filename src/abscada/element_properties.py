@@ -19,6 +19,7 @@ from .geometry import DECIMALS, FONT_SIZE, MAX_COORDINATE, minimum_size
 from .graphic_properties import ColorField
 from .i18n import tr
 from .project_text_editor import ProjectTextField
+from .tag_picker import TagLine
 from .value_editor import engineering_value
 
 WRITTEN = {"text", "button", "input", "text_list"}      # with a text of their own to give style to
@@ -150,7 +151,10 @@ class Translated(Text):
 
 
 class Threshold(Text):
-    """A number that may not be there."""
+    """A limit of a gauge: a number that may not be there. Not shown while it is linked to an alarm."""
+    def applies(self, element):
+        return super().applies(element) and self.key not in element.get("limits", {})
+
     def show(self, value):
         self.widget.setText("" if value == "" else f"{value:g}")
 
@@ -281,6 +285,7 @@ class Choice(Property):
         self.widget.clear()
         for value, text in options:
             self.widget.addItem(text, value)
+        self.widget.view().setMinimumWidth(self.widget.view().sizeHintForColumn(0) + 24)     # the list is not cut as the box is
 
     def load(self, element, panel):
         if callable(self.options):
@@ -293,9 +298,29 @@ class Choice(Property):
             self.widget.addItem(str(value), value)
             index = self.widget.count() - 1
         self.widget.setCurrentIndex(index)
+        self.widget.setToolTip(self.widget.currentText())
 
     def raw(self):
         return self.widget.currentData()
+
+
+class Limit(Choice):
+    """Where a limit of a gauge comes from: its own number or the threshold of an alarm."""
+    def __init__(self, key, title):
+        super().__init__(key, title, self.sources, kinds={"gauge"}, name=key + "_from", inside="limits", optional=True)
+
+    @staticmethod
+    def sources(element, panel):
+        from .gauges import linkable
+        return [("", tr("Valor propio")), *((alarm["id"], f"«{alarm['id']}» ≥ {alarm.get('threshold', 0):g}")
+                                            for alarm in linkable(panel.studio.project, element.get("tag", "")))]
+
+    def settle(self, element, previous, panel):
+        if self.key in element.get("limits", {}):
+            element.pop(self.key, None)
+        elif self.key in previous.get("limits", {}):       # it stays where it was, now as a number
+            from .gauges import with_limits
+            element.setdefault(self.key, with_limits(previous, panel.studio.project)[self.key])
 
 
 class Target(Choice):
@@ -326,26 +351,23 @@ class Action(Choice):
 
 
 class Variable(Property):
-    """A variable or a ``$`` parameter, from the list of those that fit or typed."""
+    """A variable or a ``$`` parameter, picked among those that fit or typed."""
     def build(self, panel):
-        self.widget = combo = QComboBox()
-        combo.setEditable(True)
-        combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        combo.setMinimumContentsLength(8)
-        panel.draft.watch(self.name, combo)
+        self.widget = TagLine(panel.studio)
+        self.widget.picked.connect(panel.apply_now)
+        panel.draft.watch(self.name, self.widget)
 
     def load(self, element, panel):
         from .dynamic_editor import available_tags
         from .dynamics import compatible
-        self.widget.clear()
-        self.widget.addItems([""] + [name for name, tag in available_tags(panel.studio).items() if compatible(element, tag)])
+        self.widget.options = lambda: [name for name, tag in available_tags(panel.studio).items() if compatible(element, tag)]
         super().load(element, panel)
 
     def show(self, value):
-        self.widget.setCurrentText(value)
+        self.widget.setText(value)
 
     def raw(self):
-        return self.widget.currentText().strip()
+        return self.widget.text().strip()
 
 
 class Bindings(Property):
@@ -354,7 +376,7 @@ class Bindings(Property):
 
     def __init__(self, *args, **options):
         super().__init__(*args, required=True, **options)
-        self.combos = {}
+        self.lines = {}          # parameter -> its TagLine
 
     def build(self, panel):
         self.widget = QWidget()
@@ -379,33 +401,31 @@ class Bindings(Property):
         super().settle(element, previous, panel)
 
     def clear(self, panel):
-        panel.draft.forget(*[(self.name, parameter) for parameter in self.combos])
-        self.combos = {}
+        panel.draft.forget(*[(self.name, parameter) for parameter in self.lines])
+        self.lines = {}
         while self.form.count():
             widget = self.form.takeAt(0).widget()
             if widget:
                 widget.hide(); widget.deleteLater()
 
     def load(self, element, panel):
-        from .popup_variants_editor import binding_combo
-        # The lists are made again after each change; the focus stays on the same parameter (Tab may
+        from .popup_variants_editor import binding_line
+        # The fields are made again after each change; the focus stays on the same parameter (Tab may
         # have just moved to it).
-        focused = next((name for name, combo in self.combos.items() if combo.hasFocus() or combo.lineEdit().hasFocus()), None)
+        focused = next((name for name, line in self.lines.items() if line.hasFocus()), None)
         self.clear(panel)
         bindings = self.get(element, panel)
         for parameter, kind in self.parameters(element, panel).items():
-            combo = binding_combo(panel.studio, element["template"], parameter, kind, bindings.get(parameter, ""))
-            combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-            combo.setMinimumContentsLength(8)
-            self.combos[parameter] = panel.draft.watch((self.name, parameter), combo)
-            self.form.addRow(parameter, combo)
-        if focused in self.combos:
-            self.combos[focused].setFocus()
+            line = binding_line(panel.studio, element["template"], parameter, kind, bindings.get(parameter, ""))
+            line.picked.connect(panel.apply_now)
+            self.lines[parameter] = panel.draft.watch((self.name, parameter), line)
+            self.form.addRow(parameter, line)
+        if focused in self.lines:
+            self.lines[focused].setFocus()
         self.shown = self.raw()
 
     def raw(self):
-        from .popup_variants_editor import combo_value
-        return {parameter: combo_value(combo) for parameter, combo in self.combos.items()}
+        return {parameter: line.text().strip() for parameter, line in self.lines.items()}
 
 
 class Command:
@@ -550,7 +570,6 @@ def definition():
         Section(tr("Contenido y variable"),
                 Translated("text", tr("Texto"), {"text", "input", "button", "gauge"}),
                 Variable("tag", tr("Variable"), {"text", "input", "lamp", "bar", "gauge", "text_list"}, WRITING, optional=True),
-                Command(tr("Seleccionar variable…"), commands.select_tag, {"text", "input", "lamp", "bar", "gauge", "text_list"}, WRITING),
                 Text("unit", tr("Unidad"), {"text", "input", "gauge"}),
                 Number("decimals", tr("Decimales"), DECIMALS, kinds={"text", "input", "gauge"},
                        default=lambda e, panel: 1 if e["kind"] == "gauge" else 2),
@@ -591,7 +610,9 @@ def definition():
         Section(tr("Escala"),
                 Number("min", tr("Mínimo"), (-1e9, 1e9), 2, kinds=scale), Number("max", tr("Máximo"), (-1e9, 1e9), 2, kinds=scale, default=100),
                 Choice("gauge_style", tr("Estilo"), tuple(STYLES.items()), kinds={"gauge"}, default="dial"),
+                Limit("warning", tr("Aviso según")),
                 Threshold("warning", tr("Aviso desde"), {"gauge"}, optional=True, placeholder=tr("Sin umbral")),
+                Limit("alarm", tr("Alarma según")),
                 Threshold("alarm", tr("Alarma desde"), {"gauge"}, optional=True, placeholder=tr("Sin umbral"))),
         Section(tr("Contenedor de pantalla"),
                 Choice("screen", tr("Pantalla inicial"), _contents, kinds={"screen_container"}, name="container_screen")),

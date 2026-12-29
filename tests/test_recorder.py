@@ -85,7 +85,7 @@ def test_the_path_is_resolved_once_a_day_and_rows_are_grouped(operational_projec
     archive.write([(n, Sample(1, "good", now)) for n in names], now)
     archive.repository.connection.set_trace_callback(lambda sql: statements.append(sql) if sql.startswith("INSERT") else None)
     for second in range(1, 5):
-        archive.write([(n, Sample(second, "good", now)) for n in names], now + second)
+        archive.write([(n, Sample(second, "good", now)) for n in names], now + second, now + second - 1)
     archive.repository.connection.set_trace_callback(None)
     archive.close()
     assert len(resolved) == 1

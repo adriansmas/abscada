@@ -32,6 +32,13 @@ def filenames(names):
         seen.add(name.casefold())
 
 
+class RuleError(ValueError):
+    """A rule that one property breaks: ``key`` says which, so that a form can point at it."""
+    def __init__(self, message, key):
+        super().__init__(message)
+        self.key = key
+
+
 class located:
     """``with located("variables.json") as place:`` around the checks of one document.
 

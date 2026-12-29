@@ -8,13 +8,15 @@ import pytest
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
-from abscada.project import Project, coerce
+from abscada.project import Project
+from abscada.values import coerce
 from abscada.runtime import Runtime, Sample
 from abscada.tag_store import TagStore
 from abscada.storage import Repository, ProjectSampleReader, database_path, ArchiveReader
 from abscada.alarms import AlarmEngine
 from abscada.script_runner import TailOutput
 from abscada.versioning import ProjectGit
+from git_user import call
 from test_core import wait_for
 from test_operations import enter_alarm, operational_project
 from test_operational_ui import operational_studio, pump_until
@@ -105,7 +107,7 @@ def test_git_literal_asset_names(operational_project):
     p=operational_project;(p.root/'assets').mkdir()
     (p.root/'assets/[a].txt').write_text('literal')
     p.save();git=ProjectGit(p);git.initialize()
-    assert 'assets/[a].txt' in git.run('ls-tree','-r','--name-only','HEAD')
+    assert 'assets/[a].txt' in call(p.root,'ls-tree','-r','--name-only','HEAD')
 
 
 def test_failed_rollback_keeps_recovery_copy(operational_project,monkeypatch):

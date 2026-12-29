@@ -14,7 +14,7 @@ from dataclasses import dataclass
 import re
 import struct
 from .block_reads import BlockReader, PlannedRead, ReadPlan, Span, describe_blocks, plan_blocks
-from .protocol_definition import AddressError, DeviceError, Field, ProtocolDefinition, pack
+from .protocol_definition import AddressError, AddressNotation, DeviceError, Extent, Field, ProtocolDefinition, pack
 from .i18n import tr
 
 
@@ -177,6 +177,22 @@ def check_s7(address, kind, writable):
         raise ValueError(tr("El dato excede el rango del DB"))
 
 
+def extent_s7(address, kind):
+    """In bits, so that the bits of a byte are told apart."""
+    size = {"bool": 1, "uint8": 8, "int16": 16, "int32": 32, "float32": 32}[address["encoding"]]
+    offset, bit = address["offset"], address.get("bit", 0)
+    start = offset * 8 + bit
+    text = f"{offset}.{bit}" if size == 1 else f"{offset}" if size == 8 else f"{offset}…{offset + size // 8 - 1}"
+    return Extent((address["db"],), start, start + size, f"DB{address['db']} · {text}")
+
+
+def place_s7(address, kind, position):
+    """The layout of a non-optimized DB: bits together, bytes on a byte, the rest on an even byte."""
+    align = {"bool": 1, "uint8": 8}.get(address["encoding"], 16)
+    position = -(-position // align) * align
+    return {**address, "offset": position // 8, **({"bit": position % 8} if align == 1 else {})}
+
+
 def describe_s7(address, kind):
     a = normalize_s7(address, kind)
     width = {"bool": "X", "uint8": "B", "int16": "W", "int32": "D", "float32": "D"}[a["encoding"]]
@@ -193,7 +209,9 @@ S7.definition = ProtocolDefinition(
      Field("encoding", tr("Codificación"), "float32", choices=(("bool", "BOOL", ("bool",)),
           ("uint8", "BYTE", ("int",)), ("int16", "INT", ("int",)),
           ("int32", "DINT", ("int",)), ("float32", "REAL", ("float",)))),
-     Field("bit", tr("Bit"), 0, 0, 7, kinds=("bool",))), normalize_s7, check_s7, describe_s7)
+     Field("bit", tr("Bit"), 0, 0, 7, kinds=("bool",))), normalize_s7, check_s7, describe_s7,
+    notation=AddressNotation(frozenset({"db", "offset", "encoding", "bit"}), describe_s7, normalize_s7),
+    extent=extent_s7, place=place_s7)
 
 from .modbus import ModbusTCP
 from .ads import TwinCatADS

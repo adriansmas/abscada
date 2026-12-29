@@ -4,6 +4,7 @@ from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 from abscada.project import Project
 from abscada.versioning import ProjectGit
+from git_user import call
 from test_operational_ui import operational_studio, operational_project
 
 
@@ -37,15 +38,15 @@ def test_save_rolls_back_io_failure_and_removes_deleted_sources(operational_proj
 def test_git_versions_exclude_runtime_and_unrelated_staged_files(operational_project):
     p=operational_project;p.save();g=ProjectGit(p);g.initialize()
     (p.root/'runtime').mkdir(exist_ok=True);(p.root/'runtime/test.sqlite3').write_text('data')
-    (p.root/'private.txt').write_text('unrelated');g.run('add','private.txt')
+    (p.root/'private.txt').write_text('unrelated');call(p.root,'add','private.txt')
     p.scripts={'boot':'print(1)'};p.save();revision=g.commit()
     assert revision and 'Guardar proyecto' in g.history()
-    files=g.run('ls-tree','-r','--name-only','HEAD')
+    files=call(p.root,'ls-tree','-r','--name-only','HEAD')
     assert 'scripts/boot.py' in files and 'private.txt' not in files and 'runtime/' not in files
-    assert 'private.txt' in g.run('diff','--cached','--name-only')
+    assert 'private.txt' in call(p.root,'diff','--cached','--name-only')
     assert g.commit() is None
     p.scripts={};p.save();assert g.commit()
-    assert 'scripts/boot.py' not in g.run('ls-tree','-r','--name-only','HEAD')
+    assert 'scripts/boot.py' not in call(p.root,'ls-tree','-r','--name-only','HEAD')
 
 
 def test_external_edits_are_not_overwritten(operational_project):

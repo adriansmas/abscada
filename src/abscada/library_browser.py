@@ -38,7 +38,7 @@ def sections(project):
 
 def template_icon(project, name):
     """Preview of an object: its SVG symbol when it has one."""
-    from .graphics import svg_renderer, tool_icon, _version
+    from .graphics import pixmap as image_pixmap, svg_renderer, tool_icon, _version
     document = project.faceplates.get(name) or {}
     image = next((e for e in document.get("elements", []) if e.get("kind") == "image" and e.get("source")), None)
     if image is None:
@@ -59,7 +59,7 @@ def template_icon(project, name):
             w, h = size.width() * scale, size.height() * scale
             renderer.render(painter, QRectF((40 - w) / 2, (40 - h) / 2, w, h))
         else:
-            source = QPixmap(str(path))
+            source = image_pixmap(path)
             if not source.isNull():
                 painter.drawPixmap(2, 2, source.scaled(36, 36, Qt.AspectRatioMode.KeepAspectRatio,
                                                        Qt.TransformationMode.SmoothTransformation))

@@ -177,12 +177,14 @@ def test_library_objects_can_be_placed_before_their_variables_exist(tmp_path):
         assert any("sin variable asignada" in message for message in issues(project))
         assert len(list(project.elements("main"))) == 1          # expands with nothing assigned
         studio.render_scene([element["id"]])
-        combo = studio.inspector.element.properties["bindings"].combos["marcha"]
-        assert combo.currentData() == "" and combo.currentText() == "(sin asignar)"
+        line = studio.inspector.element.properties["bindings"].lines["marcha"]
+        assert line.text() == "" and line.placeholderText() == "(sin asignar)"
         # the variable is created later and assigned from the properties panel
         studio.mutate(lambda: project.variables.append(dict(name="Marcha", type="bool", initial=False, writable=True)))
         studio.render_scene([element["id"]])
-        studio.inspector.element.properties["bindings"].combos["marcha"].setCurrentIndex(studio.inspector.element.properties["bindings"].combos["marcha"].findData("Marcha"))
+        line = studio.inspector.element.properties["bindings"].lines["marcha"]
+        assert line.options() == ["Marcha"]
+        line.setText("Marcha")
         studio.inspector.element.apply_now()
         assert studio.document()["elements"][-1]["bindings"] == {"marcha": "Marcha"}
     finally:

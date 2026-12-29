@@ -43,6 +43,7 @@ class DocumentCheck:
         ids = set()
         for element in self.document["elements"]:
             place.item = str(element.get("id", ""))
+            stored = element
             element = self.project._concrete(self.name, element, self.tags, self.roots, self.parameters, self.values)
             self._identity(element, ids)
             self._geometry(element)
@@ -52,6 +53,8 @@ class DocumentCheck:
             self._actions(element)
             self._writable(element)
             self._content(element, kind)
+            if element["kind"] == "gauge":
+                self._limits(stored)
         place.item = ""
 
     # -- the document --
@@ -171,6 +174,18 @@ class DocumentCheck:
         if what == "faceplate":
             self._instance(element)
 
+    def _limits(self, element):
+        """The bands of an indicator linked to alarms, as they are stored: an index that changes is
+        not the variable of the alarm."""
+        if self.is_object and element.get("limits") is not None:
+            raise ValueError(tr("{name} / {id}: en un objeto de librería los límites no pueden vincularse a una alarma del proyecto",
+                                name=self.name, id=element["id"]))
+        from .gauges import validate_limits
+        try:
+            validate_limits(element, self.project)
+        except ValueError as exc:
+            raise ValueError(tr("Pantalla «{screen}», indicador «{id}»: {reason}", screen=self.name, id=element["id"], reason=exc)) from exc
+
     def _viewer(self, element):
         views = self.project.trends if element["kind"] == "trend" else self.project.alarm_views
         if element.get("view") not in views:
@@ -211,7 +226,7 @@ class DocumentCheck:
 
     def _action(self, element):
         """One action: a single-action button or one step of a list (seen as a button)."""
-        from .project import coerce
+        from .values import coerce
         project, tag = self.project, element.get("tag", "")
         kind = self._variable(element)
         action = element.get("action", "toggle")

@@ -12,7 +12,7 @@ from threading import Lock, Thread
 import time
 from .acquisition import ConnectionWorker, OrderRejected
 from .i18n import tr
-from .project import coerce
+from .values import clean_text, coerce
 from .security import SecurityService
 from .tag_store import KEEP, Sample, TagStore
 
@@ -37,6 +37,7 @@ class Runtime:
         for name, tag in self.tags.items():
             if tag.get("binding"):
                 owned[tag["binding"]["connection"]][name] = tag
+        self._internal = [name for name, tag in self.tags.items() if not tag.get("binding")]
         self._workers = {c["id"]: ConnectionWorker(c, owned[c["id"]], self.store, project.root, self._order_result)
                          for c in project.connections}
         self._started = False
@@ -53,7 +54,7 @@ class Runtime:
         from .operations import Operations, needed
         # With security or the OPC UA server on, the audit trail is required even without alarms.
         audited = self.security.enabled or project.opcua_server.get("enabled", False)
-        self.operations = Operations(project, self.store) if needed(project, audited) else None
+        self.operations = Operations(project, self.store, self.current) if needed(project, audited) else None
         self.opcua = None
 
     def set_language(self, code, *, persist=True):
@@ -72,6 +73,27 @@ class Runtime:
     # -- reading variables -------------------------------------------------
     def snapshot(self):
         return self.store.snapshot()
+
+    def stale(self):
+        """``{name: Sample}`` of what still holds a good value that has not been read again for too
+        long, as the device left it when it went silent without closing the connection. They come
+        as uncertain, with the reason: the value was good, and nobody knows whether it still is."""
+        result = {}
+        for worker in self._workers.values():
+            with self.store.lock:
+                now = time.monotonic()
+                for name in worker.stale_names(now):
+                    result[name] = self.store.samples[name]._replace(quality="uncertain", error=worker.stale_text(name, now))
+        return result
+
+    def current(self, names=None):
+        """The samples of ``names`` as they can be trusted now: see ``stale``. A list in their
+        order or, without ``names``, a dictionary of all of them."""
+        stale = self.stale()
+        if names is None:
+            return {**self.store.snapshot(), **stale}
+        samples = self.store.select(names)
+        return [stale.get(name, sample) for name, sample in zip(names, samples)] if stale else samples
 
     def sample(self, name):
         """The current sample of one variable, without copying the whole store."""
@@ -102,41 +124,43 @@ class Runtime:
         return self.store.subscribe(names, capacity)
 
     def reading(self, name):
-        """How recent a variable is: ``last_good`` is the last time it was read correctly even if
-        it had not changed (None = never, or an internal variable) and ``last_change`` when its
-        present value or quality appeared. ``stale``: good, but not read again for too long."""
+        """How recent a variable is and what is wrong with it: ``last_good`` is the last time it was
+        read correctly even if it had not changed (None = never, or an internal variable) and
+        ``last_change`` when its present value or quality appeared.
+
+        ``cause`` is "" with a valid reading. Otherwise ``reason`` explains it and ``cause`` is
+        one of: ``disconnected``; ``address`` (the device refuses it); ``no_answer`` (its last
+        reading failed for another reason: a silent slave, a busy device); ``unread`` (not read yet
+        in this connection); ``value`` (it answered with something that is not a value of its type);
+        ``uncertain`` (the device itself doubts it); ``stale`` (good, but not read again for too
+        long). Internal variables only have ``value`` and ``uncertain``."""
         with self.store.lock:
-            return self._reading(name, time.monotonic(), time.time())
+            monotonic, now = time.monotonic(), time.time()
+            sample, binding = self.store.samples[name], self.tags[name].get("binding")
+            worker = self._workers.get(binding["connection"]) if binding else None
+            if worker:
+                good, cause, address = worker.last_good_at(name), worker.cause(name, monotonic), worker.address_text(name)
+            else:
+                good, address = None, ""
+                cause = {"good": "", "uncertain": "uncertain"}.get(sample.quality, "value")
+            reason = sample.error
+            if cause == "stale":
+                reason = worker.stale_text(name, monotonic)
+            return dict(name=name, connection=binding["connection"] if binding else "", address=address,
+                        quality=sample.quality, cause=cause, reason=reason, last_change=sample.timestamp,
+                        last_good=None if good is None else now - (monotonic - good))
 
-    def _reading(self, name, monotonic, now):
-        sample, binding = self.store.samples[name], self.tags[name].get("binding")
-        worker = self._workers.get(binding["connection"]) if binding else None
-        good = worker.last_good_at(name) if worker else None
-        return dict(name=name, connection=binding["connection"] if binding else "",
-                    address=worker.address_text(name) if worker else "",
-                    quality=sample.quality, reason=sample.error, last_change=sample.timestamp,
-                    last_good=None if good is None else now - (monotonic - good),
-                    stale=worker.is_stale(name, monotonic) if worker else False)
-
-    def invalid_variables(self, limit=500):
-        """``(total, rows)``: the linked variables without a valid reading now, by connection;
-        at most ``limit`` rows, each as ``reading`` returns it. Good values not read again for
-        too long are included, with ``stale`` True and the reason."""
-        total, rows = 0, []
-        for worker in self._workers.values():
+    def invalid_names(self):
+        """``{connection: [names]}``: its variables without a valid reading now, also those with
+        a good value that has not been read again for too long. ``reading`` tells why. The
+        internal ones that somebody has marked as not valid come under ""."""
+        with self.store.lock:
+            marked = [name for name in self._internal if self.store.samples[name].quality != "good"]
+        result = {"": marked} if marked else {}
+        for cid, worker in self._workers.items():
             with self.store.lock:
-                monotonic, now = time.monotonic(), time.time()
-                for name in worker.names:
-                    stale = worker.is_stale(name, monotonic)
-                    if not stale and self.store.samples[name].quality == "good":
-                        continue
-                    total += 1
-                    if len(rows) < limit:
-                        row = self._reading(name, monotonic, now)
-                        if stale:
-                            row["reason"] = tr("Sin lecturas nuevas desde hace {seconds} s", seconds=round(now - row["last_good"]))
-                        rows.append(row)
-        return total, rows
+                result[cid] = worker.invalid_names(time.monotonic())
+        return result
 
     # -- connections -------------------------------------------------------
     def status(self):
@@ -145,7 +169,7 @@ class Runtime:
     def diagnostics(self):
         """Per connection:
 
-        - ``connected``, ``reconnects``, ``connect_ms`` (last connection, with its preparation).
+        - ``connected`` and for how long (``connected_ms``), ``reconnects``, ``connect_ms`` (last connection, with its preparation).
         - ``poll_ms``, ``cycle_ms`` (work of the last full cycle), ``cycle_p95_ms``,
           ``cycle_max_ms``, ``overruns`` (cycles longer than the period), ``errors`` of the
           last cycle and ``last_read`` (wall clock).
@@ -183,12 +207,12 @@ class Runtime:
             results, self._results = self._results, []
             return results
 
-    def _order_result(self, name, ok, text, action):
+    def _order_result(self, order, ok, text, action):
         with self._results_lock:
-            self._results.append((name, ok, text))
+            self._results.append((order.name, ok, text))
             del self._results[:-RESULTS]
         if self.operations:
-            self.operations.audit(action, name, detail=text)
+            self.operations.audit(action, order.name, actor=order.actor, detail=f"{order.note} · {text}")
 
     def command(self, name, value, session, permission="operate", origin="hmi"):
         """Write requested by a person (HMI or OPC UA client): checks the permission of
@@ -240,10 +264,15 @@ class Runtime:
             return worker.refusal(name)
 
     def value_problem(self, name):
-        """Why the present value of ``name`` is not to be trusted, or "" if its quality is good."""
-        sample = self.sample(name)
+        """Why the present value of ``name`` is not to be trusted, or "" if it is good and recent."""
+        sample, binding = self.sample(name), self.tags[name].get("binding")
         if sample.quality == "good":
-            return ""
+            if not binding:
+                return ""
+            worker = self._workers[binding["connection"]]
+            with self.store.lock:
+                now = time.monotonic()
+                return worker.stale_text(name, now) if worker.is_stale(name, now) else ""
         text = tr("Sin valor válido") if sample.quality == "bad" else tr("Valor incierto")
         return f"{text}: {sample.error}" if sample.error else text
 
@@ -283,7 +312,7 @@ class Runtime:
             try:
                 if worker is None:
                     raise OrderRejected(tr("Conexión no disponible; escritura descartada"))
-                completion = worker.admit(name, value, release)
+                completion = worker.admit(name, value, release, actor, detail)
             except OrderRejected as exc:
                 if self.operations:
                     self.operations.audit("write_rejected", name, actor=actor, detail=f"{detail} · {exc}")
@@ -301,7 +330,7 @@ class Runtime:
             raise ValueError(tr("{name}: solo se puede cambiar la calidad de variables internas", name=name))
         if quality not in ("good", "uncertain", "bad"):
             raise ValueError(tr("Calidad desconocida: {quality}", quality=quality))
-        self.store.set_many([(name, KEEP, quality, reason)])
+        self.store.set_many([(name, KEEP, quality, clean_text(reason, 500))])
 
     # -- lifecycle ---------------------------------------------------------
     def _threads(self):

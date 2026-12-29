@@ -635,13 +635,37 @@ def test_last_correct_reading_is_apart_from_last_change(plc):
     before = runtime.reading("Level")
     wait_for(lambda: runtime.reading("Level")["last_good"] > before["last_good"] + 0.1)
     after = runtime.reading("Level")
-    assert after["last_change"] == before["last_change"] and not after["stale"]   # constant, not old
-    assert runtime.invalid_variables() == (0, [])
+    assert after["last_change"] == before["last_change"] and after["cause"] == ""   # constant, not old
+    assert runtime.invalid_names() == {"PLC": []}
     device.values["%DB1.DBW2"] = device.values["DB1.W2"] = AddressError("no existe")
     wait_for(lambda: runtime.sample("Normal").quality == "bad")
-    total, (row,) = runtime.invalid_variables()
-    assert total == 1 and row["name"] == "Normal" and row["connection"] == "PLC" and row["reason"] == "no existe"
+    assert runtime.invalid_names() == {"PLC": ["Normal"]}
+    row = runtime.reading("Normal")
+    assert row["connection"] == "PLC" and row["cause"] == "address" and row["reason"] == "no existe"
     assert row["address"] and after["last_good"] - 1 < row["last_good"] <= time.time()
+
+
+def test_each_invalid_variable_tells_its_cause_and_a_connection_without_data_since_when(plc):
+    from abscada.protocol_definition import AddressError, GroupError, Uncertain
+    device, runtime = plc
+    def answer(value, cause):
+        device.values["%DB1.DBW0"] = device.values["DB1.W0"] = value
+        wait_for(lambda: runtime.reading("Level")["cause"] == cause)
+        return runtime.reading("Level")
+    runtime.start()
+    wait_for(lambda: runtime.accepts_writes("Level") and runtime.accepts_writes("Normal"))
+    assert answer(AddressError("no existe"), "address")["reason"] == "no existe"
+    assert answer(GroupError([0], "esclavo mudo"), "no_answer")["reason"] == "esclavo mudo"
+    assert answer(float("nan"), "value")["last_good"]
+    assert answer(Uncertain(3, "sensor en duda"), "uncertain")["reason"] == "sensor en duda"
+    assert runtime.diagnostics()["PLC"]["without_data_ms"] == 0        # the other one is fine
+    # It answers, but nothing it says is of use: that is not a connection with data.
+    for key in ("%DB1.DBW0", "DB1.W0", "%DB1.DBW2", "DB1.W2"):
+        device.values[key] = AddressError("no existe")
+    wait_for(lambda: runtime.diagnostics()["PLC"]["without_data_ms"] > 0)
+    assert runtime.diagnostics()["PLC"]["connected"] and len(runtime.invalid_names()["PLC"]) == 2
+    device.fail = "cable"
+    wait_for(lambda: runtime.reading("Level")["cause"] == "disconnected")
 
 
 def test_a_blocked_controller_shows_as_old_readings(plc):
@@ -649,17 +673,16 @@ def test_a_blocked_controller_shows_as_old_readings(plc):
     runtime._workers["PLC"].stale_after = 0.05
     device.hold("connect")
     runtime.start()
-    total, rows = runtime.invalid_variables()
-    assert total == 2 and rows[0]["last_good"] is None and not rows[0]["stale"]
-    assert runtime.invalid_variables(limit=1)[0] == 2 and len(runtime.invalid_variables(limit=1)[1]) == 1
+    assert runtime.invalid_names() == {"PLC": ["Level", "Normal"]}
+    assert runtime.reading("Level")["last_good"] is None and runtime.reading("Level")["cause"] == "disconnected"
     wait_for(lambda: runtime.diagnostics()["PLC"]["without_data_ms"] > 0)
     device.go("connect")
     wait_for(lambda: runtime.accepts_writes("Normal"))
     device.hold("read")
     assert device.inside["read"].wait(10)
-    wait_for(lambda: runtime.invalid_variables()[0] == 2)
-    row = runtime.invalid_variables()[1][0]
-    assert row["stale"] and row["quality"] == "good" and "Sin lecturas" in row["reason"]
+    wait_for(lambda: len(runtime.invalid_names()["PLC"]) == 2)
+    row = runtime.reading("Level")
+    assert row["cause"] == "stale" and row["quality"] == "good" and "Sin lecturas" in row["reason"]
     assert runtime.diagnostics()["PLC"]["age_ms"] >= 50
     device.go("read")
 
@@ -770,7 +793,7 @@ def test_a_variable_missing_from_an_answer_keeps_everything_it_had(grouped):
     assert runtime.reading("Level")["last_good"] > read["last_good"]
     runtime._workers["PLC"].stale_after = 0
     cycles(runtime)
-    assert runtime.reading("Normal")["stale"]
+    assert runtime.reading("Normal")["cause"] == "stale"
     device.answers[1] = {0: 11, 1: 20}
     wait_for(lambda: runtime.reading("Normal")["last_good"] > read["last_good"] + 0.05)
 
