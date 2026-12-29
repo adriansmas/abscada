@@ -9,7 +9,7 @@ from .project_text_editor import ProjectTextField
 from .tag_picker import TagLine
 
 TITLES = {"toggle": tr("Alternar marcha / paro"), "set": tr("Escribir valor"), "screen": tr("Abrir pantalla"),
-          "popup": tr("Abrir emergente"), "faceplate_popup": tr("Abrir objeto de librería emergente"),
+          "popup": tr("Abrir emergente"), "faceplate_popup": tr("Abrir objeto emergente"),
           "close_popup": tr("Cerrar emergente"), "script": tr("Ejecutar script"), "set_language": tr("Cambiar idioma"),
           "momentary": tr("Pulsador momentáneo (1 / 0)"), "press_release": tr("Escribir al pulsar y soltar"),
           "sequence": tr("Lista de acciones")}
@@ -74,7 +74,7 @@ class ButtonActionsDialog(EditorDialog):
         self.binding_fields = {}
         form.addRow(self.bindings)
         self.title_field = ProjectTextField(studio)
-        self.title_field.setPlaceholderText(tr("Automático: objeto · equipo"))
+        self.title_field.setPlaceholderText(tr("Auto: objeto · equipo"))
         self.title_field.editingFinished.connect(self.changed)
         form.addRow(tr("Título"), self.title_field)
         self.modal_field = QCheckBox(tr("Bloquear la ventana principal")); self.modal_field.clicked.connect(self.changed)

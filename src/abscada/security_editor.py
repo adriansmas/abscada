@@ -241,7 +241,7 @@ def edit_opcua_server(studio):
     enabled.setObjectName("opcua_enabled")
     port = _spin(config["port"], 1, 65535); port.setObjectName("opcua_port")
     policies = QListWidget(); policies.setObjectName("opcua_policies")
-    titles = {"None": tr("Sin seguridad (solo pruebas)"), "Basic256Sha256_Sign": "Basic256Sha256 · solo firma"}
+    titles = {"None": tr("Sin seguridad (solo pruebas)"), "Basic256Sha256_Sign": "Basic256Sha256" + tr(" · solo firma")}
     for key in SECURITY:
         item = QListWidgetItem(titles.get(key, key.rsplit("_", 1)[0].replace("_", "-") + tr(" · firma y cifrado")))
         item.setData(Qt.ItemDataRole.UserRole, key)
@@ -250,7 +250,7 @@ def edit_opcua_server(studio):
         policies.addItem(item)
     anonymous = QCheckBox(tr("Permitir lectura anónima (nunca escritura)")); anonymous.setChecked(config["allow_anonymous"])
     form.addRow(enabled); form.addRow(tr("Puerto TCP"), port); form.addRow(tr("Políticas"), policies); form.addRow(anonymous)
-    help_text = QLabel(tr("Endpoint: {replace}. Los clientes inician sesión con cuentas de abSCADA cuyo rol tenga «Acceso por OPC UA»; para escribir también necesitan «Mandos y consignas». El certificado de cada cliente debe aceptarse en Certificados.", replace=endpoint(config).replace('0.0.0.0', '<IP de este equipo>')))
+    help_text = QLabel(tr("Endpoint: {replace}. Los clientes inician sesión con cuentas de abSCADA cuyo rol tenga «Acceso por OPC UA»; para escribir también necesitan «Mandos y consignas». El certificado de cada cliente debe aceptarse en Certificados.", replace=endpoint(config).replace('0.0.0.0', tr('<IP de este equipo>'))))
     help_text.setWordWrap(True); layout.addWidget(help_text)
     certificates = QPushButton(tr("Certificados…")); certificates.clicked.connect(lambda: certificates_dialog(studio))
     layout.addWidget(certificates)

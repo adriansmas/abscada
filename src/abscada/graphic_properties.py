@@ -10,6 +10,13 @@ from .i18n import tr
 from .value_editor import engineering_value
 
 
+def panel_form(parent):
+    """The rows of a section of the panel, which is narrow."""
+    form = QFormLayout(parent)
+    form.setContentsMargins(8, 8, 8, 8)
+    return form
+
+
 class ColorField(QWidget):
     """A colour typed or picked. ``callback`` applies it; with ``draft`` (see drafts.py) the typed
     text is confirmed through it under ``key``."""
@@ -19,7 +26,8 @@ class ColorField(QWidget):
         self.input = QLineEdit()
         draft.watch(key, self.input) if draft else self.input.editingFinished.connect(callback)
         self.input.textChanged.connect(self.update_swatch)
-        self.input.setPlaceholderText('#RRGGBB / #AARRGGBB')
+        self.input.setPlaceholderText('#RRGGBB')
+        self.input.setToolTip(tr('Color #RRGGBB, o #AARRGGBB con transparencia'))
         self.swatch = QPushButton(); self.swatch.setFixedWidth(28)
         row.addWidget(self.input); row.addWidget(self.swatch)
         def choose():
@@ -51,7 +59,7 @@ class ScreenProperties(QWidget):
         super().__init__(); self.host = host
         self.draft = Draft(host.drafts, tr("Propiedades de la pantalla"), self.apply_fields)
         layout = QVBoxLayout(self); layout.setContentsMargins(0,0,0,0)
-        general = QGroupBox(tr("Pantalla")); form = QFormLayout(general)
+        general = QGroupBox(tr("Pantalla")); form = panel_form(general)
         self.name = QLineEdit(); self.name.setReadOnly(True)
         from .project_text_editor import ProjectTextField
         self.title = ProjectTextField(host); self.draft.watch("title", self.title)
@@ -59,14 +67,14 @@ class ScreenProperties(QWidget):
         # The start screen is chosen in the project tree (right click) or in «Ajustes del proyecto».
         self.startup = QLabel(tr("▶ Pantalla de inicio del runtime")); self.startup.setObjectName("muted"); form.addRow(self.startup)
         layout.addWidget(general)
-        size = QGroupBox(tr("Lienzo")); form = QFormLayout(size)
+        size = QGroupBox(tr("Lienzo")); form = panel_form(size)
         self.width, self.height = QSpinBox(), QSpinBox()
         for key, label, field in (("width", tr("Ancho (px)"), self.width), ("height", tr("Alto (px)"), self.height)):
             field.setRange(1,MAX_COORDINATE); field.setCorrectionMode(QSpinBox.CorrectionMode.CorrectToNearestValue)
             self.draft.watch(key, field); form.addRow(label,field)
         self.background = ColorField(self.apply, self.draft, "background"); form.addRow(tr("Fondo"), self.background)
         layout.addWidget(size)
-        grid = QGroupBox(tr("Cuadrícula")); form = QFormLayout(grid)
+        grid = QGroupBox(tr("Cuadrícula")); form = panel_form(grid)
         self.grid_size = QSpinBox(); self.grid_size.setRange(1,200)
         self.draft.watch("grid_size", self.grid_size)
         self.show_grid = QCheckBox(tr("Mostrar cuadrícula")); self.show_grid.clicked.connect(self.apply)
@@ -141,11 +149,11 @@ class PathPoints(QGroupBox):
         layout = QVBoxLayout(self)
         self.points = QTableWidget(0,2); self.points.setHorizontalHeaderLabels([tr("X"), tr("Y")])
         self.points.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        self.points.setMaximumHeight(160)
+        self.points.setMinimumHeight(110); self.points.setMaximumHeight(160)      # two rows at least
         self.cell_editor = CellDraft(self.points, self.draft)
         layout.addWidget(self.points)
         row = QHBoxLayout(); layout.addLayout(row)
-        for text, callback in ((tr("+ Punto"),self.add_point),("− Punto",self.remove_point),(tr("Invertir"),self.reverse)):
+        for text, callback in ((tr("+ Punto"),self.add_point),(tr("− Punto"),self.remove_point),(tr("Invertir"),self.reverse)):
             button = QPushButton(text); button.clicked.connect(callback); row.addWidget(button)
 
     def selected(self):

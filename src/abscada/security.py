@@ -210,7 +210,7 @@ class UserStore:
 
     def set_language(self, name, code, languages):
         if code and code not in languages:
-            raise ValueError('Idioma de usuario no declarado en el proyecto')
+            raise ValueError(tr('Idioma de usuario no declarado en el proyecto'))
         self._update(name, language=code)
 
     def set_password(self, name, password, policy, must_change=False):

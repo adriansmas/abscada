@@ -1,9 +1,10 @@
 """Properties shared by several elements, and the style copied from one to others."""
 import copy
-from PySide6.QtWidgets import QWidget, QFormLayout, QLabel
+from PySide6.QtWidgets import QWidget, QLabel
 from .dynamics import COLOR_KEYS
 from .drafts import Draft
 from .element_properties import definition, properties, style_keys
+from .graphic_properties import panel_form
 from .i18n import tr
 
 
@@ -16,7 +17,7 @@ class CommonProperties(QWidget):
         super().__init__();self.studio=studio
         self.draft=Draft(studio.drafts,tr('Propiedades comunes'),self.apply)
         self.properties=[part for part in properties(definition()) if part.common]
-        self.form=QFormLayout(self);self.form.setContentsMargins(0,0,0,0)
+        self.form=panel_form(self);self.form.setContentsMargins(0,0,0,0)
         self.form.addRow(QLabel(tr('Valores distintos: campo vacío')))
         for part in self.properties:
             part.build(self);self.form.addRow(part.title,part.widget)

@@ -5,13 +5,13 @@ Which properties an element has, how each one is edited and what an edit writes 
 """
 import copy
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QFormLayout, QGridLayout, QGroupBox, QLabel, QMenu, QScrollArea, QSizePolicy, QToolButton,
+from PySide6.QtWidgets import (QGridLayout, QGroupBox, QLabel, QMenu, QScrollArea, QSizePolicy, QToolButton,
                                QVBoxLayout, QWidget)
 
 from . import element_commands
 from .drafts import Draft
 from .element_properties import Action, Property, definition
-from .graphic_properties import PathPoints, ScreenProperties
+from .graphic_properties import PathPoints, ScreenProperties, panel_form
 from .i18n import tr
 
 
@@ -51,17 +51,27 @@ class ElementPanel(QWidget):
         box = QGroupBox(section.title) if section.title else QWidget()
         if section.grid:
             grid = QGridLayout(box)
+            grid.setContentsMargins(8, 8, 8, 8); grid.setHorizontalSpacing(5)
             for index, part in enumerate(section.parts):
                 part.widget.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
                 grid.addWidget(QLabel(part.title), index // 2, index % 2 * 2)
                 grid.addWidget(part.widget, index // 2, index % 2 * 2 + 1)
             grid.setColumnStretch(1, 1); grid.setColumnStretch(3, 1)
             return box
-        form = QFormLayout(box)
+        form = panel_form(box)
         if not section.title:
             form.setContentsMargins(0, 0, 0, 0)
         for part in section.parts:
-            form.addRow(part.widget) if part.whole_row else form.addRow(part.title, part.widget)
+            part.row = part.widget
+            if part.whole_row:
+                form.addRow(part.widget)
+            elif part.above:
+                part.row = QWidget()
+                column = QVBoxLayout(part.row); column.setContentsMargins(0, 0, 0, 0); column.setSpacing(2)
+                column.addWidget(QLabel(part.title)); column.addWidget(part.widget)
+                form.addRow(part.row)
+            else:
+                form.addRow(part.title, part.widget)
         return box
 
     def __getitem__(self, name):
@@ -88,7 +98,7 @@ class ElementPanel(QWidget):
                 applies = part.applies(element)
                 shown |= applies
                 if not section.grid:
-                    form.setRowVisible(part.widget, applies)
+                    form.setRowVisible(part.row, applies)
                 if applies:
                     part.load(element, self)
             section.widget.setVisible(shown)
@@ -140,7 +150,7 @@ class Inspector(QScrollArea):
         from .selection_editor import CommonProperties
         self.studio = studio
         self.setWidgetResizable(True)
-        self.setMinimumWidth(268)
+        self.setMinimumWidth(292)
         self.setMaximumWidth(360)
         content = QWidget()
         content.setObjectName("inspector")
