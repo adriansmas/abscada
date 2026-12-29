@@ -15,6 +15,7 @@ def discard(widget):
 
 class EditorDialog(QDialog):
     validator = None
+    validation_error = None
 
     def accept(self):
         focus = self.focusWidget()
@@ -24,19 +25,22 @@ class EditorDialog(QDialog):
             if self.validator:
                 self.validator()
         except (ValueError, TypeError, KeyError, OSError) as exc:
-            if not hasattr(self, 'validation_error'):
-                self.validation_error = QLabel(self)
-                self.validation_error.setWordWrap(True)
-                self.validation_error.setStyleSheet('color: #ad3030;')
-                self.layout().addWidget(self.validation_error)
-            self.validation_error.setText(str(exc))
-            self.validation_error.show()        # now: the layout would show it later, once it has been measured
-            field = getattr(exc, 'field', None) or focus or self.findChild(QLineEdit)
-            if field:
-                field.setFocus()
-            self.fit()
+            self.show_reason(exc, getattr(exc, 'field', None) or focus or self.findChild(QLineEdit))
             return
         super().accept()
+
+    def show_reason(self, exc, field=None):
+        """Why what is written cannot be accepted, with the cursor in ``field``."""
+        if self.validation_error is None:
+            self.validation_error = QLabel(self)
+            self.validation_error.setWordWrap(True)
+            self.validation_error.setStyleSheet('color: #ad3030;')
+            self.layout().addWidget(self.validation_error)
+        self.validation_error.setText(str(exc))
+        self.validation_error.show()        # now: the layout would show it later, once it has been measured
+        if field:
+            field.setFocus()
+        self.fit()
 
     def fit(self):
         """Grow to what the content needs now, such as a long reason: a text of several lines does

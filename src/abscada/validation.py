@@ -43,11 +43,12 @@ class located:
     """``with located("variables.json") as place:`` around the checks of one document.
 
     An error leaves with ``exc.document`` set to that file and ``exc.item`` to what was being
-    checked in it (an element, a variable, a connection; may be empty). Data with another shape (a missing
+    checked in it (an element, a variable, a connection; may be empty). ``exc.part`` says which row of
+    which list inside of it, as ("curves", id), when there is one. Data with another shape (a missing
     key, a list where a text goes) gives the same kind of error, naming ``place.item``, instead of
     a KeyError or a TypeError that says nothing to whoever wrote the file."""
     def __init__(self, document):
-        self.document, self.item = document, ""
+        self.document, self.item, self.part = document, "", None
 
     def __enter__(self):
         return self
@@ -55,11 +56,11 @@ class located:
     def __exit__(self, kind, exc, traceback):
         if isinstance(exc, ValueError):
             if not hasattr(exc, "document"):
-                exc.document, exc.item = self.document, self.item
+                exc.document, exc.item, exc.part = self.document, self.item, self.part
         elif isinstance(exc, (KeyError, TypeError, AttributeError, IndexError, OverflowError, RecursionError)):
             reason = tr("falta o no existe «{key}»", key=exc.args[0]) if isinstance(exc, KeyError) and exc.args else \
                 tr("dato de un tipo inesperado ({reason})", reason=exc)
             error = ValueError(f"{self.item}: {reason}" if self.item else reason)
-            error.document, error.item = self.document, self.item
+            error.document, error.item, error.part = self.document, self.item, self.part
             raise error from exc
         return False

@@ -1,7 +1,6 @@
-"""Rows of controls and lists that stay usable when the window is narrow."""
-from PySide6.QtCore import QCoreApplication, QEvent, QObject
-from PySide6.QtWidgets import QHeaderView, QSizePolicy, QWidget
-from shiboken6 import isValid
+"""A row of controls that gives up room in a chosen order when the window is narrow."""
+from PySide6.QtCore import QCoreApplication, QEvent
+from PySide6.QtWidgets import QSizePolicy, QWidget
 
 
 class FlexibleBar(QWidget):
@@ -53,37 +52,3 @@ class FlexibleBar(QWidget):
         self.layout().invalidate()
         self.layout().activate()
         return self.layout().sizeHint().width()
-
-
-class SharedWidth(QObject):
-    """Some columns of a list share the room the others leave, as with ``QHeaderView.Stretch``, but
-    none goes below its minimum (or its title): then the list scrolls sideways instead."""
-
-    def __init__(self, view, header, columns, minimum=0):
-        super().__init__(view)
-        self.view, self.header, self.columns, self.minimum = view, header, columns, minimum
-        for column in columns:
-            header.setSectionResizeMode(column, QHeaderView.ResizeMode.Fixed)
-        self.sharing = False
-        view.viewport().installEventFilter(self)
-        header.sectionResized.connect(self.share)
-
-    def eventFilter(self, watched, event):
-        if event.type() == QEvent.Type.Resize:
-            self.share()
-        return False
-
-    def share(self, *args):
-        if self.sharing or not isValid(self.header):      # a list that closes loses its header first
-            return
-        self.sharing = True
-        header, columns = self.header, self.columns
-        room = self.view.viewport().width() - sum(header.sectionSize(i) for i in range(header.count()) if i not in columns)
-        least = {column: max(self.minimum, header.sectionSizeHint(column)) for column in columns}
-        # The ones that need more than an equal part keep it and the rest is for the others.
-        for column in sorted(columns, key=least.get, reverse=True):
-            width = max(least[column], room // len(least))
-            header.resizeSection(column, width)
-            room -= width
-            del least[column]
-        self.sharing = False

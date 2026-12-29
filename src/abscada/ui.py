@@ -24,7 +24,8 @@ from .connectors import REGISTRY, definition
 from .protocol_editor import ProtocolForm
 from .project_actions import ProjectActions
 from .graphics import TOOL_NAMES, tool_icon, CanvasScene, CanvasView, ElementItem
-from .flexible_bar import FlexibleBar, SharedWidth
+from .flexible_bar import FlexibleBar
+from .column_widths import ColumnWidths
 from .theme import STYLE, STUDIO_STYLE, prepare_application, search_field
 from .runtime_window import RuntimeWindow
 from .engineering import OperationalEngineering
@@ -630,9 +631,10 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         layout.addWidget(self.table, 1)
         self.variables_page = page
 
-    def make_table(self, headers):
-        table = QTableWidget(0, len(headers))
-        table.setHorizontalHeaderLabels(headers)
+    def make_table(self, name, columns, main):
+        """``columns``: (key, title); ``main``, the one with most room."""
+        table = QTableWidget(0, len(columns))
+        table.setHorizontalHeaderLabels([title for key, title in columns])
         table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
@@ -640,12 +642,15 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         # The row number is the position in the project file; the header shows it.
         table.verticalHeader().setDefaultSectionSize(42)
         table.verticalHeader().setMinimumWidth(34)
-        SharedWidth(table, table.horizontalHeader(), list(range(len(headers))))
+        table.widths = ColumnWidths(table, name, [key for key, title in columns], main)
         return table
 
     def build_catalogs(self):
-        for key, title, headers in (("types", tr("+ Nuevo tipo"), [tr("Tipo"), tr("Campos"), tr("Definición")]),
-                                    ("connections", tr("+ Nueva conexión"), [tr("Nombre"), tr("Protocolo"), tr("Equipo"), tr("Ciclo"), tr("Peticiones por ciclo"), tr("Configuración"), tr("Runtime activo")])):
+        for key, title, main, columns in (
+                ("types", tr("+ Nuevo tipo"), "definition", [("name", tr("Tipo")), ("fields", tr("Campos")), ("definition", tr("Definición"))]),
+                ("connections", tr("+ Nueva conexión"), "settings", [
+                    ("name", tr("Nombre")), ("protocol", tr("Protocolo")), ("host", tr("Equipo")), ("cycle", tr("Ciclo")),
+                    ("requests", tr("Peticiones por ciclo")), ("settings", tr("Configuración")), ("live", tr("Runtime activo"))])):
             page = QWidget()
             layout = QVBoxLayout(page)
             layout.setContentsMargins(0, 0, 0, 0)
@@ -656,7 +661,7 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
             row.addWidget(button(tr("Eliminar"), lambda checked=False, k=key: self.delete_catalog(k)))
             row.addWidget(button(tr("JSON avanzado…"), lambda checked=False, k=key: self.edit_catalog_json(k)))
             layout.addLayout(row)
-            table = self.make_table(headers)
+            table = self.make_table(key, columns, main)
             table.cellDoubleClicked.connect(lambda row, col, k=key: self.edit_catalog(k, False))
             table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             table.customContextMenuRequested.connect(lambda pos, k=key, t=table: self.catalog_menu(k, t, t.viewport().mapToGlobal(pos), t.rowAt(pos.y())))
@@ -1229,6 +1234,7 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
                 item = QTableWidgetItem(str(value))
                 item.setToolTip(str(value))
                 table.setItem(i, j, item)
+        table.widths.measure()
 
     def refresh_catalogs(self, changed=None):
         """The lists of the other sections; only those that show something of ``changed``."""

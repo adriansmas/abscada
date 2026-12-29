@@ -5,7 +5,8 @@ from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QApplication, QLineEdit, QMessageBox, QSpinBox, QTabWidget
 
 from abscada.problem_places import place_of
 from abscada.project import Project
@@ -87,13 +88,82 @@ def test_what_is_edited_in_a_dialog_opens_it(studio, monkeypatch):
     assert opened == ["settings", "users"]
 
 
+def viewer(studio, kind):
+    """(screen, element) of a viewer that is not in the open screen."""
+    return next((name, element) for name, screen in studio.project.screens.items() for element in screen["elements"]
+                if element["kind"] == kind and name != studio.document_name)
+
+
+def dialog_after(studio, act):
+    """What the window that ``act`` opens shows, already closed."""
+    seen = []
+    def look():
+        dialog = QApplication.activeModalWidget()
+        tabs = dialog.findChild(QTabWidget)
+        table = tabs.currentWidget().table if tabs else None
+        marked = [name for name, field in getattr(dialog, "fields", {}).items() if "ad3030" in getattr(field, "input", field).styleSheet()]
+        title = dialog.findChild(QLineEdit, "trendTitle")
+        if title is not None and "ad3030" in title.styleSheet():
+            marked.append("title")
+        if title is not None and any("ad3030" in box.styleSheet() for box in dialog.findChildren(QSpinBox)):
+            marked.append("window")
+        seen.append(dict(reason=dialog.validation_error.text(), tab=tabs and tabs.tabText(tabs.currentIndex()), marked=marked,
+                         row=table.item(table.currentRow(), 0).text() if table and table.currentRow() >= 0 else None))
+        dialog.reject()
+    QTimer.singleShot(0, look)
+    act()
+    return seen[0] if seen else None
+
+
+@pytest.mark.parametrize("collection,tab,key,value", [("curves", "Curvas", "tag", "Gone"), ("curves", "Curvas", "width", 99),
+                                                      ("axes", "Ejes", "side", "top"), ("axes", "Ejes", "min", 500)])
+def test_a_wrong_curve_or_axis_opens_its_window_with_it_selected(studio, collection, tab, key, value):
+    screen, element = viewer(studio, "trend")
+    row = studio.project.trends[element["view"]][collection][-1]
+    broken(studio, lambda project: row.__setitem__(key, value))
+    seen = dialog_after(studio, studio.save_project)
+    assert (studio.document_name, [i.element["id"] for i in studio.scene.selectedItems()]) == (screen, [element["id"]])
+    assert seen["tab"] == tab and seen["row"] == row["id"] and seen["reason"] in studio.messages[0]
+
+
+@pytest.mark.parametrize("key,value,marked", [("title", " ", ["title"]), ("window_seconds", 5, ["window"])])
+def test_a_wrong_property_of_a_trend_opens_its_window(studio, key, value, marked):
+    screen, element = viewer(studio, "trend")
+    broken(studio, lambda project: project.trends[element["view"]].__setitem__(key, value))
+    seen = dialog_after(studio, studio.save_project)
+    assert studio.document_name == screen and seen["marked"] == marked and seen["reason"]
+
+
+@pytest.mark.parametrize("key,value", [("title", ""), ("categories", ["gone"]), ("min_priority", 0),
+                                       ("columns", ["gone"]), ("mode", "gone")])
+def test_a_wrong_alarm_viewer_opens_its_window_at_the_field(studio, key, value):
+    screen, element = viewer(studio, "alarm_view")
+    broken(studio, lambda project: project.alarm_views[element["view"]].__setitem__(key, value))
+    seen = dialog_after(studio, studio.save_project)
+    assert (studio.document_name, [i.element["id"] for i in studio.scene.selectedItems()]) == (screen, [element["id"]])
+    assert seen["marked"] == [key] and element["view"] in seen["reason"]
+
+
+def test_an_alarm_a_category_and_a_file_are_shown_selected(studio):
+    editor = studio.operational_editor
+    for collection, page, change in (("items", editor.alarm_definitions, {"priority": 0}), ("categories", editor.categories, {"color": "x"})):
+        editor.alarm_definitions.search.setText("nothing has this")
+        row = studio.project.alarms[collection][-1]; before = dict(row)
+        broken(studio, lambda project: row.update(change))
+        assert not studio.save_project()
+        assert studio.active_section == "alarms" and editor.alarms.currentWidget() is page and page.selected()["id"] == row["id"]
+        row.clear(); row.update(before)
+    file = studio.project.historian["files"][-1]
+    broken(studio, lambda project: file.__setitem__("interval_ms", 1))
+    assert not studio.save_project()
+    assert studio.active_section == "historian" and editor.logs.selected()["id"] == file["id"]
+
+
 def test_every_document_has_its_place(studio):
-    """The views of curves and alarms are the exception: they have no section of their own."""
     def place(document):
         exc = ValueError("x"); exc.document, exc.item = document, ""
         return place_of(studio, exc)
-    without = {document.file for document in DOCUMENTS if place(document.file) is None}
-    assert without == {"trends.json", "alarm_views.json"}
+    assert not [document.file for document in DOCUMENTS if place(document.file) is None]
     for document in (studio.project.manifest_file, "screens/", "faceplates/", "scripts/", "screens/gone.json"):
         assert place(document) is not None
     assert place_of(studio, ValueError("x")) is None

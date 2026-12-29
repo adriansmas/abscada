@@ -43,7 +43,7 @@ def test_invalid_variable_preserves_draft_then_accepts_comma(operational_studio)
     def fill():
         d=QApplication.activeModalWidget();name=d.findChild(QLineEdit,'variableName');name.setText('Temperature')
         value=d.findChild(ValueEditor);value.edit.setText('incorrecto');d.accept()
-        seen.append(d.isVisible() and name.text()=='Temperature' and hasattr(d,'validation_error'))
+        seen.append(d.isVisible() and name.text()=='Temperature' and d.validation_error is not None)
         value.edit.setText('23,5');d.accept()
     QTimer.singleShot(0,fill);w.variable_form(None)
     assert seen==[True] and w.project.tags()['Temperature']['initial']==23.5
@@ -195,7 +195,7 @@ def test_lost_quality_cancels_gesture_without_replaying_release(operational_stud
 def test_connection_validation_keeps_fields(operational_studio):
     w=operational_studio;observed=[]
     def fill():
-        d=QApplication.activeModalWidget();d.accept();observed.append(d.isVisible() and hasattr(d,'validation_error'))
+        d=QApplication.activeModalWidget();d.accept();observed.append(d.isVisible() and d.validation_error is not None)
         d.findChildren(QLineEdit)[0].setText('PLC1');d.accept()
     QTimer.singleShot(0,fill);w.connection_form(None)
     assert observed==[True] and w.project.connections[0]['id']=='PLC1'

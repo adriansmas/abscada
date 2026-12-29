@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QHeaderView, QTreeView, QVBoxLayout, QWidget
 
 from . import recording
 from .connectors import binding_summary
-from .flexible_bar import SharedWidth
+from .column_widths import SpareWidth
 from .i18n import tr
 from .numbered_rows import NUMBER_ROLE, NumberedDelegate
 from .screen_tree import folders as folder_paths, parent_folder
@@ -394,11 +394,10 @@ class VariableTree(QTreeView):
         # Measured from the visible rows only: a long list stays fast to fill.
         header.setResizeContentsPrecision(30)
         header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        header.setStretchLastSection(False)
         for column, width in ((LINK, 96), (RECORDING, 150)):
             header.setSectionResizeMode(column, QHeaderView.ResizeMode.Fixed)
             self.setColumnWidth(column, width)
-        SharedWidth(self, header, [NAME], 190)
+        SpareWidth(self, header, NAME, 190)
         self.setItemDelegateForColumn(0, NumberedDelegate(self))
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.expanded.connect(self._opened)

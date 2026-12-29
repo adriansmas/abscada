@@ -175,8 +175,8 @@ def _check_links(project, checked, variables):
 def _check_operations(project, tags):
     from .operational_config import OPERATIONS
     for attribute, check in OPERATIONS:
-        with located(file_of(attribute)):
-            check(project, tags)
+        with located(file_of(attribute)) as place:
+            check(project, tags, place)
 
 
 def _check_startup(project):

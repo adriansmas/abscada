@@ -90,6 +90,7 @@ def ask_new_project(parent):
 def description_list():
     """A list whose descriptions go on in the next line instead of being cut."""
     widget = QListWidget()
+    widget.setStyleSheet("QListWidget::item { padding: 7px 4px; }")      # with more, Qt makes the wrapped ones wider than the list
     widget.setWordWrap(True)
     widget.setTextElideMode(Qt.TextElideMode.ElideNone)
     widget.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)

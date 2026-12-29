@@ -1,9 +1,11 @@
 """Where in Studio each document of the project is edited, to take the user to an error.
 
 The errors of the validation say the file they are in (``document``) and what was being checked
-(``item``): see ``validation.located``.
+(``item`` and, inside of it, ``part``): see ``validation.located``.
 """
 from .i18n import tr
+from .screen_tree import VIEWERS
+from .validation import RuleError
 
 
 def place_of(studio, exc):
@@ -16,7 +18,7 @@ def place_of(studio, exc):
         from .project_settings import edit_project_settings
         return tr("Ajustes del proyecto"), lambda: edit_project_settings(studio)
     place = _FILES.get(document)
-    return place and place(studio, getattr(exc, "item", ""))
+    return place and place(studio, exc)
 
 
 def _graphic(kind):
@@ -42,12 +44,42 @@ def _script(studio, name, exc):
 
 
 def _section(key, title, select=None):
-    def place(studio, item):
+    """``select(studio, item)`` shows what was being checked."""
+    def place(studio, exc):
         def go():
             studio.navigate(key)
-            if select and item:
-                select(studio, item)
+            if select and exc.item:
+                select(studio, exc.item)
         return title, go
+    return place
+
+
+def _records(key, title):
+    """A section made of lists of records: the part of the error is one of them."""
+    def place(studio, exc):
+        def go():
+            studio.navigate(key)
+            if getattr(exc, "part", None):
+                studio.operational_editor.show_part(exc.part)
+        return title, go
+    return place
+
+
+def _viewer(kind, title, edit):
+    """The configuration of a control of a screen: the control is selected and its window opened."""
+    def place(studio, exc):
+        views = getattr(studio.project, VIEWERS[kind])
+        screen, element = next(((name, element["id"]) for name, document in studio.project.screens.items()
+                                for element in document["elements"] if element["kind"] == kind and element.get("view") == exc.item), (None, None))
+        def go():
+            if screen:
+                studio.open_document("screens", screen, [element])
+            else:
+                studio.navigate("screens")
+            # Data of another shape cannot be shown in the window: the file has to be corrected.
+            if exc.item in views and isinstance(exc, RuleError):
+                edit(studio.operational_editor, exc.item, exc)
+        return tr("{control} de la pantalla «{name}»", control=title, name=screen) if screen else title, go
     return place
 
 
@@ -66,17 +98,17 @@ def _row(attribute):
     return select
 
 
-def _users(studio, item):
+def _users(studio, exc):
     from .security_editor import edit_security
     return tr("Usuarios y roles"), lambda: edit_security(studio)
 
 
-def _opcua_server(studio, item):
+def _opcua_server(studio, exc):
     from .security_editor import edit_opcua_server
     return tr("Servidor OPC UA"), lambda: edit_opcua_server(studio)
 
 
-def _libraries(studio, item):
+def _libraries(studio, exc):
     from .library_editor import LibraryDialog
     return tr("Librerías externas"), lambda: LibraryDialog(studio).exec()
 
@@ -86,8 +118,10 @@ _FILES = {
     "variables.json": _section("variables", tr("Variables"), _variable),
     "types.json": _section("types", tr("Tipos de datos"), _row("types_table")),
     "connections.json": _section("connections", tr("Conexiones"), _row("connections_table")),
-    "alarms.json": _section("alarms", tr("Alarmas")),
-    "historian.json": _section("historian", tr("Registros")),
+    "alarms.json": _records("alarms", tr("Alarmas")),
+    "historian.json": _records("historian", tr("Registros")),
     "automation.json": _section("automation", tr("Scripts y tareas")),
+    "trends.json": _viewer("trend", tr("Gráfica"), lambda editor, *what: editor.edit_trend(*what)),
+    "alarm_views.json": _viewer("alarm_view", tr("Visor de alarmas"), lambda editor, *what: editor.edit_alarm_view(*what)),
     "security.json": _users, "opcua_server.json": _opcua_server, "libraries.json": _libraries,
 }
