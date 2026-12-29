@@ -226,7 +226,7 @@ class DocumentCheck:
 
     def _action(self, element):
         """One action: a single-action button or one step of a list (seen as a button)."""
-        from .project import coerce
+        from .values import coerce
         project, tag = self.project, element.get("tag", "")
         kind = self._variable(element)
         action = element.get("action", "toggle")

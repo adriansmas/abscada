@@ -1850,5 +1850,14 @@
  "Valor de prueba": "Test value",
  "Aplicar estado": "Apply state",
  "Solo previsualización gráfica. Sin comunicaciones ni ejecución de acciones.": "Graphic preview only. No communication and no actions are run.",
- "Estado aplicado a la previsualización": "State applied to the preview"
+ "Estado aplicado a la previsualización": "State applied to the preview",
+ "Error interno al evaluar alarmas: {error}": "Internal error evaluating alarms: {error}",
+ "La hora del equipo ha avanzado mucho de golpe: compruébala. Los datos caducados no se borran hasta {date}": "The clock of this computer has jumped far ahead: check it. Expired data is not deleted until {date}",
+ "Base de datos dañada: se ha apartado como {name} y se ha empezado otra": "Damaged database: it was set aside as {name} and a new one was started",
+ "Registro {name}: no se puede guardar el valor de {tags}": "Recording {name}: the value of {tags} cannot be stored",
+ "Falta la base de datos de {name}": "The database of {name} is missing",
+ "Cabecera de la base de datos dañada": "Damaged database header",
+ "Entero fuera de rango (64 bits)": "Integer out of range (64 bits)",
+ "Texto demasiado largo: {length} caracteres; el máximo es {limit}": "Text too long: {length} characters; the maximum is {limit}",
+ "El texto contiene caracteres que no son Unicode válido": "The text contains characters that are not valid Unicode"
 }

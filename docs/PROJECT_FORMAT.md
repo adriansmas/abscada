@@ -74,7 +74,7 @@ Son obligatorios el manifiesto, `types.json`, `variables.json` y `connections.js
 - En una estructura, `initial` contiene exactamente los campos del tipo; `bindings` usa nombres completos y `overrides` rutas relativas (`temps[2]`, o `[1].running` en un array).
 - Cada elemento de un array es una hoja con su propio enlace: los protocolos leen y escriben elemento a elemento.
 - `writable` es `false` por defecto y los campos lo heredan salvo override. Una variable o un campo sin enlace es local.
-- No se admiten NaN, infinitos ni enteros con decimales.
+- No se admiten NaN, infinitos ni enteros con decimales. Los enteros van de −2^63 a 2^64−1 y los textos tienen como máximo 65.536 caracteres.
 
 ## Conexiones y enlaces
 

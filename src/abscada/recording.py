@@ -1,7 +1,9 @@
 """Recording files own membership and cadence, independently of screen controls."""
 import re
+import sqlite3
 from datetime import datetime, timezone, timedelta
 from .i18n import tr
+from .storage import Repository, is_damaged
 from .structures import PRIMITIVES, path_kind
 from .validation import is_reserved
 
@@ -78,28 +80,44 @@ class DailyArchive:
     def __init__(self, project, identifier):
         self.project, self.identifier = project, identifier
         self.repository, self.day = None, None
+        self.damages = []   # (new path, error) of the damaged files set aside, for whoever reports them
 
     def write(self, items, timestamp):
-        """Record the ``(tag, sample)`` pairs of one cycle, all or none, under one timestamp."""
+        """Record the ``(tag, sample)`` pairs of one cycle under one timestamp, in one transaction.
+        Returns those that the archive cannot hold, ``{tag: reason}``. If the file of the day
+        turns out to be damaged it is set aside and the cycle goes to a new one."""
         day = int(timestamp // 86400)
         if self.repository is None or day != self.day:
             self.open(timestamp)
             self.day = day
+        try:
+            return self._record(items, timestamp)
+        except sqlite3.DatabaseError as exc:
+            if not is_damaged(exc, self.repository.connection):
+                raise
+            self.repository.replace(exc)
+            self.damages.append(self.repository.damage)
+            return self._record(items, timestamp)
+
+    def _record(self, items, timestamp):
         with self.repository.connection:
-            self.repository.samples(items, timestamp)
+            return self.repository.samples(items, timestamp)
 
     def open(self, timestamp):
-        from .storage import Repository
         target = path(self.project, self.identifier, timestamp)
         self.close()
         if not target.exists():
             # Publish only after the schema exists, so readers at midnight
             # cannot observe an empty SQLite database during initialization.
             temporary = target.with_suffix(".initializing")
+            for suffix in ("", "-wal", "-shm"):   # half made, if a previous run was cut here
+                temporary.with_name(temporary.name + suffix).unlink(missing_ok=True)
             initialized = Repository(temporary)
             initialized.close()
             temporary.replace(target)
-        self.repository = Repository(target)
+        self.repository = Repository(target, replace_damaged=True)
+        if self.repository.damage:
+            self.damages.append(self.repository.damage)
 
     def close(self):
         if self.repository:

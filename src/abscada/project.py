@@ -4,9 +4,7 @@ from __future__ import annotations
 import copy
 import functools
 import json
-import math
 import re
-from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from dataclasses import dataclass, field
 from .i18n import tr
@@ -16,38 +14,7 @@ from .structures import PRIMITIVES
 from .screen_validation import KINDS  # noqa: F401  (part of the model)
 from .security import default_security
 from .opcua_server import default_server
-
-
-def coerce(value, kind):
-    if kind == "bool":
-        if isinstance(value, bool):
-            return value
-        if value in (0, 1, "true", "false", "True", "False"):
-            return value in (1, "true", "True")
-        raise ValueError(tr("Se esperaba un booleano"))
-    if kind == "int":
-        if type(value) is int:     # the usual reading; a bool is not an int here
-            return value
-        try:
-            number = Decimal(str(value))
-        except InvalidOperation:
-            raise ValueError(tr("Se esperaba un entero")) from None
-        if isinstance(value, bool) or not number.is_finite() or number != number.to_integral_value():
-            raise ValueError(tr("Se esperaba un entero"))
-        return int(number)
-    if kind == "float":
-        try:
-            result = float(value)
-        except (ValueError, TypeError, OverflowError):
-            raise ValueError(tr("Se esperaba un número real")) from None
-        if not math.isfinite(result):
-            raise ValueError(tr("Valor numérico no finito"))
-        return result
-    if kind == "string":
-        if not isinstance(value, str):
-            raise ValueError(tr("Se esperaba un texto"))
-        return value
-    raise ValueError(tr("Tipo desconocido: {kind}", kind=kind))
+from .values import coerce
 
 
 _INDEXED_TEXT = re.compile(r"[\w$\]]\[")

@@ -161,7 +161,7 @@ class Kinds:
 
 
 def validate(element,tags,parameters):
-    from .project import coerce
+    from .values import coerce
     kinds=Kinds(tags,parameters)
     def condition(c):
         if isinstance(c,list):
