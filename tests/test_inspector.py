@@ -272,14 +272,14 @@ def test_the_layout_of_a_container_offers_what_it_can_show(studio):
 def test_the_parameters_of_an_object(studio):
     place(studio, "faceplate")
     panel = Panel(studio)
-    combo = panel.widgets()[("bindings", "speed")]
-    assert [combo.itemText(i) for i in range(combo.count())] == ["(sin asignar)", "Level", "Seen"]
+    line = panel.widgets()[("bindings", "speed")]
+    assert line.options() == ["Level", "Seen"] and line.placeholderText() == "(sin asignar)"
     panel[("bindings", "run")] = "Run"; panel[("bindings", "speed")] = "Seen"
     assert selected(studio)["bindings"] == {"run": "Run", "speed": "Seen"} and "tag" not in selected(studio)
     again = reopened(studio)
     assert Panel(again)[("bindings", "run")] == "Run" and Panel(again)[("bindings", "speed")] == "Seen"
     again.close()
-    panel[("bindings", "run")] = "(sin asignar)"
+    panel[("bindings", "run")] = ""
     assert selected(studio)["bindings"] == {"run": "", "speed": "Seen"}
 
 

@@ -348,9 +348,12 @@ def test_deleting_the_alarm_of_a_gauge_says_which_one_and_goes_to_it(followed):
 def test_changing_the_variable_of_the_alarm_of_a_gauge_offers_to_go_to_it(followed):
     page = followed.operational_editor.alarm_definitions
     def answer(dialog):
+        before = [field.height() for field in dialog.fields.values()]
         write(dialog, "field_tag", "Caudal"); press(dialog)
         assert "«aguja»" in dialog.validation_error.text() and "«pozo»" in dialog.validation_error.text()
         go = dialog.findChild(QPushButton, "goToProblem"); assert go.isVisible()
+        QApplication.processEvents()              # the reason does not squeeze the fields
+        assert all(field.height() >= height for field, height in zip(dialog.fields.values(), before))
         QTest.mouseClick(go, Left)
     failures = modal(answer)
     page.edit(followed.project.alarms["items"][0]); checked(failures)

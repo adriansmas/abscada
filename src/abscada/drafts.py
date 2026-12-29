@@ -65,6 +65,8 @@ class Draft(QObject):
 
     def watch(self, key, widget):
         """Enter, leaving and Esc in ``widget`` confirm or discard this draft."""
+        if isinstance(widget, QAbstractSpinBox):
+            widget.interpretText()      # its line is empty until it is shown: that would look typed
         self.fields[key], self.clean[key] = widget, text_of(widget)
         line = _line(widget)
         line.textChanged.connect(self._typed)

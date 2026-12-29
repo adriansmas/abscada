@@ -537,7 +537,6 @@
  "Abrir otro objeto cuando se cumpla una condición; si no se cumple ninguna, el de arriba": "Open another object when a condition holds; if none holds, the one above",
  "Cambiar color, visibilidad, habilitación o texto según el valor de las variables": "Change color, visibility, enabling or text depending on variable values",
  "Sin umbral": "No threshold",
- "Alarma «{id}» (≥ {threshold})": "Alarm “{id}” (≥ {threshold})",
  "Continuo": "Solid",
  "Discontinuo": "Dashed",
  "Punteado": "Dotted",

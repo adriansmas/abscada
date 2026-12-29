@@ -285,6 +285,7 @@ class Choice(Property):
         self.widget.clear()
         for value, text in options:
             self.widget.addItem(text, value)
+        self.widget.view().setMinimumWidth(self.widget.view().sizeHintForColumn(0) + 24)     # the list is not cut as the box is
 
     def load(self, element, panel):
         if callable(self.options):
@@ -297,6 +298,7 @@ class Choice(Property):
             self.widget.addItem(str(value), value)
             index = self.widget.count() - 1
         self.widget.setCurrentIndex(index)
+        self.widget.setToolTip(self.widget.currentText())
 
     def raw(self):
         return self.widget.currentData()
@@ -310,7 +312,7 @@ class Limit(Choice):
     @staticmethod
     def sources(element, panel):
         from .gauges import linkable
-        return [("", tr("Valor propio")), *((alarm["id"], tr("Alarma «{id}» (≥ {threshold})", id=alarm["id"], threshold=f"{alarm.get('threshold', 0):g}"))
+        return [("", tr("Valor propio")), *((alarm["id"], f"«{alarm['id']}» ≥ {alarm.get('threshold', 0):g}")
                                             for alarm in linkable(panel.studio.project, element.get("tag", "")))]
 
     def settle(self, element, previous, panel):

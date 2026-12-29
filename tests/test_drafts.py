@@ -434,3 +434,10 @@ def test_commands_leave_one_recorded_step(studio, errors, command):
     assert len(studio.history.past) == before + 1
     studio.settle_edits()
     assert studio.dirty and not errors
+
+
+def test_selecting_the_first_element_does_not_say_that_a_text_was_lost(studio):
+    """The line of a spin box that was never shown is empty; its first number is not typed text."""
+    lost = []; studio.drafts.lost.connect(lost.append)
+    studio.navigate("screens"); studio.add_element("gauge"); QApplication.processEvents()
+    assert lost == [] and not studio.drafts.pending()

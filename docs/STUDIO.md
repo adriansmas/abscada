@@ -167,7 +167,9 @@ Un proyecto nuevo empieza con la categoría «General». Las columnas de la list
 
 ### Elegir variables
 
-Alarmas, registros y curvas usan el mismo selector. Busca por ruta, tipo, conexión o dirección, y filtra por conexión, tipo y registro. Al elegir varias, marcar una carpeta, una estructura o un array marca todo lo que se ve de él; Espacio marca las filas seleccionadas. El resumen dice cuántas hay elegidas y si el filtro oculta alguna. Donde se elige una sola, también se puede escribir la ruta.
+Toda la aplicación usa el mismo selector: alarmas, registros, curvas, propiedades de un elemento, acciones, condiciones y enlaces de un objeto. En un campo, lo abre el icono de lista (o Alt+Abajo) y solo ofrece lo que encaja, incluidas las estructuras completas y los parámetros `$` del objeto de librería que se edita. Busca por ruta, tipo, conexión o dirección, y filtra por conexión, tipo y registro. Al elegir varias, marcar una carpeta, una estructura o un array marca todo lo que se ve de él; Espacio marca las filas seleccionadas. El resumen dice cuántas hay elegidas y si el filtro oculta alguna. Donde se elige una sola, también se puede escribir la ruta, que se completa al teclear.
+
+En un **Indicador**, **Aviso según** y **Alarma según** dan a cada límite un valor propio o el umbral de una alarma «Mayor o igual» de su variable; vinculado, la banda sigue al umbral. Si borras esa alarma o le cambias la variable o la condición, Studio no lo acepta: dice en qué pantalla está el indicador y ofrece ir a él.
 
 El comportamiento en operación está en [OPERATIONS.md](OPERATIONS.md#alarmas). No reutilices el ID de una alarma para otro proceso: su histórico se mezclaría.
 
