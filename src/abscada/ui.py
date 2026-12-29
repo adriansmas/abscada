@@ -32,7 +32,7 @@ from .inspector import Inspector
 from .drawing_actions import DrawingActions
 from .dialogs import EditorDialog
 from .i18n import tr
-from .project_languages import resolve, default_language
+from .project_languages import default_language
 
 
 def label(text, name="muted"):

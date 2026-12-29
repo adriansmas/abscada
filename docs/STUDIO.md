@@ -43,6 +43,8 @@ Líneas: clic en origen y destino. Polilíneas y tuberías: clic por vértice; E
 
 **Orden**, **Alinear**, **Duplicar**, copiar/pegar y deshacer/rehacer actúan sobre la selección. Con selección múltiple, el inspector muestra las propiedades comunes; un campo vacío no sobrescribe nada hasta que lo editas. Se pueden deshacer los últimos 100 cambios (menos si son muy grandes); deshacer hasta el estado guardado quita el aviso de cambios. **Orden → Copiar formato / Pegar formato** repite un estilo sin tocar variables ni acciones.
 
+Cambiar una propiedad no toca las demás: las que no has escrito siguen con su valor por defecto. Vaciar un color, la ayuda o un umbral lo quita. Al cambiar la acción de un botón desaparecen los datos de la anterior, y si eliges una variable de otro tipo, el valor que se escribe se convierte o pasa al valor inicial de ese tipo.
+
 Los colores son explícitos en cada objeto y estado: `#RRGGBB` o `#AARRGGBB`. No hay paleta compartida; los proyectos antiguos con paleta se convierten a HEX al abrirlos.
 
 ## Variables y conexiones

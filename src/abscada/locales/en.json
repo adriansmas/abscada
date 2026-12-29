@@ -385,7 +385,7 @@
  "Imágenes (*.png *.jpg *.jpeg *.bmp *.svg)": "Images (*.png *.jpg *.jpeg *.bmp *.svg)",
  "Propiedades avanzadas": "Advanced properties",
  "Los elementos necesitan un nombre": "Elements need a name",
- "{title}\n{curves} curvas · {axes} ejes · ventana {seconds} s": "",
+ "{title}\n{curves} curvas · {axes} ejes · ventana {seconds} s": "{title}\n{curves} curves · {axes} axes · {seconds} s window",
  "Sin acciones": "No actions",
  "Alternativas según condiciones ({count})…": "Alternatives by condition ({count})…",
  "Alternativas según condiciones…": "Alternatives by condition…",

@@ -41,6 +41,7 @@ Monolito modular. El dominio y las comunicaciones no importan Qt; los adaptadore
 | `security`, `pki`, `opcua_server`, `opcua_service` | Usuarios y roles, certificados y servidor OPC UA (`opcua_service` separa lo que se publica de las órdenes de los clientes) |
 | `scripting`, `script_runner` | Cola de eventos y proceso Python por ejecución |
 | `ui`, `studio_shell`, `graphics`, `graphic_properties`, `*_editor` | Studio |
+| `element_properties`, `inspector`, `element_commands` | Propiedades de cada control: su definición única, el panel que se construye con ella y los editores que abre |
 | `history`, `drafts`, `project_index`, `variable_tree`, `geometry` | Base de Studio: deshacer, texto sin confirmar, datos derivados de las variables, lista de variables y límites de tamaño |
 | `runtime_window`, `screen_container`, `operation_windows`, `viewers` | Runtime |
 | `project_languages`, `i18n`, `locales/` | Textos del proyecto y de la interfaz |
@@ -60,10 +61,12 @@ Monolito modular. El dominio y las comunicaciones no importan Qt; los adaptadore
 
 ### Cambiar el proyecto desde Studio
 
-- **Todo cambio pasa por `Window.change`** (o `mutate`, que muestra el error). Ejecuta la función sobre el modelo vivo, compara con el último estado registrado, valida y anota un paso; si algo falla, el proyecto vuelve a como estaba. Un cambio hecho fuera acabaría dentro del paso siguiente. Arrastrar y escribir código editan en vivo y se registran al terminar (`end_interaction`, `record_live_edit`).
+- **Todo cambio pasa por `Window.change`** (o `mutate`, que muestra el error). Ejecuta la función sobre el modelo vivo, compara con el último estado registrado, valida y anota un paso; si algo falla, el proyecto vuelve a como estaba. Un cambio hecho fuera acabaría dentro del paso siguiente: en las pruebas `Window.unrecorded_edit` lo detecta y la prueba falla. La que edite el modelo a mano llama después a `window.history.reset(window.project)`. Arrastrar y escribir código editan en vivo y se registran al terminar (`end_interaction`, `record_live_edit`).
 - `history.History` guarda diferencias en bytes, sin objetos compartidos con el modelo. Al deshacer se sustituyen las colecciones afectadas: no guardes referencias a documentos entre cambios. `Changes.fields` dice qué vistas refrescar.
 - `project_index.ProjectIndex` (`studio.index`) calcula una vez por estado `tags()` y los demás datos derivados. En Studio úsalo en lugar de `project.tags()`, sin modificar lo que devuelve.
 - **Un campo de texto nuevo se adscribe a un `drafts.Draft`** con `watch`, y su función `apply` lanza una excepción si no puede aplicarlo. No conectes `editingFinished` ni aplaces el alta con un temporizador. Las órdenes de menú se envuelven en `Window.guarded`. Los diálogos modales confirman al aceptar (`EditorDialog.accept`).
+- **Un error que impide usar el proyecto se muestra con `Window.show_problem`**, que después abre el sitio donde se corrige. Lo decide `problem_places` con `exc.document` y `exc.item`, que pone `validation.located`; un documento nuevo del proyecto se añade ahí.
+- **Las propiedades de un control se declaran solo en `element_properties.definition()`**: controles o acciones que la tienen, límites, valor por defecto y tipo de campo. De ahí salen el inspector, las propiedades comunes de una selección, **Copiar formato** y lo que se retira al cambiar la acción de un botón. Al aplicar se escribe únicamente lo que el usuario ha cambiado. El valor por defecto debe ser el que usa el renderizador: compártelo con él, como `drawing.stroke_width` o `graphics.border_color`.
 
 ### Consumir cambios
 
@@ -105,7 +108,7 @@ No añadas condiciones por protocolo en la validación del proyecto ni en el edi
 
 ## Añadir un elemento gráfico
 
-Añade el tipo a `KINDS`, a la validación del proyecto, a las herramientas de dibujo (`graphics.TOOL_NAMES`), al renderizador y a las pruebas. La representación es siempre datos JSON.
+Añade el tipo a `KINDS`, a la validación del proyecto, a las herramientas de dibujo (`graphics.TOOL_NAMES`), al renderizador, a las propiedades que le correspondan en `element_properties` y a las pruebas (`tests/test_inspector.py` falla si falta un tipo). La representación es siempre datos JSON.
 
 ## Textos e idiomas
 

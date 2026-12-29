@@ -9,9 +9,8 @@ here and nowhere else.
 An edit writes only the properties the user has changed. The others stay as they are in the
 project, also when they are missing there and only their default is shown.
 """
-import copy
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QLabel, QLineEdit, QSizePolicy, QSpinBox, QWidget
+from PySide6.QtWidgets import QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QLabel, QLineEdit, QPushButton, QSpinBox, QWidget
 
 from .button_actions import SEQUENCE
 from .button_actions_editor import TITLES, seed
@@ -421,7 +420,6 @@ class Command:
     applies = Property.applies
 
     def build(self, panel):
-        from PySide6.QtWidgets import QPushButton
         self.widget = QPushButton("" if callable(self.text) else self.text)
         self.widget.setToolTip(self.tip)
         self.widget.clicked.connect(lambda: self.run(panel))
