@@ -13,10 +13,21 @@ from abscada.project import Project
 from abscada.security import default_security
 from abscada.versioning import ProjectGit, VersionQueue
 from crash_driver import contents, project
-from git_user import call
+from git_user import call, delete_repository
 from test_operational_ui import pump_until
 
 pytestmark = pytest.mark.skipif(not shutil.which("git"), reason="needs Git")
+
+
+@pytest.fixture(autouse=True, params=["false", "true"], ids=["", "autocrlf"])
+def personal_configuration(request, tmp_path_factory, monkeypatch):
+    """The Git of the user. That of Windows comes with core.autocrlf=true: it would rewrite the
+    line endings of the project when it takes files out and compare them converted."""
+    path = tmp_path_factory.mktemp("git") / "config"
+    path.write_text(f"[core]\n\tautocrlf = {request.param}\n[init]\n\tdefaultBranch = main\n")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(path))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    return request.param == "true"
 
 
 @pytest.fixture
@@ -279,7 +290,7 @@ def test_the_version_dialog_shows_the_version_it_has_just_made(studio, versioned
 def test_activating_git_from_the_dialog(studio, versioned):
     from abscada.project_dialogs import VersionDialog
     p, git = versioned
-    shutil.rmtree(p.root / ".git")
+    delete_repository(p.root)
     dialog = VersionDialog(studio)
     dialog.initialize()
     assert len(revisions(git)) == 1 and "Proyecto inicial" in dialog.history.toPlainText()
@@ -457,3 +468,65 @@ def test_without_versions_yet_the_dialog_says_so(tmp_path):
     git = ProjectGit(p)
     git.prepare()
     assert git.history() == git.last_changes() == "Todavía no hay versiones"
+
+
+def test_a_copy_made_with_the_git_of_the_user_has_the_same_bytes(versioned, tmp_path):
+    p, git = versioned
+    (p.root / "assets").mkdir()
+    (p.root / "assets" / "a.svg").write_bytes(b"<svg>\r\n</svg>\n")
+    (p.root / "users.json").write_bytes(b'{"version": 1, "users": []}\n')
+    assert git.commit()
+    call(tmp_path, "clone", "-q", str(p.root), "clon")
+    clone = tmp_path / "clon"
+    assert contents(clone) == contents(p.root) and call(clone, "status", "--porcelain") == ""
+    for name in ("assets/a.svg", "users.json", ".gitignore", ".gitattributes"):
+        assert (clone / name).read_bytes() == (p.root / name).read_bytes()
+    # With the project open, taking the files out again is not an external change.
+    opened = Project.load(clone)
+    for name in contents(clone):
+        (clone / name).unlink()
+    call(clone, "checkout", "--", ".")
+    renamed(opened, "Otra")
+    assert ProjectGit(opened).commit() and call(clone, "status", "--porcelain") == ""
+
+
+def test_every_document_is_exempt_from_conversions(versioned):
+    from abscada.project_documents import DOCUMENTS, FOLDERS
+    p, git = versioned
+    names = [document.file for document in DOCUMENTS] + ["project.json", "Ñu.abscada", "assets/a b/c.svg", "pki/trusted/x.der", "users.json",
+                                                        ".gitignore", ".gitattributes"]
+    names += [f"{getattr(folder, 'folder', folder)}/x y{suffix}" for folder in FOLDERS for suffix in (".json", ".py")]
+    found = call(git.root, "check-attr", "-z", "text", "--", *names).split("\0")
+    assert dict(zip(found[::3], found[2::3])) == dict.fromkeys(names, "unset")
+    # What is not of the project stays as the user has it.
+    assert call(git.root, "check-attr", "text", "--", "notas.txt", "docs/a.json").count("unspecified") == 2
+
+
+def test_a_repository_of_an_older_version_gets_the_rules_and_keeps_those_of_the_user(versioned):
+    p, git = versioned
+    path = p.root / ".gitattributes"
+    path.write_bytes(b"\xef\xbb\xbf*.txt text\r\n/scripts/** text eol=lf")
+    renamed(p, "Nueva")
+    assert git.commit()
+    written = path.read_bytes()
+    assert written.startswith(b"\xef\xbb\xbf") and written.endswith(b"*.txt text\r\n/scripts/** text eol=lf")
+    attributes = call(git.root, "check-attr", "text", "--", "a.txt", "screens/a.json", "scripts/a.py").splitlines()
+    assert [line.rpartition(" ")[2] for line in attributes] == ["set", "unset", "set"]       # the user has the last word
+    git.commit()
+    assert path.read_bytes() == written
+
+
+def test_rules_that_are_a_link_or_unreadable_are_left_alone(versioned, tmp_path):
+    p, git = versioned
+    outside = tmp_path / "ajeno.txt"
+    outside.write_text("mio")
+    encoded = "*.txt text\n".encode("utf-16")
+    (p.root / ".gitattributes").write_bytes(encoded)
+    (p.root / ".gitignore").unlink()
+    try:
+        (p.root / ".gitignore").symlink_to(outside)
+    except OSError:
+        pytest.skip("this account cannot create links")
+    renamed(p, "Nueva")
+    assert git.commit()
+    assert outside.read_text() == "mio" and (p.root / ".gitattributes").read_bytes() == encoded

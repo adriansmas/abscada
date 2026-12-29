@@ -51,6 +51,10 @@ def _patiently(action, *arguments):
             time.sleep(0.05)
 
 
+def read(path):
+    return _patiently(Path(path).read_bytes)
+
+
 def replace(source, target):
     _patiently(os.replace, source, target)
 

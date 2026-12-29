@@ -61,6 +61,8 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). C
 - Un pulsador mantenido se libera al cerrar una ventana o caducar la sesión, y un clic ya no se pierde si la pantalla se refresca en ese momento.
 - Las pantallas ya no se frenan con mucha comunicación.
 - Dos cambios simultáneos de cuentas o contraseñas ya no se pisan.
+- En Windows, clonar o recuperar un proyecto con Git ya no cambia sus finales de línea ni lo muestra entero como modificado: se añaden las reglas necesarias a `.gitattributes`, sin tocar las del usuario.
+- Guardar en Windows necesita rutas más cortas y tolera que un antivirus retenga un archivo un momento.
 - `tools/validate_library.py` rechazaba las listas de acciones (`actions`) y otras propiedades válidas: ahora usa la misma lista de propiedades que el Studio.
 - `validate_library.py` y «Revisar el proyecto» marcaban como propiedad desconocida las alternativas (`variants`) de un botón «Abrir objeto en ventana».
 
