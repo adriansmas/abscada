@@ -405,8 +405,6 @@
  "Servidor OPC UA: puerto entre 1 y 65535": "OPC UA server: port between 1 and 65535",
  "Servidor OPC UA: elige al menos una política de seguridad válida": "OPC UA server: choose at least one valid security policy",
  "Servidor OPC UA: {key} debe ser booleano": "OPC UA server: {key} must be boolean",
- "Servidor OPC UA: {exc}": "OPC UA server: {exc}",
- "El servidor OPC UA no arranca": "The OPC UA server does not start",
  "El servidor OPC UA sigue cerrando": "The OPC UA server is still closing",
  "Variable de solo lectura: {tag}": "Read-only variable: {tag}",
  "sin permiso de mando": "no command permission",

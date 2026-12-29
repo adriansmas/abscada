@@ -464,3 +464,29 @@ def test_server_certificate_about_to_expire_is_audited(plant, monkeypatch):
         wait_for(lambda: archive.query("SELECT 1 FROM audit WHERE action='opcua_certificate_expiring'"))
     finally:
         runtime.stop()
+
+
+def test_runtime_works_although_the_server_cannot_start_yet(plant, monkeypatch):
+    """The port is taken when Runtime starts: the process is supervised and the server enters later."""
+    import socket
+    monkeypatch.setattr(opcua_server, "RETRY_FIRST", 0.05)
+    monkeypatch.setattr(opcua_server, "RETRY_MAX", 0.2)
+    plant.runtime.stop()
+    monkeypatch.setattr("abscada.acquisition.create", lambda *_: plant.device)
+    runtime = Runtime(plant.project)
+    with socket.socket() as other:
+        if os.name != "nt":
+            other.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        other.bind(("0.0.0.0", plant.project.opcua_server["port"])); other.listen()
+        runtime.start()
+        try:
+            wait_for(lambda: runtime.sample("Setpoint").quality == "good")
+            assert runtime.opcua.error and runtime.opcua.thread.is_alive()
+        except BaseException:
+            runtime.stop()
+            raise
+    try:
+        wait_for(lambda: not runtime.opcua.error, 20)
+        assert runtime.opcua.restarts == 0      # it had not worked before
+    finally:
+        runtime.stop()

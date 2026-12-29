@@ -63,16 +63,17 @@ class OpcUaServer:
         self.error = ""       # why it is not serving; "" while it is
         self.restarts = 0     # times it has got going again after a breakdown
         self.serving_since = None
+        self.served = False   # it has worked at some time
         self.namespace = None
         self.nodes = {}       # tag -> NodeId
 
     # -- lifecycle ---------------------------------------------------------
     def start(self, timeout=20):
+        """Return when it serves or its first attempt has failed. It never prevents Runtime from
+        supervising the process: ``error`` tells why it is not serving and it goes on trying."""
         self.thread = threading.Thread(target=self._thread, name="abscada-opcua-server", daemon=True)
         self.thread.start()
-        if not self.ready.wait(timeout) or self.error:
-            self.stop()
-            raise RuntimeError(self.error or tr("El servidor OPC UA no arranca"))
+        self.ready.wait(timeout)
 
     def stop(self, timeout=5):
         if self.loop and self.stopping and not self.loop.is_closed():
@@ -91,8 +92,7 @@ class OpcUaServer:
             self.loop.close()
 
     async def _serve(self):
-        """Serve until ``stop``. If the first start fails, ``start`` tells whoever asked for it;
-        after that nobody is waiting: it is noted and tried again until it works."""
+        """Serve until ``stop``. A failure, the first start included, is noted and tried again."""
         self.stopping = asyncio.Event()
         delay, audited = 0, None
         while not self.stopping.is_set():
@@ -101,9 +101,6 @@ class OpcUaServer:
                 await self._main()
                 return
             except Exception as exc:
-                if not self.ready.is_set():
-                    self.error = tr("Servidor OPC UA: {exc}", exc=exc)
-                    return
                 reason = str(exc) or type(exc).__name__
                 self.error = tr("Servidor OPC UA parado; se reintenta solo: {reason}", reason=reason)
                 if self.serving_since is not None and time.monotonic() - self.serving_since > RETRY_MAX:
@@ -113,6 +110,7 @@ class OpcUaServer:
                 if reason != audited:   # one line per reason, not per attempt
                     self.runtime.audit("opcua_server_failed", endpoint(self.config), detail=reason)
                     audited = reason
+                self.ready.set()
             # Nothing of the attempt that failed goes on beside the next one.
             left = asyncio.all_tasks() - {asyncio.current_task()}
             for task in left:
@@ -167,7 +165,8 @@ class OpcUaServer:
         async with server:
             self.runtime.audit("opcua_server_start", endpoint(self.config))
             self.serving_since = time.monotonic()
-            self.restarts += self.ready.is_set()
+            self.restarts += self.served
+            self.served = True
             self.error = ""
             self.ready.set()
             while not self.stopping.is_set():

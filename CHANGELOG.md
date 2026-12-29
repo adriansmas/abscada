@@ -37,6 +37,8 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). C
 ### Cambiado
 - **Alarmas, histórico y órdenes rehechos.** Las alarmas se evalúan con cada lectura, en su orden y con reloj monotónico, así que un disco lento no las retrasa ni las hace desaparecer. El histórico va aparte: guardar 10.000 variables cada segundo ya no se salta ciclos. Si algo se pierde, se avisa y se cuenta.
 - **Órdenes:** solo se admiten con la conexión establecida y si el equipo ha respondido con esa variable; nunca se envían tras una reconexión. Un valor no válido (por ejemplo, un REAL sin inicializar) sí se puede corregir. La auditoría dice quién dio cada orden y su resultado.
+- **Un dato que deja de actualizarse pasa a calidad incierta para toda la aplicación:** pantallas, histórico, alarmas, scripts y clientes OPC UA. La alarma «Sin datos válidos» salta también con un equipo colgado que no cierra la conexión. Un equipo mudo no admite órdenes, y las que esperaban no se envían cuando vuelve a contestar.
+- **El servidor OPC UA se recupera solo** de una avería y ya no impide abrir el runtime; su estado se ve en la ventana de comunicaciones.
 - **Guardar es una transacción:** si el equipo se apaga a medias, al abrir está la versión anterior o la nueva, nunca una mezcla. Los cambios hechos fuera de Studio se detectan antes de sobrescribirlos.
 - **Versiones de Git:** contienen exactamente lo guardado. Las automáticas no ejecutan hooks, no se firman y no aplican filtros ni Git LFS; véase [STUDIO.md](docs/STUDIO.md).
 - **Studio no pierde lo que está a medio escribir:** guardar, cerrar o abrir el runtime confirma antes el texto pendiente. El forzado, en cambio, solo escribe con Intro. Deshacer guarda cambios y no copias completas.
