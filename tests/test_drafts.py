@@ -379,3 +379,29 @@ def test_discarding_and_closing_does_not_apply_the_text(studio, monkeypatch):
     assert studio.close()
     QApplication.processEvents()
     assert names(studio.project) == before == on_disk(studio)
+
+
+# --- what refreshes an editor while there is text in it ------------------------------------------------
+
+def test_a_change_elsewhere_does_not_take_the_text_being_corrected(studio, errors, text):
+    field = studio.inspector.element["color"].input
+    typing(field, "no es un color")
+    studio.change(lambda: studio.document()["elements"][0].__setitem__("x", 33))
+    assert field.text() == "no es un color" and studio.drafts.pending()
+    assert not studio.save_project()
+
+
+def test_text_refused_by_the_project_stays_although_the_view_is_redrawn(studio, errors, text):
+    other = studio.document()["elements"][0]["id"]
+    typing(studio.inspector.element["id"], other)
+    assert not studio.save_project() and "duplicado" in errors[-1]
+    assert studio.inspector.element["id"].text() == other and studio.draft_label.isVisible()
+
+
+def test_an_order_not_sent_stops_closing_with_save(studio, monkeypatch, errors):
+    studio.variables_tabs.setCurrentWidget(studio.forcing_page)
+    name = next(name for name, tag in studio.index.tags().items() if tag.get("writable"))
+    studio.forcing_page.typed(name, "1")
+    answer(monkeypatch, QMessageBox.StandardButton.Save)
+    assert not studio.maybe_save()
+    assert "no se ha enviado" in errors[-1] and studio.forcing_page.unsent == {name: "1"}

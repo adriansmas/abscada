@@ -130,8 +130,7 @@ class Draft(QObject):
         self.settle()
 
     def leave(self):
-        if self.scope == PROJECT:
-            self.drafts.finish(self)
+        self.drafts.finish(self)
 
     def confirm_or_explain(self, *args):
         self.drafts.finish(self, explain=True)
