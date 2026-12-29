@@ -2,7 +2,7 @@
 how each connection is doing, in words a maintenance technician can act on."""
 import time
 from PySide6.QtCore import QAbstractTableModel, QItemSelection, QItemSelectionModel, QModelIndex, Qt, QTimer
-from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
     QPushButton, QScrollArea, QTableView, QTabWidget, QVBoxLayout, QWidget)
 from .i18n import tr
 from .paint_objects import color
@@ -13,8 +13,9 @@ from .viewer_tools import csv_export, stamp, utc
 # A connection that is up and has gone this long without any valid value is not working.
 MUTE_SECONDS = 5
 REFRESH_SECONDS = 2
-# Real period over the configured one from which it is worth saying.
-LATE = 1.5
+# Real period from which it is worth saying: this much more than the configured one, and never
+# for what any computer may take now and then.
+LATE, JITTER_MS = 1.5, 100
 
 
 def cause_text(cause):
@@ -71,14 +72,16 @@ def assessment(values, invalid, total):
         if not values["without_data_ms"]:
             return True, tr("El equipo ha dejado de contestar sin cerrar la conexión: los valores son los últimos que dio.")
         return True, tr("El equipo acepta la conexión, pero no da ningún dato válido. Mira la causa de sus señales: suelen ser las direcciones, el número de esclavo o los permisos de acceso del equipo.")
-    period, work = values["period_p95_ms"] or 0, values["cycle_p95_ms"] or 0
-    if work > values["poll_ms"] and period > LATE * values["poll_ms"]:
-        return True, tr("Leer todas sus variables cuesta más que el periodo configurado, así que los datos llegan más despacio. Sube el periodo o lee menos variables, mejor si sus direcciones son seguidas.")
-    if period > LATE * values["poll_ms"]:
-        return True, tr("El equipo responde a tiempo, pero las lecturas empiezan tarde: el ordenador está demasiado cargado.")
+    said = []
     if invalid:
-        return True, tr("Funciona, pero algunas de sus señales no tienen dato válido. Mira la causa de cada una en la otra pestaña.")
-    return False, tr("Funciona con normalidad.")
+        said.append(tr("Funciona, pero algunas de sus señales no tienen dato válido. Mira la causa de cada una en la otra pestaña."))
+    period, work, poll = values["period_p95_ms"] or 0, values["cycle_p95_ms"] or 0, values["poll_ms"]
+    late = period > max(LATE * poll, poll + JITTER_MS)
+    if late and work > poll:
+        said.append(tr("Leer todas sus variables cuesta más que el periodo configurado, así que los datos llegan más despacio. Sube el periodo o lee menos variables, mejor si sus direcciones son seguidas."))
+    elif late:
+        said.append(tr("El equipo responde a tiempo, pero las lecturas empiezan tarde: el ordenador está demasiado cargado."))
+    return bool(said), "\n".join(said) or tr("Funciona con normalidad.")
 
 
 class SignalTable(QAbstractTableModel):
@@ -134,7 +137,7 @@ class CommunicationsWindow(QWidget):
         self.displayed_language = runtime.language
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll)
-        self.resize(1000, 560)
+        self.resize(1120, 560)
 
     def speaking(self):
         from .i18n import using_language
@@ -150,7 +153,8 @@ class CommunicationsWindow(QWidget):
         self.pages.currentChanged.connect(self.refresh)
 
     @staticmethod
-    def table(model):
+    def table(model, widths, stretched):
+        """``widths`` of the columns; the ``stretched`` one takes what they leave."""
         table = QTableView(); table.setModel(model)
         table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -158,7 +162,9 @@ class CommunicationsWindow(QWidget):
         table.verticalHeader().hide()
         table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
         table.horizontalHeader().setHighlightSections(False)
-        table.horizontalHeader().setStretchLastSection(True)
+        for column, width in enumerate(widths):
+            table.setColumnWidth(column, width)
+        table.horizontalHeader().setSectionResizeMode(stretched, QHeaderView.ResizeMode.Stretch)
         return table
 
     def build_signals(self):
@@ -173,9 +179,7 @@ class CommunicationsWindow(QWidget):
         self.export = QPushButton(tr("Exportar CSV")); self.export.clicked.connect(self.export_csv)
         bar.addWidget(self.search, 1); bar.addWidget(self.cause); bar.addWidget(self.export)
         self.signals = SignalTable(self)
-        self.signals_table = self.table(self.signals)
-        for column, width in enumerate((210, 110, 150, 190, 230, 140)):
-            self.signals_table.setColumnWidth(column, width)
+        self.signals_table = self.table(self.signals, (180, 100, 140, 200, 0, 170, 115), 4)
         header = self.signals_table.horizontalHeader()
         header.setSectionsClickable(True); header.setSortIndicatorShown(True)
         header.setSortIndicator(self.signals.KEYS.index("connection"), Qt.SortOrder.AscendingOrder)
@@ -187,10 +191,8 @@ class CommunicationsWindow(QWidget):
     def build_connections(self):
         page = QWidget(); layout = QHBoxLayout(page)
         self.connections = ConnectionTable(self)
-        self.connections_table = self.table(self.connections)
+        self.connections_table = self.table(self.connections, (100, 115, 130, 0), 3)
         self.connections_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        for column, width in enumerate((130, 150, 110)):
-            self.connections_table.setColumnWidth(column, width)
         self.connections_table.selectionModel().selectionChanged.connect(self.show_detail)
         layout.addWidget(self.connections_table, 5)
         detail = QWidget(); form = QFormLayout(detail)
@@ -205,7 +207,8 @@ class CommunicationsWindow(QWidget):
             form.addRow(QLabel(title), label)
             self.facts[key] = label
         scroll = QScrollArea(); scroll.setWidget(detail); scroll.setWidgetResizable(True)
-        layout.addWidget(scroll, 6)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        layout.addWidget(scroll, 5)
         return page
 
     def open(self, page=None):

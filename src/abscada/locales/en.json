@@ -1591,7 +1591,7 @@
  "Reconocer selección ({count})": "Acknowledge selection ({count})",
  "Reconocer todas ({count})": "Acknowledge all ({count})",
  "Entrada de la alarma": "Alarm entered at",
- "{count} alarmas reconocidas": "{count} alarms acknowledged",
+ "Alarmas reconocidas: {count}": "Alarms acknowledged: {count}",
  "Evento": "Event",
  "Reconocimiento": "Acknowledgement",
  "Activa · reconocida": "Active · acknowledged",
@@ -1663,7 +1663,7 @@
  "{count} puntos": "{count} points",
  "Datos de ejemplo": "Example data",
  "Sin curvas: usa «Configurar…» para añadirlas": "No curves: use «Configure…» to add them",
- "{count} tramos sin dato válido": "{count} stretches without a valid value",
- "{count} cambios perdidos": "{count} changes lost",
+ "Tramos sin dato válido: {count}": "Stretches without a valid value: {count}",
+ "Cambios perdidos: {count}": "Changes lost: {count}",
  "sin dato válido": "no valid value"
 }

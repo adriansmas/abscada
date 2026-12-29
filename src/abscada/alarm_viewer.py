@@ -544,7 +544,7 @@ class AlarmViewer(Viewer):
             if self.comment.text() == self.ack_comment:
                 self.comment.clear()
             self.table.clearSelection()
-            self.say(tr("{count} alarmas reconocidas", count=count))
+            self.say(tr("Alarmas reconocidas: {count}", count=count))
         self.update_buttons()
 
     def ack_selected(self):

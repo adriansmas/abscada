@@ -20,8 +20,9 @@ from .viewer_tools import READERS, ElidedLabel, Viewer, ask_csv_path, date_edit,
 # Changes kept of each variable, whatever the length of the window.
 LIVE_ROWS = 50_000
 EXPORT_ROWS = 100_000
-# With less height than this for the plot, the list of curves is folded until asked for.
-PLOT_HEIGHT = 110
+# With less height than this for the curves, besides the title and the times, their list is
+# folded until asked for.
+CURVES_HEIGHT = 85
 
 
 def curve_types(project, config):
@@ -191,7 +192,8 @@ class TrendViewer(Viewer):
         if not self.dates.isHidden():
             others.append(self.dates.layout().heightForWidth(width))
         room = self.height() - margins.top() - margins.bottom() - sum(others) - self.layout().spacing() * len(others)
-        shown = room >= PLOT_HEIGHT if self.panel_wanted is None else self.panel_wanted
+        needed = CURVES_HEIGHT + 3.5 * self.plot.fontMetrics().height()
+        shown = room >= needed if self.panel_wanted is None else self.panel_wanted
         self.panel.setVisible(shown); self.curves_button.setChecked(shown)
 
     def toggle_curves(self, shown):
@@ -344,9 +346,9 @@ class TrendViewer(Viewer):
             self.set_dates(start, end)
         texts = [tr("{count} puntos", count=points)]
         if cuts:
-            texts.append(tr("{count} tramos sin dato válido", count=cuts))
+            texts.append(tr("Tramos sin dato válido: {count}", count=cuts))
         if self.lost and live:
-            texts.append(tr("{count} cambios perdidos", count=self.lost))
+            texts.append(tr("Cambios perdidos: {count}", count=self.lost))
         same_day = datetime.fromtimestamp(start).date() == datetime.fromtimestamp(end).date()
         texts.append(f"{stamp(start)[:-4]} — {stamp(end)[11 if same_day else 0:-4]}")
         self.summary = " · ".join(texts)
