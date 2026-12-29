@@ -106,7 +106,7 @@ def test_runtime_action_script_context_and_shared_windows(bilingual):
     other = RuntimeWindow(bilingual, owner=window)
     try:
         window.actuate(bilingual.screens['main']['elements'][1])
-        window.refresh(); other.refresh()
+        window.refresh(); other.refresh_view(None)
         assert window.runtime.language == other.runtime.language == 'en'
         assert window.windowTitle().endswith('Room')
         assert other.windowTitle() == 'Room'
@@ -159,12 +159,16 @@ def test_historic_messages_and_trends_follow_language(bilingual):
     try:
         alarm.rows = [stored(alarm_id='high', message='Old saved Spanish text')]
         runtime.set_language('en')
-        assert alarm.translated_rows()[0]['message'] == 'High temperature'
+        alarm.poll()
+        assert alarm.model.index(0, alarm.model.KEYS.index('message')).data() == 'High temperature'
+        assert alarm.search.placeholderText() == i18n.load_catalog('en')['Mensaje, variable o ID…']
+        assert alarm.priority.prefix() == 'Priority ≥ ' and alarm.filters_button.toolTip() == 'Category and lowest priority'
         alarm.rows = [stored(alarm_id='removed', message='{"es":"Retirada","en":"Removed"}')]
-        assert alarm.translated_rows()[0]['message'] == 'Removed'
+        alarm.populate()
+        assert alarm.model.index(0, alarm.model.KEYS.index('message')).data() == 'Removed'
         trend.poll()
-        assert trend.chart.title() == 'Temperatures'
-        assert trend.axes['y'].titleText() == 'Temperature'
+        assert trend.plot.title == 'Temperatures'
+        assert trend.axes['y'].title == 'Temperature'
         assert trend.curve_visible['t'].text() == 'Tank'
         assert trend.source.itemText(0) == 'Real time'
         assert i18n.tr('Guardar') == 'Guardar'
