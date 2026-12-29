@@ -11,7 +11,7 @@ import math
 
 from . import button_actions, dynamics, structures
 from .drawing import PATH_KINDS, SHAPE_KINDS, validate_drawing
-from .geometry import MAX_COORDINATE, check_size
+from .geometry import DECIMALS, FONT_SIZE, MAX_COORDINATE, check_size
 from .i18n import tr
 from .operation_windows import validate_popup_button, validate_popup_writes, validate_window
 from .operational_config import number
@@ -163,10 +163,10 @@ class DocumentCheck:
         if what in {"trend", "alarm_view"}:
             self._viewer(element)
         size = element.get("font_size", 15)
-        if not isinstance(size, int) or not 8 <= size <= 72:
+        if not isinstance(size, int) or not FONT_SIZE[0] <= size <= FONT_SIZE[1]:
             raise ValueError(tr("font_size debe ser un entero entre 8 y 72"))
         decimals = element.get("decimals", 2)
-        if what in {"text", "input"} and (not isinstance(decimals, int) or not 0 <= decimals <= 10):
+        if what in {"text", "input"} and (not isinstance(decimals, int) or not DECIMALS[0] <= decimals <= DECIMALS[1]):
             raise ValueError(tr("decimals debe estar entre 0 y 10"))
         if what == "faceplate":
             self._instance(element)

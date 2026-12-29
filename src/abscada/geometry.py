@@ -1,4 +1,4 @@
-"""Limits of the position and size of an element. One source for the drawing tools, the
+"""Limits of the numbers of an element: position, size, text. One source for the drawing tools, the
 inspector, the handles and the validation of the project. No Qt."""
 from .i18n import tr
 
@@ -6,6 +6,8 @@ MAX_COORDINATE = 10000           # of a position or a size, in pixels
 SMALLEST = (1, 1)
 # These show controls of their own that do not fit in less.
 SMALLEST_VIEWER = (400, 280)
+FONT_SIZE = (8, 72)              # pixels
+DECIMALS = (0, 10)               # shown in a value
 VIEWERS = {"trend", "alarm_view"}
 
 

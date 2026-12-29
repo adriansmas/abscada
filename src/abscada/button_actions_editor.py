@@ -8,9 +8,11 @@ from .i18n import tr
 from .structures import PRIMITIVES
 from .project_text_editor import ProjectTextField
 
-TITLES = {"set": tr("Escribir valor"), "toggle": tr("Alternar marcha / paro"), "script": tr("Ejecutar script"),
-          "set_language": tr("Cambiar idioma"), "screen": tr("Abrir pantalla"), "popup": tr("Abrir emergente"),
-          "faceplate_popup": tr("Abrir objeto de librería emergente"), "close_popup": tr("Cerrar emergente")}
+TITLES = {"toggle": tr("Alternar marcha / paro"), "set": tr("Escribir valor"), "screen": tr("Abrir pantalla"),
+          "popup": tr("Abrir emergente"), "faceplate_popup": tr("Abrir objeto de librería emergente"),
+          "close_popup": tr("Cerrar emergente"), "script": tr("Ejecutar script"), "set_language": tr("Cambiar idioma"),
+          "momentary": tr("Pulsador momentáneo (1 / 0)"), "press_release": tr("Escribir al pulsar y soltar"),
+          "sequence": tr("Lista de acciones")}
 
 
 def seed(element):

@@ -18,23 +18,13 @@ LAMP = dict(id="lamp", kind="lamp", x=0, y=0, w=40, h=40, tag="$run")
 
 class Panel:
     """The panel as the user handles it, by the name of each property."""
-    NAMES = dict(id="id_field", text="text_field", unit="unit_field", decimals="decimals_field", tag="tag_field", tooltip="tooltip_field",
-                 font_size="font_field", bold="bold_field", text_align="align_field", text_color="text_color_field",
-                 border_color="border_color_field", color="color_field", min="min_field", max="max_field", gauge_style="gauge_style_field",
-                 warning="warning_field", alarm="alarm_field", action="action_field", language="language_target_field", value="value_field",
-                 press_value="press_value_field", release_value="release_value_field", screen="screen_field", script="script_field",
-                 template="popup_template_field", title="popup_title_field", modal="popup_modal", monitor="popup_monitor", mode="popup_mode",
-                 on_top="popup_on_top", target_container="target_container_field", container_screen="container_screen_field")
-    STROKE = dict(stroke_color="color", stroke_width="width", stroke_style="style", arrows="arrows", filled="filled")
-
     def __init__(self, studio):
         self.studio = studio
 
     def widgets(self):
-        studio = self.studio
-        found = {key: getattr(studio, name) for key, name in self.NAMES.items()} | studio.property_fields
-        found |= {key: getattr(studio.drawing_properties, name) for key, name in self.STROKE.items()}
-        return found | {("bindings", key): combo for key, combo in {**studio.binding_fields, **studio.popup_binding_fields}.items()}
+        panel = self.studio.inspector.element
+        found = {name: part.widget for name, part in panel.properties.items() if name != "bindings"}
+        return found | {("bindings", key): combo for key, combo in panel.properties["bindings"].combos.items()}
 
     def visible(self):
         return {key for key, widget in self.widgets().items() if widget.isVisible()}
@@ -183,7 +173,7 @@ def test_every_control_is_checked_here():
 def test_what_each_control_shows(studio, kind):
     place(studio, kind)
     assert Panel(studio).visible() == COMMON | SHOWN[kind]
-    assert studio.inspector_panel.horizontalScrollBar().maximum() == 0
+    assert studio.inspector.horizontalScrollBar().maximum() == 0
 
 
 @pytest.mark.parametrize("kind", SHOWN)
@@ -323,7 +313,7 @@ def test_what_each_action_shows(studio, errors, action):
 def test_each_action_is_edited_saved_and_reopened(studio, errors, action, values, stored):
     panel = button(studio, action, **values)
     element = selected(studio)
-    assert not errors and element["action"] == action
+    assert not errors and element.get("action", "toggle") == action
     assert {key: element.get(key) for key in stored} == stored
     again = reopened(studio)
     shown = Panel(again)
@@ -365,3 +355,83 @@ def test_a_list_of_actions_starts_with_the_one_it_had(studio):
     assert element["actions"] == [dict(action="script", script="two")] and "script" not in element
     panel["action"] = TITLES["close_popup"]
     assert "actions" not in selected(studio)
+
+
+# --- an edit writes what the user has changed, and only that --------------------------------------------
+
+@pytest.mark.parametrize("kind", SHOWN)
+def test_changing_a_property_changes_nothing_else(studio, kind):
+    before = copy.deepcopy(place(studio, kind))
+    Panel(studio)["x"] = 77.0
+    assert selected(studio) == dict(before, x=77)
+
+
+def test_what_is_shown_is_what_is_drawn(studio):
+    """What an element does not say is shown as it is painted, not with the default of another control."""
+    place(studio, "gauge", id="g"); assert Panel(studio)["decimals"] == 1
+    place(studio, "input", id="i"); assert Panel(studio)["decimals"] == 2
+    place(studio, "button", id="b"); assert Panel(studio)["border_color"] == "#9bc9c4"
+    place(studio, "text", id="t", color="#102030"); assert Panel(studio)["text_color"] == "#f8fafc"
+
+
+# What the project keeps of each action, besides the action.
+KEPT = {"toggle": set(), "momentary": set(), "set": {"value"}, "press_release": {"press_value", "release_value"}, "screen": {"screen"},
+        "popup": {"screen"}, "faceplate_popup": {"template", "bindings"}, "close_popup": set(), "script": {"script"},
+        "set_language": {"language"}, "sequence": {"actions"}}
+
+
+@pytest.mark.parametrize("first", KEPT)
+def test_an_action_leaves_nothing_behind_when_it_is_replaced(studio, errors, first):
+    place(studio, "button")
+    panel = Panel(studio)
+    alone = set(selected(studio)) | {"action"}
+    for second in KEPT:
+        for action in (first, second):
+            if panel["action"] != TITLES[action]:
+                panel["action"] = TITLES[action]
+            assert set(selected(studio)) - {"action"} == alone - {"action"} | KEPT[action], (first, second)
+    assert not errors
+
+
+@pytest.mark.parametrize("action,first,then", [
+    ("set", dict(value=0.0), dict(value=False)), ("press_release", dict(press_value=1.0, release_value=0.0), dict(press_value=True, release_value=False))])
+def test_the_variable_can_be_chosen_after_the_action_and_changed(studio, errors, action, first, then):
+    panel = button(studio, action, tag="Level")
+    values = lambda expected: {key: selected(studio)[key] for key in expected}
+    assert not errors and values(first) == first
+    panel["tag"] = "Run"
+    assert not errors and selected(studio)["tag"] == "Run"
+    assert all(type(value) is bool for value in values(then).values())
+    panel["tag"] = "None"
+    assert len(errors) == 1 and selected(studio)["tag"] == "Run"
+
+
+def test_a_value_that_suits_the_new_variable_is_kept(studio):
+    panel = button(studio, "set", tag="Level", value="7")
+    panel["tag"] = "Count"
+    assert selected(studio)["value"] == 7 and isinstance(selected(studio)["value"], int)
+
+
+# --- one definition -----------------------------------------------------------------------------------
+
+def test_the_definition_is_the_only_list_of_properties(studio):
+    from abscada.dynamics import KNOWN_PROPERTIES
+    from abscada.element_properties import definition, properties
+    parts = properties(definition())
+    assert len({part.name for part in parts}) == len(parts)
+    assert {part.inside or part.key for part in parts} <= KNOWN_PROPERTIES
+    assert {part.name for part in parts if part.common} == {part.name for part in studio.inspector.common.properties}
+
+
+def test_several_elements_show_the_properties_they_share(studio):
+    place(studio, "text", id="a", font_size=20); place(studio, "button", id="b", font_size=20); place(studio, "lamp", id="c")
+    common, shown = studio.inspector.common, lambda: {part.name for part in studio.inspector.common.properties if part.widget.isVisible()}
+    studio.render_scene(["a", "b"]); QApplication.processEvents()
+    assert shown() == {"w", "h", "font_size", "text_color", "border_color", "color"} and common["font_size"].value() == 20
+    assert common["border_color"].text() == ""      # each one has its own
+    common["color"].input.setText("nada"); common.apply_now()
+    assert all("color" not in item.element for item in studio.scene.selectedItems())
+    common["color"].input.setText("#123456"); common.apply_now()
+    assert all(item.element["color"] == "#123456" and "border_color" not in item.element for item in studio.scene.selectedItems())
+    studio.render_scene(["a", "c"]); QApplication.processEvents()
+    assert shown() == {"w", "h"}

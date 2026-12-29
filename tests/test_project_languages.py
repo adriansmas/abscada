@@ -133,9 +133,9 @@ def test_studio_preserves_other_translations_and_undo(bilingual, monkeypatch):
         window.editing_language_field.setCurrentText('en')
         window.render_scene(['text'])
         window.show_properties()
-        assert window.text_field.text() == 'Pump'
-        window.text_field.setText('Feed pump')
-        window.apply_fields()
+        assert window.inspector.element["text"].text() == 'Pump'
+        window.inspector.element["text"].setText('Feed pump')
+        window.inspector.element.apply_now()
         assert window.project.screens['main']['elements'][0]['text'] == {'es': 'Bomba', 'en': 'Feed pump'}
         window.undo()
         assert window.project.screens['main']['elements'][0]['text']['en'] == 'Pump'

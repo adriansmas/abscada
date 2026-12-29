@@ -181,10 +181,10 @@ def test_selectors_show_folders_and_keep_the_execution_order(studio):
     assert script_tree.choices(studio.project, ["abrir", "arranque"])[:2] == [("abrir", "Zeta/abrir"), ("arranque", "arranque")]
     studio.navigate("screens")
     studio.render_scene(["go"]); studio.show_properties()
-    assert studio.script_field.currentData() == "arranque"
-    assert [studio.script_field.itemText(i) for i in range(studio.script_field.count())] == ["arranque", "reloj", "Zeta/abrir"]
-    studio.script_field.setCurrentIndex(studio.script_field.findData("abrir"))
-    studio.apply_fields()
+    assert studio.inspector.element["script"].currentData() == "arranque"
+    assert [studio.inspector.element["script"].itemText(i) for i in range(studio.inspector.element["script"].count())] == ["arranque", "reloj", "Zeta/abrir"]
+    studio.inspector.element["script"].setCurrentIndex(studio.inspector.element["script"].findData("abrir"))
+    studio.inspector.element.apply_now()
     assert studio.document()["elements"][0]["script"] == "abrir"
 
 

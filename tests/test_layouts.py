@@ -51,18 +51,18 @@ def test_layout_persistence_editor_and_undo(operational_studio):
     w=operational_studio; configure(w); w.history.reset(w.project)
     item=next(i for i in w.scene.items() if i.element['id']=='content')
     item.setSelected(True)
-    assert w.container_group.isVisible()
-    assert w.container_screen_field.findText('layout')==-1
-    w.container_screen_field.setCurrentText('detail'); w.apply_fields()
+    assert w.inspector.element["container_screen"].isVisible()
+    assert w.inspector.element["container_screen"].findText('layout')==-1
+    w.inspector.element["container_screen"].setCurrentText('detail'); w.inspector.element.apply_now()
     assert w.document()['elements'][1]['screen']=='detail'
     w.undo(); assert w.document()['elements'][1]['screen']=='main'
     w.redo(); w.save_project()
     assert Project.load(w.project.root).screens['layout']==w.document()
     w.document_name='header'; w.render_scene()
     w.scene.items()[0].setSelected(True)
-    assert w.target_container_field.currentData()=='content'
-    w.target_container_field.setCurrentIndex(w.target_container_field.findData('__window__'))
-    w.apply_fields()
+    assert w.inspector.element["target_container"].currentData()=='content'
+    w.inspector.element["target_container"].setCurrentIndex(w.inspector.element["target_container"].findData('__window__'))
+    w.inspector.element.apply_now()
     assert w.document()['elements'][0]['target_container']=='__window__'
 
 
@@ -101,7 +101,7 @@ def test_create_layout_and_add_container_from_palette(operational_studio,monkeyp
     from abscada.screen_tree import is_layout
     assert is_layout(w.document())
     assert w.scene.selectedItems()[0].element['screen']=='main'
-    assert w.container_group.isVisible()
+    assert w.inspector.element["container_screen"].isVisible()
 
 
 def test_embedded_viewers_are_disposed_on_navigation(operational_studio):

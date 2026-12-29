@@ -4,6 +4,7 @@ The geometry helpers have no Qt dependency so they can be validated and tested
 alone; paint_gauge draws with a QPainter supplied by graphics.py.
 """
 import math
+from .geometry import DECIMALS
 from .i18n import tr
 
 STYLES = {"dial": tr("Esfera 240°"), "semi": tr("Semicírculo 180°"), "thermometer": tr("Termómetro")}
@@ -66,7 +67,7 @@ def validate(element):
         raise ValueError(tr("El máximo del indicador debe ser mayor que el mínimo"))
     if "warning" in element and "alarm" in element and element["alarm"] < element["warning"]:
         raise ValueError(tr("El umbral de alarma no puede ser menor que el de aviso"))
-    if not isinstance(element.get("decimals", 1), int) or not 0 <= element.get("decimals", 1) <= 10:
+    if not isinstance(element.get("decimals", 1), int) or not DECIMALS[0] <= element.get("decimals", 1) <= DECIMALS[1]:
         raise ValueError(tr("decimals debe estar entre 0 y 10"))
 
 

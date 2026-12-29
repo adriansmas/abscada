@@ -2,7 +2,7 @@
 import math
 from PySide6.QtCore import Qt, QPointF
 from PySide6.QtGui import QColor, QPainterPath, QPen, QPolygonF
-from .drawing import SHAPE_KINDS
+from .drawing import SHAPE_KINDS, stroke_color, stroke_width
 from .i18n import tr
 
 
@@ -16,8 +16,8 @@ def element_path(element):
 
 def paint_vector(painter, element, rect):
     kind = element["kind"]
-    color = QColor(element.get("stroke_color", "#75879a" if kind == "pipe" else "#334155"))
-    width = element.get("stroke_width",12 if kind == "pipe" else 2)
+    color = QColor(element.get("stroke_color", stroke_color(kind)))
+    width = element.get("stroke_width", stroke_width(kind))
     style = {"solid":Qt.PenStyle.SolidLine,"dash":Qt.PenStyle.DashLine,"dot":Qt.PenStyle.DotLine}[element.get("stroke_style","solid")]
     pen = QPen(color,width,style,Qt.PenCapStyle.RoundCap,Qt.PenJoinStyle.RoundJoin)
     painter.setPen(pen); painter.setBrush(Qt.BrushStyle.NoBrush)

@@ -74,10 +74,10 @@ def test_popup_action_editor_save_and_undo(operational_studio):
     configure(window)
     window.history.reset(window.project)
     window.scene.items()[0].setSelected(True)
-    assert window.action_field.currentData() == 'popup'
-    assert window.popup_modal.isVisible()
-    window.popup_modal.setChecked(True)
-    window.screen_field.setCurrentText('second'); window.apply_fields()
+    assert window.inspector.element["action"].currentData() == 'popup'
+    assert window.inspector.element["modal"].isVisible()
+    window.inspector.element["modal"].setChecked(True)
+    window.inspector.element["screen"].setCurrentText('second'); window.inspector.element.apply_now()
     element = window.project.screens['main']['elements'][0]
     assert element['screen'] == 'second' and element['modal'] is True
     window.undo()
@@ -85,8 +85,8 @@ def test_popup_action_editor_save_and_undo(operational_studio):
     window.redo(); window.save_project()
     assert Project.load(window.project.root).screens['main']['elements'][0]['modal'] is True
     window.scene.items()[0].setSelected(True)
-    window.action_field.setCurrentIndex(window.action_field.findData('close_popup'))
-    window.apply_fields()
+    window.inspector.element["action"].setCurrentIndex(window.inspector.element["action"].findData('close_popup'))
+    window.inspector.element.apply_now()
     element = window.project.screens['main']['elements'][0]
     assert element['action'] == 'close_popup'
     assert 'screen' not in element and 'modal' not in element and 'tag' not in element

@@ -8,7 +8,7 @@ from PySide6.QtGui import QColor, QPainter, QPen, QPixmap, QIcon, QImage, QFont,
 from PySide6.QtWidgets import QGraphicsObject, QGraphicsItem, QGraphicsView, QGraphicsScene, QGraphicsProxyWidget, QLabel, QLineEdit
 
 from .text_lists import display_text
-from .drawing import PATH_KINDS, SHAPE_KINDS, world_points, set_points
+from .drawing import PATH_KINDS, SHAPE_KINDS, stroke_width, world_points, set_points
 from .geometry import minimum_size
 from .vector_graphics import element_path, paint_vector, DrawingInteraction
 from .i18n import tr, tr_existing, using_language
@@ -217,6 +217,15 @@ def painted_texts(e, code, default):
     return dict(e, **changed) if changed else e
 
 
+def text_color(e):
+    """The one of the element or, without it, one that can be read on its background."""
+    return e.get("text_color") or ("#f8fafc" if QColor(e.get("color", "#f1f5f9")).lightness() < 110 else "#273b53")
+
+
+def border_color(e):
+    return e.get("border_color") or ("#9bc9c4" if e["kind"] == "button" else "#ccd7e3")
+
+
 def _paint(painter, e, host, rect):
     """Paint an element whose dynamics are already applied (see ``dynamics.effective``)."""
     from .project_languages import default_language, resolve
@@ -231,9 +240,9 @@ def _paint(painter, e, host, rect):
     sample = None if design else host.samples.get(e.get("tag"))
     value = sample.value if sample else None
     good = sample is None or sample.quality == "good"
-    border = QColor(e.get("border_color", "#ccd7e3"))
+    border = QColor(border_color(e))
     background = QColor(e.get("color", "#f1f5f9"))
-    foreground = QColor(e.get("text_color", "#f8fafc" if background.lightness() < 110 else "#273b53"))
+    foreground = QColor(text_color(e))
     painter.setPen(QPen(border, 1))
     painter.setBrush(background)
     font = QFont(host.font())
@@ -348,7 +357,7 @@ def _paint(painter, e, host, rect):
         return
     if kind == "button":
         painter.setBrush(QColor(e.get("color", "#e6f3f1")))
-        painter.setPen(QPen(QColor(e.get("border_color", "#9bc9c4")), 1))
+        painter.setPen(QPen(border, 1))
         painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 6, 6)
     elif kind == "input":
         painter.setBrush(QColor(e.get("color", "#ffffff")))
@@ -637,7 +646,7 @@ class ElementItem(QGraphicsObject):
         return super().sceneEvent(event)
 
     def boundingRect(self):
-        pad = max(8, self.element.get("stroke_width",12 if self.element["kind"] == "pipe" else 2)*2)
+        pad = max(8, self.element.get("stroke_width", stroke_width(self.element["kind"]))*2)
         w, h = self.element["w"], self.element["h"]
         dynamics = {} if self.host.design_mode else self.element.get("dynamics", {})
         if {"rotation", "spin"} & set(dynamics):
@@ -654,7 +663,7 @@ class ElementItem(QGraphicsObject):
 
     def shape(self):
         if self.element["kind"] in PATH_KINDS:
-            stroker = QPainterPathStroker(); stroker.setWidth(max(12,self.element.get("stroke_width",12 if self.element["kind"]=="pipe" else 2)))
+            stroker = QPainterPathStroker(); stroker.setWidth(max(12,self.element.get("stroke_width", stroke_width(self.element["kind"]))))
             path = stroker.createStroke(element_path(self.element))
             if self.isSelected():
                 for x,y in self.element["points"]:
@@ -867,10 +876,7 @@ class ElementItem(QGraphicsObject):
                 QTimer.singleShot(0, lambda: host.open_faceplate_template(template))
             elif self.element["kind"] in {"trend", "alarm_view"}:
                 QTimer.singleShot(0, self.host.configure_viewer)
-            elif self.element["kind"] in PATH_KINDS | SHAPE_KINDS:
-                self.host.drawing_properties.width.setFocus()
             else:
-                self.host.text_field.setFocus()
-                self.host.text_field.selectAll()
+                self.host.inspector.element.focus_main(self.element)
         else:
             super().mouseDoubleClickEvent(event)
