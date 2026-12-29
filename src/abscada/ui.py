@@ -469,7 +469,7 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         self.snap_action = QCheckBox(tr("Ajustar a cuadrícula"))
         self.snap_action.setChecked(True); self.snap_action.setToolTip(tr("Ajustar a cuadrícula"))
         tools.addWidget(self.snap_action)
-        self.zoom_field = QComboBox(); self.zoom_field.setMinimumWidth(112); self.zoom_field.addItems([tr("Encajar"),"50%","75%","100%","150%","200%"])
+        self.zoom_field = QComboBox(); self.zoom_field.setMinimumWidth(126); self.zoom_field.addItems([tr("Encajar"),"50%","75%","100%","150%","200%"])
         def zoom():
             if self.zoom_field.currentIndex()==0:
                 self.view.fit_canvas()
@@ -545,6 +545,7 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
             self.view.addAction(action)
         self.first_steps = FirstSteps(self)
         center_layout.addWidget(self.first_steps)
+        self.view.setMinimumHeight(100)
         center_layout.addWidget(self.view, 1)
         splitter.addWidget(center)
         self.inspector = Inspector(self)
@@ -736,7 +737,8 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         self.refresh_layers()
         self.snap_action.blockSignals(True); self.snap_action.setChecked(document.get("snap_to_grid",True)); self.snap_action.blockSignals(False)
         startup = self.document_kind == "screens" and self.document_name == self.project.manifest["startup_screen"]
-        self.document_label.setText(self.document_name + (tr("  ▶ pantalla de inicio") if startup else ""))
+        self.document_label.setText(tr("{name}  ▶ inicio", name=self.document_name) if startup else self.document_name)
+        self.document_label.setToolTip(tr("▶ Pantalla de inicio del runtime") if startup else "")
         if self.view.auto_fit:
             self.view.fit_canvas()
         self.show_properties()

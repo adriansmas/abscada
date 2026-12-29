@@ -14,20 +14,30 @@ def discard(widget):
 
 
 class Scrolling(QScrollArea):
-    """A long part of a dialog: whole if the screen has room and with a scroll bar if not. The
-    buttons of the dialog stay out of it, always at hand."""
+    """A long part of a dialog or a panel: whole if there is room and with a scroll bar if not. The
+    buttons of a dialog stay out of it, always at hand. ``least``: its smallest height."""
 
-    def __init__(self, content):
+    def __init__(self, content, least=120):
         super().__init__()
+        self.least = least
         self.setWidgetResizable(True)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setWidget(content)
+        content.setAutoFillBackground(False)      # that of the dialog or the panel
 
     def minimumSizeHint(self):
-        return QSize(self.widget().minimumSizeHint().width() + self.verticalScrollBar().sizeHint().width(), 120)
+        return QSize(self.widget().minimumSizeHint().width() + self.verticalScrollBar().sizeHint().width(), self.least)
 
     def sizeHint(self):
-        return self.widget().sizeHint().expandedTo(self.minimumSizeHint())
+        hint = self.widget().sizeHint()
+        if self.isVisible() and self.widget().hasHeightForWidth():     # its texts take more lines in less width
+            hint.setHeight(self.widget().heightForWidth(self.viewport().width()))
+        return hint.expandedTo(self.minimumSizeHint())
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if event.size().width() != event.oldSize().width():
+            self.updateGeometry()
 
 
 class EditorDialog(QDialog):

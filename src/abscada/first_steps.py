@@ -3,8 +3,9 @@
 Shown when a project is opened with nothing in it. It stays, marking what is done, while the
 user goes through the steps; closing it, finishing them or opening another project removes it.
 """
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QToolButton, QVBoxLayout
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QToolButton, QVBoxLayout, QWidget
 
+from .dialogs import Scrolling
 from .first_users import ask_first_users
 from .i18n import tr
 from .security import UserStore, users_path
@@ -25,7 +26,9 @@ class FirstSteps(QFrame):
         layout.setContentsMargins(12, 8, 12, 10)
         layout.setSpacing(4)
         head = QHBoxLayout()
-        head.addWidget(QLabel(tr("<b>Primeros pasos</b> · en el orden que quieras")), 1)
+        title = QLabel(tr("<b>Primeros pasos</b> · en el orden que quieras"))
+        title.setWordWrap(True)
+        head.addWidget(title, 1)
         close = QToolButton()
         close.setText("✕")
         close.setToolTip(tr("Cerrar esta guía"))
@@ -45,6 +48,12 @@ class FirstSteps(QFrame):
         # Not one of the steps: the guide ends without it.
         self.option = (lambda p: p.security["enabled"], tr("Opcional: decidir quién puede mandar. Sin usuarios, puede cualquiera que abra el Runtime"),
                        tr("Crear usuarios…"), self.create_users)
+        content = QWidget()
+        lines = QVBoxLayout(content)
+        lines.setContentsMargins(0, 0, 0, 0); lines.setSpacing(4)
+        self.steps_area = Scrolling(content, 80)
+        self.steps_area.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
+        layout.addWidget(self.steps_area)
         self.rows = []
         for done, text, title, callback in [*self.steps, self.option]:
             row = QHBoxLayout()
@@ -55,7 +64,7 @@ class FirstSteps(QFrame):
             mark = QLabel()
             mark.setFixedWidth(20)
             row.addWidget(mark); row.addWidget(label, 1); row.addWidget(button)
-            layout.addLayout(row)
+            lines.addLayout(row)
             self.rows.append((mark, button))
         self.start()
 

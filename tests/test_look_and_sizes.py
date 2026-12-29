@@ -99,6 +99,18 @@ def test_a_long_reason_does_not_push_the_buttons_out(studio):
     draft.reason = ""
 
 
+def test_the_first_steps_are_whole_or_scroll(studio, tmp_path):
+    empty = Project(tmp_path / "n", dict(schema_version=1, name="N", startup_screen="main"), {}, [], [],
+                    {"main": dict(width=800, height=600, elements=[])}, {}, manifest_file="n.abscada")
+    empty.save(); studio.dirty = False
+    studio.open_project(str(empty.manifest_path))
+    for wanted in (SMALL, SMALLEST):
+        size(studio, wanted); QApplication.processEvents()
+        assert studio.first_steps.isVisible() and studio.view.height() >= 100
+        for label in studio.first_steps.findChildren(QLabel):
+            assert not label.wordWrap() or label.height() >= label.heightForWidth(label.width()), label.text()
+
+
 def test_a_narrow_list_scrolls_instead_of_hiding_a_column(studio):
     studio.navigate("variables"); size(studio, SMALLEST)
     assert studio.table.columnWidth(0) >= 190 and studio.table.horizontalScrollBar().maximum() > 0
