@@ -763,7 +763,7 @@ class Importer:
                 field_of, wanted, base = None, None, before
                 if is_field:
                     if root not in roots:
-                        row.issues.append(Issue(ERROR, "name", tr("No existe la variable «{name}»: añade antes una fila con su nombre y su tipo de datos", name=root)))
+                        row.issues.append(Issue(ERROR, "name", tr("No existe la variable «{name}»: añade una fila con su nombre y su tipo de datos", name=root)))
                         continue
                     wanted = kind and structures.path_kind(types, {root: kind}, row.path)
                     if wanted not in PRIMITIVES:

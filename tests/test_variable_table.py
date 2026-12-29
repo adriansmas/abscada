@@ -138,7 +138,7 @@ def test_a_table_without_titles_is_guessed_only_where_it_is_sure(project):
     ("A\tfloat\t\t\t%DB1.DBD0", "connection", "falta la conexión"), ("A\tfloat\t\tplc\t%DB1.DBQ0", "address", "inválida"),
     ("A\tfloat\t\tplc\t%DB1.DBW0", "address", "incompatible"), ("A\tstring\t\tplc\t%DB1.DBW0", "connection", "no soportado"),
     ("A\tint\t\tmeter\t70000", "address", "fuera de rango"), ("A\tint\t\tmeter\t4x1", "address", "entero"),
-    ("B.x\tfloat\t\t\t", "name", "añade antes una fila")])
+    ("B.x\tfloat\t\t\t", "name", "añade una fila")])
 def test_each_error_is_on_its_cell(project, line, column, words):
     _, plan = paste(project, "Nombre\tTipo\tValor inicial\tConexión\tDirección\n" + line + "\n")
     found = issues(plan, 0)
