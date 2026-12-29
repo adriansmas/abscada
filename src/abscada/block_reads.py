@@ -14,8 +14,10 @@ on finding out (halves, retries and attempts to join pieces back). Pieces left o
 pass deliver their last value as uncertain: they were not read, and nobody refused them.
 
 A general fault (``DoubtfulError``) may also mean a missing address in some devices. The same
-search decides: if some piece can be read, the address is to blame; if every piece fails, the
-device is, the group is left as it was, and the search is not repeated for 5, 10... 60 s.
+search decides: if some piece can be read, the address is to blame; if every piece down to the
+last variable fails, the device is. A search that does not fit in a pass goes on 5 s later where
+it was; meanwhile, and between searches (5, 10... 60 s), the group is asked for once per pass as it
+was before, so a device that recovers is noticed at once.
 """
 from __future__ import annotations
 
@@ -142,6 +144,7 @@ class _Group:
         # many doubtful ones, and when the next search is allowed.
         self.evidence, self.doubts = False, 0
         self.search_at, self.search_wait = 0.0, 0
+        self.unfinished = None   # (pending, refused) of a search that nothing has answered yet
 
     def _read(self, part, result):
         """Read one run of cells into ``result``; the device's refusal, or None."""
@@ -188,14 +191,18 @@ class _Group:
         try:
             result = {}
             self._read_parts(result, budget)
-            self._retry_refused()
+            if self.unfinished and self.doubts and not self.evidence:
+                self.pending, self.refused = self.unfinished
+            else:
+                self._retry_refused()
+            self.unfinished = None
             self._read_pending(result, budget)
             if self.doubts and not self.evidence:
-                self.search_wait = min(RETRY_MAX, self.search_wait * 2) or RETRY_FIRST
-                self.search_at = self.reader.clock() + self.search_wait
                 raise DeviceError(self.fault)
         except DeviceError as exc:
             # The device is busy, faulty, silent or lacks the function: no address is to blame.
+            if self.doubts and not self.evidence:
+                self._pause_search()
             self.parts, self.pending, self.refused, self.cuts = known
             raise GroupError(self.indices, str(exc)) from None
         if self.doubts == 0:
@@ -209,6 +216,16 @@ class _Group:
                     self._postpone(index, result)
         self.previous = result
         return result
+
+    def _pause_search(self):
+        """The pass ends and nothing has been read: nobody knows yet whom to blame."""
+        if self.unfinished:   # interrupted before going on with it
+            wait = RETRY_FIRST
+        elif self.pending:
+            self.unfinished, wait = (self.pending, self.refused), RETRY_FIRST
+        else:   # every variable was tried by itself: it is the device
+            wait = self.search_wait = min(RETRY_MAX, self.search_wait * 2) or RETRY_FIRST
+        self.search_at = self.reader.clock() + wait
 
     def _read_parts(self, result, budget):
         now, position = self.reader.clock(), 0
