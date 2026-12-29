@@ -124,6 +124,87 @@ def test_a_damaged_journal_stops_the_opening(interrupted, damage):
         Project.load(root)
 
 
+def test_a_journal_whose_content_was_altered_is_not_obeyed(interrupted):
+    """Well formed and with every copy in place, but it is not what the save wrote."""
+    root, _, _ = interrupted
+    path = stage(root) / "commit.json"
+    written = json.loads(path.read_text(encoding="utf-8"))
+    change = next(item for item in written["changes"] if item["before"] and item["after"])
+    # Taken literally it would leave the previous content of that document among the new ones.
+    change["after"] = change["before"]
+    (stage(root) / "new" / change["document"]).write_bytes((stage(root) / "old" / change["document"]).read_bytes())
+    path.write_text(json.dumps(written, ensure_ascii=False), encoding="utf-8")
+    present = contents(root)
+    with pytest.raises(ValueError, match="su diario commit.json"):
+        Project.load(root)
+    assert contents(root) == present
+
+
+def test_the_folder_of_a_new_project_is_also_on_the_disk(tmp_path, monkeypatch):
+    synced, original = [], project_storage.sync_directory
+    monkeypatch.setattr(project_storage, "sync_directory", lambda path: (synced.append(Path(path)), original(path)))
+    project(tmp_path / "plantas" / "norte").save()
+    assert {tmp_path, tmp_path / "plantas", tmp_path / "plantas" / "norte"} <= set(synced)
+
+
+class Disk:
+    """Folders with names created, renamed or deleted that a power cut could still undo: those
+    whose folder has not been synchronized since."""
+
+    def __init__(self, monkeypatch, root):
+        self.root, self.pending, self.events = root, set(), []
+        for name in ("replace", "remove", "write_synced", "sync_directory"):
+            monkeypatch.setattr(project_storage, name, self.watched(name, getattr(project_storage, name)))
+        mkdir = os.mkdir
+        monkeypatch.setattr(os, "mkdir", lambda path, *args, **options: (mkdir(path, *args, **options), self.pending.add(Path(path).parent)))
+
+    def watched(self, name, original):
+        def call(*args):
+            path = Path(args[-1] if name == "replace" else args[0])
+            if name == "sync_directory":
+                original(*args)
+                self.pending.discard(path)
+                return
+            inside = path.relative_to(self.root).parts
+            kind = "stage" if inside[0].startswith(".abscada-save-") else "document"
+            if kind == "document" or path.name in ("commit.json", "rollback.json"):
+                self.events.append((name, kind if kind == "document" else path.name, frozenset(self.pending)))
+            original(*args)
+            self.pending.update({Path(args[0]).parent, path.parent})
+        return call
+
+    def before(self, action, what):
+        return next(pending for name, target, pending in self.events if (name, target) == (action, what))
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["save", "undo"])
+def test_each_step_is_on_the_disk_before_the_next_one_relies_on_it(root, monkeypatch, fails):
+    disk = Disk(monkeypatch, root)
+    p = Project.load(root)
+    change(p)
+    if fails:
+        watched = project_storage.replace
+
+        def in_use(source, target):
+            if Path(target).name == "variables.json" and "new" in Path(source).parts:
+                raise OSError("in use")
+            watched(source, target)
+        monkeypatch.setattr(project_storage, "replace", in_use)
+        with pytest.raises(OSError):
+            p.save()
+    else:
+        p.save()
+    assert disk.before("replace", "commit.json") == frozenset()         # every copy, before the journal that names them
+    first = next(pending for name, target, pending in disk.events if target == "document")
+    assert first == frozenset()                                         # the journal, before the first document
+    if fails:
+        undone = [pending for name, target, pending in disk.events if name == "replace" and target == "document"]
+        assert len(undone) > 1
+    # Every document, before the journal that could finish them goes. Its own copies no longer matter.
+    left = disk.before("remove", "rollback.json" if fails else "commit.json")
+    assert [path for path in left if ".abscada-save-" not in str(path.relative_to(root))] == []
+
+
 def test_a_journal_only_reaches_documents_of_the_project(root, tmp_path):
     (tmp_path / "ajeno.json").write_text("mio", encoding="utf-8")
     for name in ("../ajeno.json", "users.json", "screens/../../ajeno.json", "runtime/x.json"):

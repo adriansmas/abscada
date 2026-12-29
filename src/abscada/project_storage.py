@@ -169,7 +169,10 @@ def save_project(project):
     root = Path(project.root).resolve()
     known = project.disk.revision if project.disk and project.disk.revision.root == root else None
     try:
+        created = [folder for folder in (root, *root.parents) if not folder.exists()]
         root.mkdir(parents=True, exist_ok=True)
+        for folder in created:
+            sync_directory(folder.parent)
         with _writing(root):
             _finish(root)
             entries = on_disk(root, project.manifest_file)
