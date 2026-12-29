@@ -171,6 +171,26 @@ def test_assessment_says_what_to_look_at():
     assert [duration(s) for s in (0.25, 12.4, 600, 9000, 200_000)] == ["250 ms", "12 s", "10 min", "2 h 30 min", "2 días 7 h"]
 
 
+def test_the_state_of_the_own_opcua_server_is_seen(station, monkeypatch):
+    from types import SimpleNamespace
+    device, window, tick = station
+    window.start(); window.timer.stop()
+    window.open_communications("connections")
+    diagnosis = window.communications
+    assert diagnosis.server.isHidden()                # this project has none
+    server = SimpleNamespace(error="", restarts=0, config=dict(port=4841))
+    monkeypatch.setattr(window.runtime, "opcua", server)
+    diagnosis.refresh()
+    assert "funciona en el puerto 4841" in diagnosis.server.text() and "vuelto" not in diagnosis.server.text()
+    server.error = "Servidor OPC UA parado; se reintenta solo: cable"
+    tick(); diagnosis.refresh()
+    assert diagnosis.server.text() == server.error == window.conditions_label.text() and "c0392b" in diagnosis.server.styleSheet()
+    server.error, server.restarts = "", 1
+    tick(); diagnosis.refresh()
+    assert "1 vez" in diagnosis.server.text() and window.conditions_label.isHidden()
+    monkeypatch.undo()
+
+
 def test_diagnosis_speaks_the_language_of_the_station(station):
     device, window, _ = station
     window.project.manifest["languages"] = ["es", "en"]

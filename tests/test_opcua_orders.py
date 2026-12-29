@@ -3,11 +3,13 @@
 Real sessions of asyncua's own client against the server of the runtime. The device is a double
 whose answers the test controls."""
 import asyncio
+import os
 import threading
 import pytest
 
 pytest.importorskip("asyncua")
 from asyncua import Client, ua
+from abscada import opcua_server
 from abscada.opcua_server import default_server
 from abscada.protocol_definition import ValueRangeError
 from abscada.runtime import Runtime
@@ -363,11 +365,11 @@ def test_value_never_read_and_value_beyond_int64(plant):
 def test_runtime_goes_on_when_the_server_breaks_down(plant, monkeypatch, caplog):
     runtime, server = plant.runtime, plant.runtime.opcua
 
+    monkeypatch.setattr(opcua_server, "RETRY_FIRST", 60)
     async def broken(self):
         raise RuntimeError("avería simulada")
     monkeypatch.setattr("abscada.opcua_service.Publisher.publish_changes", broken)
-    server.thread.join(10)
-    assert not server.thread.is_alive() and "avería simulada" in server.error
+    wait_for(lambda: "avería simulada" in server.error)
     assert any("OPC UA server stopped" in record.message for record in caplog.records)
     archive = ArchiveReader(database_path(plant.project))
     wait_for(lambda: archive.query("SELECT 1 FROM audit WHERE action='opcua_server_failed' AND detail LIKE '%avería%'"))
@@ -387,6 +389,65 @@ def test_runtime_goes_on_when_the_server_breaks_down(plant, monkeypatch, caplog)
         assert again.opcua.thread.is_alive() and not again.opcua.error
     finally:
         again.stop()
+
+
+def test_a_server_that_breaks_down_starts_again_alone(plant, monkeypatch):
+    """The port is taken by another program while it is down, so the first attempts fail too."""
+    import socket
+    from abscada.opcua_service import Publisher
+    server, port = plant.runtime.opcua, plant.project.opcua_server["port"]
+    monkeypatch.setattr(opcua_server, "RETRY_FIRST", 0.05)
+    monkeypatch.setattr(opcua_server, "RETRY_MAX", 0.2)
+    works, publish, main, attempts = threading.Event(), Publisher.publish_changes, server._main, []
+    works.set()
+
+    async def publish_changes(self):
+        if not works.is_set():
+            raise RuntimeError("avería simulada")
+        await publish(self)
+
+    async def counted():
+        attempts.append(1)
+        await main()
+    monkeypatch.setattr(Publisher, "publish_changes", publish_changes)
+    monkeypatch.setattr(server, "_main", counted)
+    archive = ArchiveReader(database_path(plant.project))
+
+    async def value():
+        async with plant.client() as client:
+            return await plant.node(client, "Setpoint").read_value()
+    assert asyncio.run(value()) == 10 and server.restarts == 0
+    works.clear()
+    wait_for(lambda: len(attempts) >= 3, 20)        # one after another, never giving up
+    assert "avería simulada" in server.error and server.thread.is_alive()
+    with socket.socket() as other:
+        if os.name != "nt":   # there it means sharing the port
+            other.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        other.bind(("0.0.0.0", port)); other.listen()
+        works.set()
+        count = len(attempts)
+        wait_for(lambda: len(attempts) >= count + 2 and "avería" not in server.error, 20)
+        assert server.error and server.restarts == 0
+    wait_for(lambda: not server.error, 20)
+    assert server.restarts == 1 and asyncio.run(value()) == 10
+    def lines(action):
+        return archive.query("SELECT detail FROM audit WHERE action=? ORDER BY id", (action,))
+    wait_for(lambda: len(lines("opcua_server_start")) == 2)
+    # One line per reason and not one per attempt.
+    assert len(lines("opcua_server_failed")) == 2 and "avería" in lines("opcua_server_failed")[0]["detail"]
+
+
+def test_stopping_does_not_wait_for_the_next_attempt_of_the_server(plant, monkeypatch):
+    from abscada.opcua_service import Publisher
+    monkeypatch.setattr(opcua_server, "RETRY_FIRST", 60)
+
+    async def broken(self):
+        raise RuntimeError("avería simulada")
+    monkeypatch.setattr(Publisher, "publish_changes", broken)
+    server = plant.runtime.opcua
+    wait_for(lambda: server.error)
+    plant.runtime.stop()
+    assert not server.thread.is_alive() and plant.runtime.opcua is None
 
 
 def test_server_certificate_about_to_expire_is_audited(plant, monkeypatch):
