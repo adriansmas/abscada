@@ -141,10 +141,10 @@ def popup_title(project, template, bindings, title="", *, language=None):
 
 def settings_key(project, key):
     """Stable QSettings key per project folder and window."""
-    project_id = hashlib.sha1(str(project.root).encode("utf-8")).hexdigest()[:12]
+    project_id = hashlib.sha1(str(project.root).encode("utf-8"), usedforsecurity=False).hexdigest()[:12]
     if isinstance(key, tuple):
         _, template, bindings = key
-        digest = hashlib.sha1(repr(bindings).encode("utf-8")).hexdigest()[:12]
+        digest = hashlib.sha1(repr(bindings).encode("utf-8"), usedforsecurity=False).hexdigest()[:12]
         name = f"faceplate_{template}_{digest}"
     else:
         name = str(key)

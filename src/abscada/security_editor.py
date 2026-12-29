@@ -250,7 +250,7 @@ def edit_opcua_server(studio):
         policies.addItem(item)
     anonymous = QCheckBox(tr("Permitir lectura anónima (nunca escritura)")); anonymous.setChecked(config["allow_anonymous"])
     form.addRow(enabled); form.addRow(tr("Puerto TCP"), port); form.addRow(tr("Políticas"), policies); form.addRow(anonymous)
-    help_text = QLabel(tr("Endpoint: {replace}. Los clientes inician sesión con cuentas de abSCADA cuyo rol tenga «Acceso por OPC UA»; para escribir también necesitan «Mandos y consignas». El certificado de cada cliente debe aceptarse en Certificados.", replace=endpoint(config).replace('0.0.0.0', '<IP de este equipo>')))
+    help_text = QLabel(tr("Endpoint: {replace}. Los clientes inician sesión con cuentas de abSCADA cuyo rol tenga «Acceso por OPC UA»; para escribir también necesitan «Mandos y consignas». El certificado de cada cliente debe aceptarse en Certificados.", replace=endpoint(config).replace('0.0.0.0', '<IP de este equipo>')))  # nosec B104  # text of the screen
     help_text.setWordWrap(True); layout.addWidget(help_text)
     certificates = QPushButton(tr("Certificados…")); certificates.clicked.connect(lambda: certificates_dialog(studio))
     layout.addWidget(certificates)

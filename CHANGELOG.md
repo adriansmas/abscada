@@ -5,6 +5,14 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). C
 ## [Sin publicar]
 
 ### Añadido
+- **Importar y exportar variables en tabla:** en Variables se pega una tabla de Excel o LibreOffice, o se abre un CSV, y antes de importar se ven los errores en su celda, se corrige por lotes y se numeran direcciones consecutivas. Entra todo o nada, y se deshace en un paso. La exportación (CSV o portapapeles) se vuelve a importar igual. Véase [STUDIO.md](docs/STUDIO.md).
+- **Un solo selector de variables** en toda la aplicación, con búsqueda, filtros y autocompletado. En tendencias y registros se añaden varias a la vez y cada curva dice en qué registro se guarda.
+- **Señales sin dato válido y diagnóstico de comunicaciones** desde la barra de estado o con F9: cada variable con su causa, y cada conexión con sus tiempos y una recomendación. Una conexión establecida que no da ningún dato válido ya no aparece como normal.
+- **Peticiones previstas por ciclo** en Conexiones, con el motivo por el que se parten.
+- **Límites de un indicador ligados a una alarma:** la banda sigue al umbral. Al borrar o cambiar la alarma, Studio lleva al indicador afectado.
+- **Certificados OPC UA propios:** caducidad, aviso y renovación desde Studio.
+- **Los errores llevan a su sitio:** al guardar, abrir el runtime o revisar el proyecto se abre el elemento, variable, conexión o línea de script que hay que corregir.
+- La categoría de una alarma se crea desde su propio formulario, que dice lo que falta. Los proyectos nuevos traen la categoría «General».
 - **Arrays en tipos y variables:** un campo o una variable puede ser `float[8]`, `Motor[4]` o `float[2][3]` (hasta 1000 elementos). Cada elemento es una variable (`Motores[2].marcha`) con su valor inicial, acceso y enlace propios. Véase [PROJECT_FORMAT.md](docs/PROJECT_FORMAT.md#tipos-y-variables).
 - **Parámetros de tipo estructura en objetos de librería:** un parámetro puede ser un tipo de datos o un array y se enlaza de una vez con una variable entera o una parte (`Bomba1`, `Bombas[2]`) en lugar de campo a campo. Basta con que tenga los mismos campos y tipos, así que un tipo del proyecto sirve para el tipo idéntico de una librería.
 - **Objetos de librería anidados:** un objeto puede contener otros objetos y reenviarles sus parámetros (`$motor`, `$motor.marcha`), hasta 8 niveles y sin ciclos.
@@ -27,13 +35,40 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). C
 - **Renombrar scripts** desde Studio actualiza botones, listas de acciones, eventos de inicio, aperturas de pantalla y tareas, y avisa de los scripts que mencionan el nombre como texto. Eliminar un script en uso indica dónde se usa.
 
 ### Cambiado
+- **Alarmas, histórico y órdenes rehechos.** Las alarmas se evalúan con cada lectura, en su orden y con reloj monotónico, así que un disco lento no las retrasa ni las hace desaparecer. El histórico va aparte: guardar 10.000 variables cada segundo ya no se salta ciclos. Si algo se pierde, se avisa y se cuenta.
+- **Órdenes:** solo se admiten con la conexión establecida y si el equipo ha respondido con esa variable; nunca se envían tras una reconexión. Un valor no válido (por ejemplo, un REAL sin inicializar) sí se puede corregir. La auditoría dice quién dio cada orden y su resultado.
+- **Guardar es una transacción:** si el equipo se apaga a medias, al abrir está la versión anterior o la nueva, nunca una mezcla. Los cambios hechos fuera de Studio se detectan antes de sobrescribirlos.
+- **Versiones de Git:** contienen exactamente lo guardado. Las automáticas no ejecutan hooks, no se firman y no aplican filtros ni Git LFS; véase [STUDIO.md](docs/STUDIO.md).
+- **Studio no pierde lo que está a medio escribir:** guardar, cerrar o abrir el runtime confirma antes el texto pendiente. El forzado, en cambio, solo escribe con Intro. Deshacer guarda cambios y no copias completas.
+- **Panel de propiedades nuevo:** cambiar una propiedad ya no modifica las demás, y se ven los valores que se dibujan.
+- **Alarmas y eventos:** periodo que avanza solo o fechas fijas; la vista de eventos muestra hora del evento, operador, comentario y entrada; los botones dicen cuántas alarmas se reconocen y se avisa al pasar de 2000 filas.
+- **Tendencias:** dibujan todos los cambios, no solo los de cada refresco; el tiempo sin registro se ve como hueco, también en el CSV, y los ejes se leen en visores pequeños. Studio dibuja el control tal como se verá.
+- **Lecturas agrupadas en todos los protocolos.** Si el equipo rechaza un bloque, se averigua qué dirección falla y las demás se siguen leyendo.
+- Los enlaces incompletos o ambiguos se rechazan al abrir el proyecto, con el motivo.
+- Los enteros se limitan a 64 bits y los textos a 65.536 caracteres.
 - **Pantalla completa en el runtime:** la pantalla se escala de borde a borde, sin margen ni barras de desplazamiento; si el monitor tiene otra proporción, el hueco sobrante es oscuro en lugar de blanco. En pantalla completa se oculta la barra de estado (salvo con usuarios activados) y sus mensajes aparecen superpuestos.
 - **Lecturas S7 agrupadas:** cada ciclo lee en una sola petición los bytes contiguos de un DB en lugar de una petición por variable; los bits de un mismo byte se leen una vez. El tamaño de bloque se ajusta al PDU negociado. Calidad, errores, reconexión y escrituras se comportan igual que antes.
 - **Ejemplos y documentación simplificados:** quedan cuatro ejemplos en la pantalla de inicio (central hidroeléctrica, cervecería, banco Beckhoff y laboratorio); se retiran `plant`, `s7` y `library_author`. Las guías se reorganizan sin repeticiones y las capturas se reducen a seis, generadas con `tools/capture_docs.py`.
 
 ### Corregido
+- **Modbus RTU y serie/TCP en bruto: una respuesta atrasada podía tomarse por la de otra variable** y dejar todos los valores cambiados con calidad buena. Ahora un valor solo se entrega si no puede ser de una petición anterior, también tras reconectar.
+- El servidor OPC UA mostraba el valor pedido aunque el equipo no lo hubiera aceptado; ahora muestra siempre el leído y la orden responde con su resultado.
+- Un valor imposible de guardar o de publicar solo afecta a su variable: ya no detiene el registro ni a los clientes OPC UA.
+- El runtime arranca y sigue registrando con una base de datos dañada: la aparta sin borrarla y avisa.
+- Un salto de la hora del equipo ya no borra históricos ni alarmas, y una alarma nunca termina antes de empezar.
+- Un pulsador mantenido se libera al cerrar una ventana o caducar la sesión, y un clic ya no se pierde si la pantalla se refresca en ese momento.
+- Las pantallas ya no se frenan con mucha comunicación.
+- Dos cambios simultáneos de cuentas o contraseñas ya no se pisan.
 - `tools/validate_library.py` rechazaba las listas de acciones (`actions`) y otras propiedades válidas: ahora usa la misma lista de propiedades que el Studio.
 - `validate_library.py` y «Revisar el proyecto» marcaban como propiedad desconocida las alternativas (`variants`) de un botón «Abrir objeto en ventana».
+
+### Seguridad
+- Guardar un proyecto recibido de terceros ejecutaba los programas que nombrara su carpeta `.git` (hooks, filtros, firmas). Ya no se obedece esa configuración, y Git y los simuladores no se buscan en la carpeta actual.
+- Desactivar o borrar una cuenta, o cambiar su contraseña o su rol, afecta al momento a las sesiones abiertas, también por OPC UA.
+- La auditoría tiene un tamaño máximo y recorta los textos: antes, unos pocos inicios de sesión fallidos podían llenar el disco. Las órdenes de los scripts no desplazan a las de las personas.
+- Los repositorios creados con versiones anteriores ignoran ahora `secrets.json` y la clave privada OPC UA.
+- Las imágenes SVG que se multiplican al dibujarse y los números desmesurados se rechazan en lugar de colgar Studio.
+- Análisis estático del código en cada cambio (CI).
 
 ## [0.5.0b5] - 2026-10-08
 

@@ -18,7 +18,7 @@ python -m venv .venv
 
 En macOS o Linux, usa `.venv/bin/python`. Linux necesita las bibliotecas de sistema de Qt. Solo está verificado en Windows; CI prueba Windows y Linux.
 
-Para Windows hay también un ejecutable en [Releases](https://github.com/adriansmas/abscada/releases): se descomprime y se ejecuta `abscada.exe` ([guía de la beta](docs/BETA.md)).
+Para Windows hay también un ejecutable en [Releases](https://github.com/adriansmas/abscada/releases): se descomprime y se ejecuta `abscada.exe` ([guía para instalarlo y probarlo](docs/PRUEBAS.md)).
 
 ## Probar un ejemplo
 
@@ -59,6 +59,6 @@ Runtime trabaja sobre una copia del proyecto: lo que guardes en Studio se aplica
 
 ## Límites
 
-abSCADA está en beta: no se ha validado con PLC físicos ni bajo carga sostenida. Los scripts son código de confianza; su proceso separado no es una sandbox. abSCADA no sustituye las protecciones ni las funciones de seguridad del PLC.
+abSCADA se ha probado con simuladores, no con PLC ni equipos serie físicos, ni en marcha continua durante días. Antes de usarlo en una planta, ensáyalo con tus equipos. Los scripts son código de confianza; su proceso separado no es una sandbox. abSCADA no sustituye las protecciones ni las funciones de seguridad del PLC.
 
 Código propio bajo [GPL-3.0-or-later](LICENSE). La licencia del motor no determina la de los proyectos de usuario.

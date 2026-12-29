@@ -145,7 +145,7 @@ def execute(request, stdin, stdout, known=None):
     ctx = Context(request, channel, output)
     try:
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
-            exec(compile(request['source'], request['filename'], 'exec'), {'ctx': ctx, '__name__': '__scada_script__'})
+            exec(compile(request['source'], request['filename'], 'exec'), {'ctx': ctx, '__name__': '__scada_script__'})  # nosec B102  # running the scripts of the project is its job
         response = dict(op='result', ok=True, language_change=ctx.language_change, actions=ctx.actions,
                         state=ctx.state, output=output.take()[-16000:])
         encoded = json.dumps(response, allow_nan=False)

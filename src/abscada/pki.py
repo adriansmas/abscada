@@ -61,7 +61,7 @@ def certificate_uri(der: bytes) -> str:
 
 
 def fingerprint(der: bytes) -> str:
-    return hashlib.sha1(der).hexdigest().upper()  # OPC UA tools show SHA-1 thumbprints
+    return hashlib.sha1(der, usedforsecurity=False).hexdigest().upper()  # OPC UA tools show SHA-1 thumbprints
 
 
 def ensure_own_certificate(project_root, uri, common_name, years=5):

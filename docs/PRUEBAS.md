@@ -1,6 +1,6 @@
-# abSCADA · beta para pruebas
+# abSCADA · instalar y probar
 
-Gracias por probar abSCADA. Es un SCADA de escritorio libre en desarrollo: lo que encuentres ahora nos ahorra problemas en una planta de verdad.
+abSCADA es un SCADA de escritorio libre. Esta guía sirve para instalarlo, conocerlo en 15 minutos y probarlo antes de usarlo en una planta.
 
 ## Instalar
 
@@ -39,9 +39,10 @@ Para cada fallo indica:
 
 Envíalo por correo o, si tienes acceso, como *issue* en el repositorio de GitHub.
 
-## Limitaciones conocidas de esta beta
+## Limitaciones conocidas
 
-- Usuarios y roles desactivados por defecto: actívalos en Proyecto → Usuarios y roles (el ejemplo de la cervecería los trae activados con cuentas de demostración).
+- Al crear un proyecto se ofrecen usuarios y roles. Si no los creas, cualquiera que abra el runtime puede mandar órdenes; se activan después en Proyecto → Usuarios y roles.
+- Los proyectos con scripts ejecutan su código al arrancar el runtime: abre solo proyectos de quien te fíes.
 - Comunicación con S7, Modbus TCP, Modbus RTU, serie en bruto, Beckhoff ADS y OPC UA probada con simuladores, todavía no con PLC ni equipos serie físicos.
 - Los tiempos del ejemplo hidroeléctrico están comprimidos a propósito: un arranque dura unos 40 s.
 - abSCADA **no es un sistema de seguridad**: no lo uses para controlar equipos reales sin las protecciones propias del PLC.

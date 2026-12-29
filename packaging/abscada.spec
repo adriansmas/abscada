@@ -31,7 +31,7 @@ a = Analysis(
         # Application translations (Ayuda → Idioma), read at run time from the package folder.
         (str(ROOT / "src" / "abscada" / "locales"), "abscada/locales"),
         (str(ROOT / "packaging" / "abscada.ico"), "packaging"),
-        (str(ROOT / "docs" / "BETA.md"), "docs"),
+        (str(ROOT / "docs" / "PRUEBAS.md"), "docs"),
         (str(ROOT / "LICENSE"), "."),
     ],
     # Simulators, protocol adapters and Qt modules are imported lazily by name.

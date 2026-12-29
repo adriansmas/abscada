@@ -439,7 +439,7 @@ class Repository:
         insert_rows(self.connection, "alarm_instances(id,alarm_id,message,category,priority,tag,entered_at,ack_required,value)", incoming)
         for start in range(0, len(returned), 400):
             block = returned[start:start+400]
-            run("UPDATE alarm_instances SET returned_at=r.column2 FROM (VALUES " + ",".join(["(?,?)"] * len(block)) +
+            run("UPDATE alarm_instances SET returned_at=r.column2 FROM (VALUES " + ",".join(["(?,?)"] * len(block)) +  # nosec B608  # fixed text, values bound
                 ") AS r WHERE id=r.column1 AND returned_at IS NULL", [value for pair in block for value in pair])
         for values in acknowledged:
             run("UPDATE alarm_instances SET ack_at=?,ack_by=? WHERE id=?", values)
@@ -512,8 +512,8 @@ class Repository:
         self.connection.execute("DELETE FROM samples WHERE recorded_at<?", (now-sample_days*86400,))
         cutoff = now-alarm_days*86400
         eligible = "returned_at<? AND (ack_required=0 OR ack_at IS NOT NULL)"
-        self.connection.execute(f"DELETE FROM alarm_events WHERE instance_id IN (SELECT id FROM alarm_instances WHERE {eligible})", (cutoff,))
-        self.connection.execute(f"DELETE FROM alarm_instances WHERE {eligible}", (cutoff,))
+        self.connection.execute(f"DELETE FROM alarm_events WHERE instance_id IN (SELECT id FROM alarm_instances WHERE {eligible})", (cutoff,))  # nosec B608  # fixed text, values bound
+        self.connection.execute(f"DELETE FROM alarm_instances WHERE {eligible}", (cutoff,))  # nosec B608  # fixed text, values bound
         self.connection.execute("DELETE FROM audit WHERE timestamp<?", (cutoff,))
         self.connection.commit()
         self.connection.execute("PRAGMA incremental_vacuum(2000)").fetchall()
@@ -625,7 +625,7 @@ class ArchiveReader:
     def _spans(cls, run, tag, start, end):
         # Three samples more on each side: how often they come has to be seen also in a short window.
         for edge, order in (("<", "DESC"), (">", "ASC")):
-            beyond = run(f"SELECT recorded_at AS at FROM samples WHERE tag=? AND recorded_at{edge}? ORDER BY recorded_at {order} LIMIT 3",
+            beyond = run(f"SELECT recorded_at AS at FROM samples WHERE tag=? AND recorded_at{edge}? ORDER BY recorded_at {order} LIMIT 3",  # nosec B608  # fixed text, values bound
                          (tag, start if edge == "<" else end))
             if beyond:
                 start, end = min(start, beyond[-1]["at"]), max(end, beyond[-1]["at"])
@@ -655,7 +655,7 @@ class ArchiveReader:
           SELECT *,lag(gap) OVER w AS b1,lag(gap,2) OVER w AS b2,lead(gap) OVER w AS a1,lead(gap,2) OVER w AS a2
           FROM apart WINDOW w AS (ORDER BY at)), usual AS (
           SELECT at,previous,gap,coalesce(max(b1,b2),b1) AS b,coalesce(max(a1,a2),a1) AS a FROM beside)
-          SELECT at,previous FROM usual WHERE gap>?*coalesce(min(a,b),a,b,0) ORDER BY at""", (tag, after, before, OLD_HOLE))
+          SELECT at,previous FROM usual WHERE gap>?*coalesce(min(a,b),a,b,0) ORDER BY at""", (tag, after, before, OLD_HOLE))  # nosec B608  # fixed text, values bound
         starts = [ends["first"]] + [hole["at"] for hole in holes]
         stops = [hole["previous"] for hole in holes] + [ends["last"]]
         spans = [[first, last, first, None] for first, last in zip(starts, stops)]
