@@ -36,7 +36,7 @@ class Bus:
     u*1000+n, so the value says what was asked; those in ``missing`` do not exist.
     ``delay(unit, idle)`` gives the seconds of the next answer (None: the request is lost),
     ``damage()`` whether it arrives broken, and ``others(unit)`` what a slave does with a function
-    it does not know: "exception", "mute" or "answer"."""
+    it does not know: "exception", "mute", "answer" or "always 3" (whatever it is asked)."""
 
     def __init__(self, time):
         self.time, self.missing, self.connection = time, set(), 0
@@ -51,6 +51,8 @@ class Bus:
         start, count = struct.unpack(">HH", data[2:6])
         if function in (5, 6, 16):
             return frame(unit, function, data[2:6])
+        if self.others(unit) == "always 3":
+            function, count = 3, min(count, 125)
         if function != 3 and self.others(unit) != "answer":
             return frame(unit, function | 0x80, b"\x01") if self.others(unit) == "exception" else None
         if function == 3 and self.missing & set(range(start, start + count)):
@@ -171,8 +173,8 @@ def everything(plant):
     return good
 
 
-@pytest.mark.parametrize("others", ["exception", "mute", "answer"])
-@pytest.mark.parametrize("seed", range(18))
+@pytest.mark.parametrize("others", ["exception", "mute", "answer", "always 3"])
+@pytest.mark.parametrize("seed", [*range(18), 43, 71])
 def test_no_value_of_another_variable_whatever_happens(plant, seed, others):
     """Delays, losses, damage, cuts with answers on their way, reconnections and restarts at
     random: a value is right or it is not delivered. And when the line works again, so does all."""
@@ -299,7 +301,7 @@ def test_opening_costs_four_requests_per_slave(plant):
     assert plant.bus.time.now < 1000.4
 
 
-@pytest.mark.parametrize("others", ["exception", "mute", "answer"])
+@pytest.mark.parametrize("others", ["exception", "mute", "answer", "always 3"])
 def test_a_slave_that_refuses_every_reading_says_why(plant, others):
     plant.bus.others, plant.bus.missing = lambda unit: others, set(range(100))
     for _ in range(200):
@@ -422,7 +424,7 @@ def test_a_slave_that_does_not_answer_the_check_is_listened_to(plant):
             bus.time.now += 0.1
     assert bus.time.now - started < 15
     bus.cut()
-    for _ in range(2):                      # the check and the reading that begins the listening
+    for _ in range(3):                      # both checks and the reading that begins the listening
         with pytest.raises(NotYet, match="comprobación|petición anterior"):
             plant.read(0)
     asked = len(bus.requests)

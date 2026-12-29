@@ -237,10 +237,10 @@ class _Doubt:
     """What a device may still answer: ``requests`` or, if ``anything``, who knows what (whoever
     used the line before)."""
 
-    def __init__(self, anything, way=None):
+    def __init__(self, anything):
         self.anything, self.requests = anything, set()
         self.quiet_until = None   # listening: in step again if nothing comes until then
-        self.way = way            # of the check; the one after the last is to listen
+        self.failed = 0           # ways of the check that did not work; after them all, listening
 
     def may_cause(self, answer):
         return self.anything or any(answer.fits(request) for request in self.requests)
@@ -297,7 +297,7 @@ class Turns:
         """The doubt about ``peer``, or None if it is in step."""
         if peer not in self.known:
             self.known.add(peer)
-            self.doubts[peer] = _Doubt(True, self.ways.get(peer))
+            self.doubts[peer] = _Doubt(True)
         doubt = self.doubts.get(peer)
         if doubt and doubt.quiet_until is not None and self.clock() >= doubt.quiet_until:
             del self.doubts[peer]
@@ -316,9 +316,7 @@ class Turns:
                 self._disturbed()
         doubt = self.doubt(request.peer)
         if doubt and doubt.confuses(request):
-            if check and doubt.way is None:
-                doubt.way = check.first
-            if check and doubt.way < len(check.ways):
+            if check and doubt.failed < len(check.ways):
                 try:
                     answer, elapsed = self._check(doubt, check)
                     if check.wanted == request:
@@ -347,21 +345,23 @@ class Turns:
         """Get in step with a peer: the answer to ``wanted`` and its delay if it was late."""
         peer = check.wanted.peer
         self._exchange(check.wanted)     # whether it is there: from here on, silence is a refusal
+        way = (self.ways.get(peer, check.first) + doubt.failed) % len(check.ways)
+        doubt.failed += 1                # unless it works: whatever goes wrong, not the same again
+        doubt.anything = True            # nobody knows what it says to what it does not understand
         for _ in range(self.ROUNDS):
-            requests = [*check.ways[doubt.way](), check.wanted]
+            requests = [*check.ways[way](), check.wanted]
             for request in requests:
                 try:
                     answer, elapsed, clean = self._exchange(request)
                 except NoAnswer:
-                    doubt.way += 1
                     raise OutOfStep(tr("no contesta a las lecturas de comprobación")) from None
                 if answer.detail is None and sum(r.function == request.function for r in requests) > 1:
-                    doubt.way += 1   # an exception that might be the answer to several of them
+                    # an exception that might be the answer to several of them
                     raise OutOfStep(tr("respuesta descartada: puede ser la de una petición anterior"))
                 if not clean:
-                    break            # another was waiting: from the beginning
+                    break                # another was waiting: from the beginning
             else:
-                self.ways[peer] = doubt.way
+                self.ways[peer] = way
                 self.doubts.pop(peer, None)
                 return answer, elapsed
         raise OutOfStep(tr("llegan respuestas que no corresponden a lo que se pregunta"))
@@ -402,7 +402,7 @@ class Turns:
         """An answer was expected and has not come: it may still do it."""
         doubt = self.doubt(request.peer)
         if doubt is None:
-            doubt = self.doubts[request.peer] = _Doubt(False, self.ways.get(request.peer))
+            doubt = self.doubts[request.peer] = _Doubt(False)
         doubt.requests.add(request)
         doubt.quiet_until = None
 
