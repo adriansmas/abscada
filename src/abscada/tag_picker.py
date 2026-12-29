@@ -180,7 +180,7 @@ class TagPicker(QWidget):
         self.view.setModel(self.model)
         self.view.setUniformRowHeights(True); self.view.setAlternatingRowColors(True); self.view.setIndentation(18)
         self.view.setSelectionMode(QTreeView.SelectionMode.ExtendedSelection if several else QTreeView.SelectionMode.SingleSelection)
-        self.view.setMinimumHeight(100)
+        self.view.setMinimumHeight(130)
         header = self.view.header()
         header.setResizeContentsPrecision(30); header.setStretchLastSection(False)
         header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)

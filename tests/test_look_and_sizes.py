@@ -8,7 +8,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QAbstractScrollArea, QApplication, QComboBox, QDoubleSpinBox, QLineEdit, QListWidget, QPushButton, QToolButton,
+from PySide6.QtWidgets import (QAbstractScrollArea, QApplication, QComboBox, QDoubleSpinBox, QLabel, QLineEdit, QListWidget, QPushButton, QToolButton,
                                QVBoxLayout, QWidget)
 from abscada import theme
 from abscada.dialogs import EditorDialog
@@ -161,16 +161,18 @@ DIALOGS = dict(
 
 @pytest.mark.parametrize("name", DIALOGS)
 def test_the_dialogs_fit_in_a_laptop_with_large_texts(studio, name):
-    """What they need at least, against 1366 × 768 at 150 % without the bar of the system."""
+    """1366 × 768 at 150 % without the bar of the system, and no text is squeezed."""
     seen = []
     def look():
         dialog = QApplication.activeModalWidget()
-        width, layout = QWidget.width(dialog), dialog.layout()
-        seen.append((dialog.minimumSizeHint().width(), max(dialog.minimumSizeHint().height(), layout.totalMinimumHeightForWidth(width))))
+        dialog.resize(895, 464); QApplication.processEvents()
+        squeezed = [label.text() for label in dialog.findChildren(QLabel)
+                    if label.isVisible() and label.wordWrap() and label.height() < label.heightForWidth(label.width())]
+        seen.append((QWidget.size(dialog), squeezed))
         dialog.reject()
     QTimer.singleShot(0, look)
     DIALOGS[name](studio)
-    assert seen[0][0] <= 895 and seen[0][1] <= 464, seen
+    assert seen == [(QSize(895, 464), [])]
 
 
 # --- look ----------------------------------------------------------------------------------------------
