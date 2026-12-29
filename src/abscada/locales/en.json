@@ -1928,5 +1928,8 @@
  "Abrir solo la ventana de operación": "Open only the operation window",
  "Arrancar un PLC simulado (hydro, cerveceria, ads, laboratorio, s7)": "Start a simulated PLC (hydro, cerveceria, ads, laboratorio, s7)",
  "Proyecto inválido: {exc}": "Invalid project: {exc}",
- "Proyecto válido: {name} · {count} variables": "Valid project: {name} · {count} variables"
+ "Proyecto válido: {name} · {count} variables": "Valid project: {name} · {count} variables",
+ "Respuesta a los textos enviados": "Answer to the texts sent",
+ "El equipo puede contestar": "The device may answer",
+ "El equipo nunca contesta": "The device never answers"
 }

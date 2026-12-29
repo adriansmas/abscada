@@ -162,7 +162,7 @@ Los textos admiten escapes `\r`, `\n`, `\t` y `\xNN`.
 | Petición y respuesta | string | En cada ciclo envía el comando y guarda la primera trama que llega antes del *timeout*. Ver [Respuestas atrasadas](#respuestas-atrasadas) |
 | Enviar texto | string, escritura | Escribir la variable envía el texto (más el sufijo); leerla devuelve lo último enviado |
 
-«Petición y respuesta» espera **una trama por comando**. No la mezcles con transmisión continua ni con comandos que contestan varias tramas: no hay forma de saber cuál es la respuesta. Un comando sin respuesta se repite a los 1, 2, 4… 30 s y cada intento retrasa a los demás; si el equipo no lo contesta nunca, envíalo con *Enviar texto*. Después de *Enviar texto* o del texto de conexión, la siguiente petición espera hasta dos *timeouts* por si el equipo contesta, para no tomar ese acuse como valor.
+«Petición y respuesta» espera **una trama por comando**. No la mezcles con transmisión continua ni con comandos que contestan varias tramas: no hay forma de saber cuál es la respuesta. Un comando sin respuesta se repite a los 1, 2, 4… 30 s y cada intento retrasa a los demás; si el equipo no lo contesta nunca, envíalo con *Enviar texto*. Después de *Enviar texto* o del texto de conexión, la siguiente petición espera hasta dos *timeouts* por si el equipo contesta, para no tomar ese acuse como valor; si no llega, podría estar atrasado y el equipo queda en duda, con unos 5 *timeouts* sin valores. Si sabes que el equipo no contesta a esos textos, elige *Respuesta a los textos enviados → El equipo nunca contesta* en la conexión y no se espera nada.
 
 **Ejemplo: báscula KERN PNS** (1200 8N1, trama `+0075.55 G S`).
 

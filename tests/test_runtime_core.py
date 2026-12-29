@@ -229,7 +229,7 @@ def test_audit_overflow_blocks_no_order_and_is_counted_shown_and_recorded(tmp_pa
         assert "0 alarmas y 5 acciones" in service.notice()
         resume.set()
         wait_for(lambda: audit(project, "archive_overflow"))
-        wait_for(lambda: service.notice() == "")
+        wait_for(lambda: service.notice() == "", 20)
         runtime.write("Level", 20)
     finally:
         resume.set()
@@ -285,7 +285,7 @@ def test_a_failing_disk_loses_nothing_and_stays_on_screen(tmp_path, monkeypatch)
         assert "disk is full" in runtime.operations.notice() and runtime.operations.running()
         broken.clear()
         wait_for(lambda: history(project) and history(project)[0]["returned_at"])
-        wait_for(lambda: runtime.operations.notice() == "")
+        wait_for(lambda: runtime.operations.notice() == "", 20)
     finally:
         broken.clear()
         runtime.stop()

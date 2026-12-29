@@ -47,6 +47,8 @@ DEFINITION = ProtocolDefinition(
         Field("encoding", tr("Codificación"), "ascii", choices=(
             ("ascii", "ASCII", ()), ("latin-1", "Latin-1", ()), ("utf-8", "UTF-8", ()), ("hex", tr("Hexadecimal"), ()))),
         Field("suffix", tr("Añadir a cada envío"), "", optional=True),
+        Field("sent_answer", tr("Respuesta a los textos enviados"), "maybe", choices=(
+            ("maybe", tr("El equipo puede contestar"), ()), ("never", tr("El equipo nunca contesta"), ()))),
         Field("on_connect", tr("Enviar al conectar"), "", optional=True),
         Field("on_close", tr("Enviar al desconectar"), "", optional=True),
         Field("stale_ms", tr("Error si no llegan tramas en (ms, 0 = nunca)"), 0, 0, 3600000)),
@@ -73,7 +75,6 @@ class SerialAscii:
         self.timeout = config.get("timeout_ms", 1000) / 1000
         self.turns, self.rests = Turns(self, self.timeout), Rests()
         self.answers_due = []     # until when each text sent may be answered: it is not the next one's
-        self.acknowledges = False   # this device does answer the texts sent
         self.transport_requests = 0
 
     @classmethod
@@ -163,10 +164,9 @@ class SerialAscii:
         while self.answers_due:
             try:
                 self.receive(self.answers_due[0])
-                self.acknowledges = True
                 missing = self.turns.doubt() is not None   # it may be the one owed, and this one still to come
             except TimeoutError:
-                missing = self.acknowledges
+                missing = True
             if missing:
                 self.turns.owe()
             del self.answers_due[0]
@@ -191,11 +191,13 @@ class SerialAscii:
             return Answer(self.frames.popleft())
 
     def _tell(self, data):
-        """Send something that may have an answer or not: the next request waits for it."""
+        """Send something that may have an answer or not: the next request waits for it. If it does not
+        come it may be late, and only the user knows that this device never answers."""
         if not self.answers_due and self.clear() and self.turns.doubt():
             self.turns.owe()
         self.send(data)
-        self.answers_due.append(time.monotonic() + 2 * self.timeout)
+        if self.config.get("sent_answer", "maybe") == "maybe":
+            self.answers_due.append(time.monotonic() + 2 * self.timeout)
 
     def write(self, address, kind, value):
         self.definition.validate_binding(address, kind, True)

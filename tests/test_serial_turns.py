@@ -510,13 +510,8 @@ class Echo:
 def test_raw_answers_are_never_shifted(seed):
     chance = random.Random(seed)
 
-    orders = []
-
     def delay(command):
         dice = chance.random()
-        if command == "T" and not orders:
-            orders.append(command)
-            return 0          # the connector learns that this device acknowledges orders
         if dice < 0.05:
             return None
         return (chance.uniform(1.1, 4) if dice < 0.15 else chance.uniform(0, 0.4)) * 0.04
@@ -595,6 +590,47 @@ def test_a_command_without_answer_is_asked_less_and_less(monkeypatch):
             with pytest.raises(AddressError, match="Sin respuesta a «SIN»"):
                 adapter.read(dict(function="request", command="SIN"), "string")
         assert echo.device.received.count(b"SIN") == 1
+    finally:
+        adapter.close()
+        echo.stop()
+
+
+@pytest.mark.parametrize("late", [0.25, 0.45, 0.9])
+def test_the_first_late_answer_to_an_order_is_nobodys_value(late):
+    """Nothing says beforehand that this device acknowledges what is sent to it."""
+    echo = Echo(lambda command: late if command == "T" else 0.01)
+    adapter = SerialAscii(tcp(echo.device.port, suffix="\\r\\n", timeout_ms=100))
+    adapter.connect()
+    try:
+        assert read_once(adapter, dict(address=dict(function="request", command="0")), "string", 5) == "R0"
+        adapter.write(dict(function="send"), "string", "T")
+        until, good = time.monotonic() + 15, 0
+        while good < 20 and time.monotonic() < until:
+            for number in range(3):
+                try:
+                    value = adapter.read(dict(function="request", command=f"{number}"), "string")
+                except (DeviceError, AddressError):
+                    continue
+                assert value == f"R{number}"
+                good += 1
+            time.sleep(0.01)
+        assert good >= 20          # and they do come back
+    finally:
+        adapter.close()
+        echo.stop()
+
+
+def test_a_device_that_never_answers_orders_can_be_declared():
+    """Nothing is waited for: the values go on at once after an order."""
+    echo = Echo(lambda command: None if command == "T" else 0.01)
+    adapter = SerialAscii(tcp(echo.device.port, suffix="\\r\\n", timeout_ms=200, sent_answer="never"))
+    adapter.connect()
+    try:
+        address = dict(address=dict(function="request", command="0"))
+        assert read_once(adapter, address, "string", 5) == "R0"
+        adapter.write(dict(function="send"), "string", "T")
+        started = time.monotonic()
+        assert adapter.read(address["address"], "string") == "R0" and time.monotonic() - started < 0.2
     finally:
         adapter.close()
         echo.stop()

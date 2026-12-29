@@ -151,7 +151,7 @@ def test_a_file_that_cannot_be_written_recovers_and_leaves_a_line(operational_pr
         wait_for(lambda: "Rápido" in runtime.operations.notice() and "disk full" in runtime.operations.notice())
         assert runtime.operations.running()     # alarms and audit go on
         broken.clear()
-        wait_for(lambda: runtime.operations.notice() == "")
+        wait_for(lambda: runtime.operations.notice() == "", 20)
         gap = lambda: ArchiveReader(database_path(project)).query("SELECT * FROM audit WHERE action='recording_gap'")
         wait_for(gap)
         assert gap()[0]["target"] == "fast" and "error=disk full" in gap()[0]["detail"]

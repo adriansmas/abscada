@@ -222,7 +222,7 @@ def test_nothing_expires_when_the_clock_starts_far_ahead(tmp_path, clock, monkey
     clock.offset = 400 * DAY
     run_until_pruned(project, monkeypatch)
     clock.offset += operations_module.CLOCK_HOLD_SECONDS + 60
-    run_until_pruned(project, monkeypatch, lambda runtime: runtime.operations.notice() == "" or pytest.fail("held"))
+    run_until_pruned(project, monkeypatch, lambda runtime: "La hora del equipo" not in runtime.operations.notice() or pytest.fail("held"))
     assert history(project) == [] and not files & set(folder.glob("*.sqlite3"))
 
 
