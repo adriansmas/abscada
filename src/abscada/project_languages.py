@@ -141,7 +141,7 @@ def missing(project):
         for code in languages(project):
             text = value.get(code, '') if isinstance(value, dict) else value if code == default_language(project) else ''
             if not text.strip() and resolve(value, default_language(project)).strip():
-                yield f'{entry.path}: falta traducción {code}'
+                yield tr('{path}: falta traducción {code}', path=entry.path, code=code)
 
 
 def resolved_project(project, language, only=None):

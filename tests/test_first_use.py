@@ -69,7 +69,7 @@ def test_first_steps_guide_an_empty_project_until_done(studio):
     QTest.keyClicks(studio.new_variable_field, "Nivel"); QTest.keyClick(studio.new_variable_field, Qt.Key.Key_Return)
     studio.navigate("screens")
     steps.rows[2][1].click()
-    assert [button.isEnabled() for _, button in steps.rows] == [True, False, False, True]
+    assert [button.isEnabled() for _, button in steps.rows] == [True, False, False, True, True]      # the last one is optional
     steps.rows[3][1].click()
     assert studio.runtime and not steps.rows[3][1].isEnabled() and steps.isVisible()
     studio.mutate(lambda: studio.project.connections.append(dict(id="PLC", protocol="s7", host="127.0.0.1")))

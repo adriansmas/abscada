@@ -12,6 +12,7 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). C
 - **Límites de un indicador ligados a una alarma:** la banda sigue al umbral. Al borrar o cambiar la alarma, Studio lleva al indicador afectado.
 - **Certificados OPC UA propios:** caducidad, aviso y renovación desde Studio.
 - **Los errores llevan a su sitio:** al guardar, abrir el runtime o revisar el proyecto se abre el elemento, variable, conexión o línea de script que hay que corregir.
+- **Usuarios al crear un proyecto:** Studio ofrece dar de alta al administrador y a un operador. Se puede omitir y hacer después.
 - La categoría de una alarma se crea desde su propio formulario, que dice lo que falta. Los proyectos nuevos traen la categoría «General».
 - **Arrays en tipos y variables:** un campo o una variable puede ser `float[8]`, `Motor[4]` o `float[2][3]` (hasta 1000 elementos). Cada elemento es una variable (`Motores[2].marcha`) con su valor inicial, acceso y enlace propios. Véase [PROJECT_FORMAT.md](docs/PROJECT_FORMAT.md#tipos-y-variables).
 - **Parámetros de tipo estructura en objetos de librería:** un parámetro puede ser un tipo de datos o un array y se enlaza de una vez con una variable entera o una parte (`Bomba1`, `Bombas[2]`) en lugar de campo a campo. Basta con que tenga los mismos campos y tipos, así que un tipo del proyecto sirve para el tipo idéntico de una librería.
@@ -43,6 +44,10 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). C
 - **Versiones de Git:** contienen exactamente lo guardado. Las automáticas no ejecutan hooks, no se firman y no aplican filtros ni Git LFS; véase [STUDIO.md](docs/STUDIO.md).
 - **Studio no pierde lo que está a medio escribir:** guardar, cerrar o abrir el runtime confirma antes el texto pendiente. El forzado, en cambio, solo escribe con Intro. Deshacer guarda cambios y no copias completas.
 - **Panel de propiedades nuevo:** cambiar una propiedad ya no modifica las demás, y se ven los valores que se dibujan.
+- **Proyectos grandes:** con 10.000 variables, crear, cambiar o borrar una es entre 4 y 10 veces más rápido.
+- **Pantallas pequeñas:** Studio se puede usar a 1366×768 con los textos al 150 %.
+- Los controles tienen el mismo aspecto en Windows y en Linux.
+- El lienzo muestra un texto real de las listas de textos.
 - **Alarmas y eventos:** periodo que avanza solo o fechas fijas; la vista de eventos muestra hora del evento, operador, comentario y entrada; los botones dicen cuántas alarmas se reconocen y se avisa al pasar de 2000 filas.
 - **Tendencias:** dibujan todos los cambios, no solo los de cada refresco; el tiempo sin registro se ve como hueco, también en el CSV, y los ejes se leen en visores pequeños. Studio dibuja el control tal como se verá.
 - **Lecturas agrupadas en todos los protocolos.** Si el equipo rechaza un bloque, se averigua qué dirección falla y las demás se siguen leyendo.
@@ -60,6 +65,7 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). C
 - Un salto de la hora del equipo ya no borra históricos ni alarmas, y una alarma nunca termina antes de empezar.
 - Un pulsador mantenido se libera al cerrar una ventana o caducar la sesión, y un clic ya no se pierde si la pantalla se refresca en ese momento.
 - Las pantallas ya no se frenan con mucha comunicación.
+- La configuración del visor de alarmas fallaba con categorías traducidas.
 - Dos cambios simultáneos de cuentas o contraseñas ya no se pisan.
 - En Windows, clonar o recuperar un proyecto con Git ya no cambia sus finales de línea ni lo muestra entero como modificado: se añaden las reglas necesarias a `.gitattributes`, sin tocar las del usuario.
 - Guardar en Windows necesita rutas más cortas y tolera que un antivirus retenga un archivo un momento.

@@ -8,14 +8,14 @@ from PySide6.QtWidgets import QDateTimeEdit, QFileDialog, QLabel, QMessageBox, Q
 from .i18n import tr
 from .local_time import local_time
 from .project_languages import default_language
-from .theme import configure_fonts
+from .theme import CONTROLS, prepare_application
 
 READERS = ThreadPoolExecutor(max_workers=3, thread_name_prefix="abscada-query")
 COMMANDS = ThreadPoolExecutor(max_workers=1, thread_name_prefix="abscada-operator")
 
 # A viewer looks the same wherever it is: on a screen in operation and in its picture in Studio.
 # It is compact because it shares the screen with the process.
-VIEWER_STYLE = """
+VIEWER_STYLE = CONTROLS + """
 QWidget { color: #263449; font-size: 12px; }
 QWidget#viewer { background: #f3f5f8; border: 1px solid #d3dce7; }
 QPushButton, QToolButton { background: white; border: 1px solid #c4d0dd; border-radius: 4px; padding: 3px 8px; margin: 0; font-weight: 400; }
@@ -111,7 +111,7 @@ class Viewer(QWidget):
         super().__init__()
         self.setObjectName("viewer")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setFont(configure_fonts())
+        self.setFont(prepare_application())
         self.setStyleSheet(VIEWER_STYLE)
         self.project, self.runtime, self.example = project, runtime, example
         self.closed = False

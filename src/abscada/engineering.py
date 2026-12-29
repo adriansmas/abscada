@@ -1,19 +1,21 @@
 """Operational configuration UI. All edits use Studio's validation and undo history."""
 import copy
-import json
 import uuid
-from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QTimer, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QDialogButtonBox, QLineEdit, QComboBox, QCheckBox, QSpinBox, QDoubleSpinBox,
-    QPushButton, QTableWidget, QTableWidgetItem, QHeaderView, QTabWidget, QLabel,
+    QPushButton, QTableWidget, QTableWidgetItem, QTabWidget, QLabel,
     QListWidget, QListWidgetItem, QColorDialog, QFileDialog, QInputDialog)
 from PySide6.QtGui import QColor
 from .operational_config import OPERATORS, ALARM_COLUMNS, DEFAULT_ALARM_COLUMNS, validate_axes, validate_categories, validate_curves
 from . import recording
 from .dialogs import EditorDialog
 from .i18n import tr
+from .theme import search_field
 from .project_languages import default_language, localized, resolve
 from .tag_picker import TagField, TagPicker, TagPickerDialog, of_kinds
-from .validation import RuleError
+from .column_widths import ColumnWidths
+from .project_documents import file_of
+from .validation import located
 
 NUMERIC = {"int", "float", "bool"}      # what a curve can draw
 # Colours for curves added together, told apart on a white background.
@@ -143,12 +145,15 @@ class RecordDialog(EditorDialog):
 
     def refuse(self, exc):
         """Raise the error again with its field marked, for ``validator``."""
-        widget = self.fields.get(getattr(exc, "key", None))
-        if widget is not None:
-            marked(widget, True)
-            exc.field = widget
+        self.point_at(exc)
         self.show_place(exc)
         raise exc
+
+    def point_at(self, exc):
+        """Mark the field an error is about."""
+        exc.field = self.fields.get(getattr(exc, "key", None))
+        if exc.field is not None:
+            marked(exc.field, True)
 
     def show_place(self, exc):
         """The reason is in a screen: a button to go there, without what is written here."""
@@ -166,62 +171,6 @@ class RecordDialog(EditorDialog):
 
     def data(self):
         return {key: widget.translated_value() if hasattr(widget, 'translated_value') else value(widget) for key, widget in self.fields.items()}
-
-
-class ColumnWidths(QObject):
-    """Columns of a list that the user sizes and that keep their size from one day to the next.
-    What is left over goes to the ``main`` one, which always keeps a readable minimum."""
-    MINIMUM, USUAL = 240, 220
-
-    def __init__(self, table, name, keys, main):
-        super().__init__(table)
-        self.table, self.setting, self.keys, self.main = table, "columns/" + name, keys, main
-        try:
-            stored = json.loads(QSettings("abSCADA", "Studio").value(self.setting, "{}"))
-            self.widths = {key: int(width) for key, width in stored.items() if key in keys and 20 <= int(width) <= 4000}
-        except (ValueError, TypeError, AttributeError):
-            self.widths = {}
-        self.busy = self.measured = False
-        header = table.horizontalHeader()
-        header.setStretchLastSection(False)
-        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        header.setResizeContentsPrecision(50)
-        header.sectionResized.connect(self.resized)
-        table.viewport().installEventFilter(self)
-
-    def eventFilter(self, watched, event):
-        if event.type() == QEvent.Type.Resize:
-            self.fit()
-        return False
-
-    def measure(self):
-        """Usual widths from the content, once there is some."""
-        if self.measured or not self.table.rowCount():
-            return
-        self.measured = self.busy = True
-        for column, key in enumerate(self.keys):
-            if key != self.main:
-                self.table.resizeColumnToContents(column)
-                self.table.setColumnWidth(column, self.widths.get(key) or min(self.USUAL, self.table.columnWidth(column) + 12))
-        self.busy = False
-        self.fit()
-
-    def fit(self):
-        if self.busy:
-            return
-        self.busy = True
-        main = self.keys.index(self.main)
-        rest = sum(self.table.columnWidth(column) for column in range(len(self.keys)) if column != main)
-        self.table.setColumnWidth(main, max(self.widths.get(self.main, self.MINIMUM), self.table.viewport().width() - rest))
-        self.busy = False
-
-    def resized(self, column, before, width):
-        if self.busy:
-            return
-        self.widths[self.keys[column]] = width
-        QSettings("abSCADA", "Studio").setValue(self.setting, json.dumps(self.widths))
-        if self.keys[column] != self.main:
-            self.fit()
 
 
 class RecordsPage(QWidget):
@@ -246,8 +195,8 @@ class RecordsPage(QWidget):
                 button.setObjectName("primary")
         toolbar.addStretch()
         # Search box apart from the buttons: it only filters the list.
-        self.search = QLineEdit(); self.search.setPlaceholderText(tr("🔍 Filtrar la lista…")); self.search.setObjectName("searchField")
-        self.search.setClearButtonEnabled(True); self.search.setFixedWidth(280)
+        self.search = search_field(tr("Filtrar la lista…")); self.search.setObjectName("searchField")
+        self.search.setFixedWidth(280)
         self.search.textChanged.connect(self.refresh)
         toolbar.addWidget(self.search)
         layout.addLayout(toolbar)
@@ -315,6 +264,14 @@ class RecordsPage(QWidget):
             return None
         key=self.table.item(row,0).data(Qt.ItemDataRole.UserRole)
         return next((record for record in self.rows if record[self.identity]==key),None)
+
+    def show_record(self, identity):
+        """Selected and in sight, whatever the filter was."""
+        self.search.clear()
+        for row in range(self.table.rowCount()):
+            if self.table.item(row, 0).data(Qt.ItemDataRole.UserRole) == identity:
+                self.table.selectRow(row)
+                self.table.scrollToItem(self.table.item(row, 0))
 
     def edit_selected(self):
         data = self.selected()
@@ -401,8 +358,9 @@ class CategoryField(QWidget):
         dialog = RecordDialog(self, tr("Categoría de alarmas"), category_fields(used), required=("id", "name"))
         def check():
             try:
-                validate_categories([dict(category, name=category["id"]) for category in self.categories()]
-                                    + [dict(dialog.data(), name=dialog.fields["name"].text())])
+                with located(file_of("alarms")) as place:
+                    validate_categories([dict(category, name=category["id"]) for category in self.categories()]
+                                        + [dict(dialog.data(), name=dialog.fields["name"].text())], place)
             except ValueError as exc:
                 dialog.refuse(exc)
         dialog.validator = check
@@ -472,6 +430,14 @@ class OperationalEngineering:
     def records(self, *args, **options):
         page = RecordsPage(self.host, *args, **options); self.pages.append(page); return page
 
+    def show_part(self, part):
+        """The row of a section an error is about (``exc.part``)."""
+        collection, identity = part
+        page = dict(items=self.alarm_definitions, categories=self.categories, files=self.logs)[collection]
+        if page is not self.logs:
+            self.alarms.setCurrentWidget(page)
+        page.show_record(identity)
+
     def configure_alarm_dialog(self, dialog):
         tag, op = dialog.fields["tag"], dialog.fields["condition"]
         def kind():
@@ -507,13 +473,22 @@ class OperationalEngineering:
         return [text("title", tr("Título"), tr("Alarmas")),
             choice("mode", tr("Vista inicial"), [("pending", tr("Pendientes")), ("active", tr("Activas")), ("history", tr("Histórico")), ("events", tr("Eventos"))], "pending"),
             numeric("min_priority", tr("Prioridad mínima"), 1, True),
-            ("categories", tr("Categorías"), "multi", [], [(c["id"],c["name"]) for c in self.host.project.alarms["categories"]]),
+            ("categories", tr("Categorías"), "multi", [], [(c["id"], resolve(c["name"], self.host.editing_language, default_language(self.host.project))) for c in self.host.project.alarms["categories"]]),
             ("columns", tr("Columnas"), "multi", DEFAULT_ALARM_COLUMNS, ALARM_COLUMNS), boolean("allow_ack", tr("Permitir ACK"))]
 
-    def edit_alarm_view(self, name):
-        """Configuration of one alarm viewer control (each control owns its configuration)."""
+    def edit_alarm_view(self, name, problem=None):
+        """Configuration of one alarm viewer control (each control owns its configuration).
+        ``problem``: the error that is corrected here, to point at its field."""
         dialog = RecordDialog(self.host, tr("Configurar visor de alarmas"), self.alarm_view_fields(), self.host.project.alarm_views[name])
-        dialog.validator = lambda: self.host.change(lambda: self.host.project.alarm_views[name].update(dialog.data()))
+        def save():
+            try:
+                self.host.change(lambda: self.host.project.alarm_views[name].update(dialog.data()))
+            except ValueError as exc:
+                dialog.refuse(exc)
+        dialog.validator = save
+        if problem is not None:
+            dialog.point_at(problem)
+            dialog.show_reason(problem, problem.field)
         dialog.exec()
 
     def log_fields(self):
@@ -563,8 +538,9 @@ class OperationalEngineering:
         for page in self.pages:
             page.refresh()
 
-    def edit_trend(self, name):
-        """Configuration of one trend control (each control owns its configuration)."""
+    def edit_trend(self, name, problem=None):
+        """Configuration of one trend control (each control owns its configuration).
+        ``problem``: the error that is corrected here, to point at its axis, curve or field."""
         draft = copy.deepcopy(self.host.project.trends[name])
         dialog = EditorDialog(self.host); dialog.setWindowTitle(tr("Configurar gráfica")); dialog.resize(880, 570)
         layout = QVBoxLayout(dialog); form = QFormLayout()
@@ -585,7 +561,8 @@ class OperationalEngineering:
                 try:
                     callback()
                     named = localized(draft, default, default)
-                    validate_axes(named["axes"]); validate_curves(named, tags)
+                    with located(file_of("trends")) as place:
+                        validate_axes(named["axes"], place); validate_curves(named, tags, place)
                 except ValueError:
                     draft.clear(); draft.update(before)
                     raise
@@ -634,4 +611,14 @@ class OperationalEngineering:
             self.host.change(lambda: self.host.project.trends.__setitem__(name, copy.deepcopy(draft)))
         dialog.validator = save
         buttons.accepted.connect(dialog.accept); buttons.rejected.connect(dialog.reject); layout.addWidget(buttons)
+        if problem is not None:
+            field = dict(title=title, window_seconds=seconds).get(getattr(problem, "key", None))
+            if problem.part:
+                collection, identity = problem.part
+                page = dict(axes=axes, curves=curves)[collection]
+                tabs.setCurrentWidget(page); page.show_record(identity)
+                field = page.table
+            elif field is not None:
+                marked(field, True)
+            dialog.show_reason(problem, field)
         dialog.exec()

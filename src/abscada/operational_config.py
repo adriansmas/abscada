@@ -41,20 +41,24 @@ def rule(owner, key, check, *args):
         raise RuleError(f"{owner}: {exc}", key) from None
 
 
-def validate_categories(items):
+def validate_categories(items, place):
+    place.part = ("categories", "")
     found = identifiers(items)
     for category in items:
+        place.part = ("categories", category["id"])
         if not category.get("name", "").strip():
             raise RuleError(tr("La categoría necesita un nombre"), "name")
         rule(category["id"], "color", color, category.get("color", "#d74c4c"))
     return found
 
 
-def validate_alarms(project, tags):
-    categories = validate_categories(project.alarms["categories"])
+def validate_alarms(project, tags, place):
+    categories = validate_categories(project.alarms["categories"], place)
+    place.part = ("items", "")
     identifiers(project.alarms["items"])
     for alarm in project.alarms["items"]:
         owner, tag, category = alarm["id"], alarm.get("tag"), alarm.get("category")
+        place.part = ("items", owner)
         if not alarm.get("message", "").strip():
             raise RuleError(tr("{id}: falta el mensaje", id=owner), "message")
         if not tag:
@@ -78,21 +82,24 @@ def validate_alarms(project, tags):
         for key in ("enabled", "ack_required"):
             if not isinstance(alarm.get(key, True), bool):
                 raise RuleError(tr("{id}: {key} debe ser booleano", id=owner, key=key), key)
+    place.part = None
     number(project.alarms.get("retention_days", 365), 1, 36500)
 
 
-def validate_recording(project, tags):
+def validate_recording(project, tags, place):
     number(project.historian.get("retention_days", 90), 1, 36500)
     from .variable_references import validate as validate_renames
     validate_renames(project)
     from . import recording
     if "files" not in project.historian:
         raise ValueError(tr("falta «{key}»", key="files"))
+    place.part = ("files", "")
     identifiers(recording.files(project))
     file_ids = [f["id"].casefold() for f in recording.files(project)]
     if len(file_ids) != len(set(file_ids)):
         raise RuleError(tr("Identificadores de fichero duplicados"), "id")
     for file in recording.files(project):
+        place.part = ("files", file["id"])
         rule(file["id"], "id", recording.path, project, file["id"])
         if not file.get("name", "").strip():
             raise RuleError(tr("El fichero necesita un nombre"), "name")
@@ -101,6 +108,7 @@ def validate_recording(project, tags):
             raise ValueError(tr("Las variables del fichero deben ser una lista"))
     logged = {}
     for file in recording.files(project):
+        place.part = ("files", file["id"])
         for tag in file["variables"]:
             if tag not in tags:
                 raise RuleError(tr("Registro «{file}»: no existe la variable «{tag}»", file=file["id"], tag=tag), "variables")
@@ -109,37 +117,42 @@ def validate_recording(project, tags):
             logged[tag] = file["id"]
 
 
-def validate_trends(project, tags):
+def validate_trends(project, tags, place):
     for name, trend in project.trends.items():
+        place.item, place.part = name, None
         if not name or not trend.get("title", "").strip():
-            raise ValueError(tr("La tendencia necesita nombre y título"))
-        number(trend.get("window_seconds", 600), 10, 31536000)
-        validate_axes(trend["axes"])
-        validate_curves(trend, tags)
+            raise RuleError(tr("La tendencia necesita nombre y título"), "title")
+        rule(name, "window_seconds", number, trend.get("window_seconds", 600), 10, 31536000)
+        validate_axes(trend["axes"], place)
+        validate_curves(trend, tags, place)
 
 
-def validate_axes(items):
+def validate_axes(items, place):
+    place.part = ("axes", "")
     axes = identifiers(items)
     if not axes or len(axes) > MAX_AXES:
-        raise ValueError(tr("Una tendencia necesita entre 1 y {max} ejes", max=MAX_AXES))
+        raise RuleError(tr("Una tendencia necesita entre 1 y {max} ejes", max=MAX_AXES), "axes")
     for axis in items:
+        place.part = ("axes", axis["id"])
         if not isinstance(axis.get("title", axis["id"]), str) or not axis.get("title", axis["id"]).strip():
             raise RuleError(tr("El eje necesita un título"), "title")
         if axis.get("side", "left") not in {"left", "right"}:
             raise RuleError(tr("Posición del eje inválida"), "side")
         if not isinstance(axis.get("visible", True), bool) or not isinstance(axis.get("auto", True), bool):
-            raise ValueError(tr("Las opciones del eje deben ser booleanas"))
+            raise RuleError(tr("Las opciones del eje deben ser booleanas"), "auto")
         for key, usual in (("min", 0), ("max", 100)):
             rule(axis["id"], key, number, axis.get(key, usual))
         if axis.get("min", 0) >= axis.get("max", 100):
             raise RuleError(tr("{id}: el máximo del eje debe ser mayor que el mínimo", id=axis["id"]), "max")
 
 
-def validate_curves(trend, tags):
+def validate_curves(trend, tags, place):
+    place.part = ("curves", "")
     axes = {axis["id"] for axis in trend["axes"]}
     identifiers(trend["curves"])
     for curve in trend["curves"]:
         tag = curve.get("tag")
+        place.part = ("curves", curve["id"])
         if tag not in tags:
             raise RuleError(tr("{id}: no existe la variable «{tag}»", id=curve["id"], tag=tag) if tag else tr("{id}: falta la variable", id=curve["id"]), "tag")
         if tags[tag]["type"] not in {"int", "float", "bool"}:
@@ -152,18 +165,22 @@ def validate_curves(trend, tags):
             raise RuleError(tr("La visibilidad de la curva debe ser booleana"), "visible")
 
 
-def validate_alarm_views(project, tags):
+def validate_alarm_views(project, tags, place):
     categories = {category["id"] for category in project.alarms["categories"]}
     for name, view in project.alarm_views.items():
-        if not name or not view.get("title", "").strip() or not set(view.get("categories", [])) <= categories:
-            raise ValueError(tr("Visor de alarmas inválido"))
-        number(view.get("min_priority", 1), 1, 1000)
+        place.item = name
+        if not name or not view.get("title", "").strip():
+            raise RuleError(tr("{id}: el visor de alarmas necesita un título", id=name), "title")
+        unknown = [str(category) for category in view.get("categories", []) if category not in categories]
+        if unknown:
+            raise RuleError(tr("{id}: no existe la categoría «{category}»", id=name, category=", ".join(unknown)), "categories")
+        rule(name, "min_priority", number, view.get("min_priority", 1), 1, 1000)
         if not isinstance(view.get("allow_ack", True), bool):
-            raise ValueError(tr("allow_ack debe ser booleano"))
+            raise RuleError(tr("{id}: {key} debe ser booleano", id=name, key="allow_ack"), "allow_ack")
         if not set(view.get("columns", DEFAULT_ALARM_COLUMNS)) <= {key for key, _ in ALARM_COLUMNS}:
-            raise ValueError(tr("Columnas del visor desconocidas"))
+            raise RuleError(tr("{id}: columnas del visor desconocidas", id=name), "columns")
         if view.get("mode", "pending") not in {"pending", "active", "history", "events"}:
-            raise ValueError(tr("Modo de visor de alarmas inválido"))
+            raise RuleError(tr("{id}: vista inicial desconocida", id=name), "mode")
 
 
 # In the order they are checked, with the document each one reads.

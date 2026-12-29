@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPus
 
 from .drafts import OPERATION, Draft
 from .i18n import tr
+from .theme import search_field
 from .value_editor import engineering_value
 
 NUMBER, NAME, KIND, CURRENT, FORCE, STATE = range(6)
@@ -97,10 +98,8 @@ class ForcingPage(QWidget):
         self.open_runtime = QPushButton(tr("▶  Abrir runtime"))
         self.open_runtime.clicked.connect(lambda: host.start_runtime())
         top.addWidget(self.open_runtime)
-        self.search = QLineEdit()
+        self.search = search_field(tr("Filtrar la lista…"))
         self.search.setObjectName("searchField")
-        self.search.setPlaceholderText(tr("🔍 Filtrar la lista…"))
-        self.search.setClearButtonEnabled(True)
         self.search.setFixedWidth(260)
         self.search.textChanged.connect(self.rebuild)
         top.addWidget(self.search)

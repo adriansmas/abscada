@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (QComboBox, QCompleter, QGridLayout, QHBoxLayout, 
 from . import recording
 from .dialogs import EditorDialog
 from .i18n import tr
+from .theme import search_field
 from .structures import PRIMITIVES, root as root_of, segments
 from .variable_tree import ACCESS, FOLDER_ROW, INITIAL, LINK, NAME, RECORDING, VariableModel
 
@@ -153,8 +154,7 @@ class TagPicker(QWidget):
         self.model = PickerModel(studio, None if options is None else [path for path in options if not path.startswith("$")], several)
         self.model.setParent(self)
         layout = QVBoxLayout(self); layout.setContentsMargins(0, 0, 0, 0)
-        self.search = QLineEdit(); self.search.setObjectName("pickerSearch"); self.search.setClearButtonEnabled(True)
-        self.search.setPlaceholderText(tr("🔍 Buscar por ruta, tipo, conexión o dirección"))
+        self.search = search_field(tr("Buscar por ruta, tipo, conexión o dirección")); self.search.setObjectName("pickerSearch")
         layout.addWidget(self.search)
         project, filters = studio.project, QHBoxLayout()
         def combo(name, options):
@@ -180,7 +180,7 @@ class TagPicker(QWidget):
         self.view.setModel(self.model)
         self.view.setUniformRowHeights(True); self.view.setAlternatingRowColors(True); self.view.setIndentation(18)
         self.view.setSelectionMode(QTreeView.SelectionMode.ExtendedSelection if several else QTreeView.SelectionMode.SingleSelection)
-        self.view.setMinimumHeight(180)
+        self.view.setMinimumHeight(130)
         header = self.view.header()
         header.setResizeContentsPrecision(30); header.setStretchLastSection(False)
         header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)

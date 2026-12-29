@@ -9,7 +9,7 @@ Every error is a ValueError with an attribute ``document``: the file it is in.
 from __future__ import annotations
 
 from . import structures
-from . import variable_links
+from .checked_variables import CheckedVariables
 from .i18n import tr
 from .project_documents import file_of
 from .screen_validation import DocumentCheck, check_expanded, check_nesting
@@ -17,7 +17,9 @@ from .structures import PRIMITIVES
 from .validation import filenames, located
 
 
-def validate(project):
+def validate(project, checked=None, packed=None):
+    """``checked``: the CheckedVariables of an earlier check, so as not to repeat what has not changed;
+    ``packed``: its variables already packed, if the caller has them."""
     from .faceplate_libraries import validate_links
     from .project_languages import default_language, resolved_project
     from .project_languages import validate as validate_texts, validate_codes
@@ -32,10 +34,13 @@ def validate(project):
     project = resolved_project(project, default_language(project))
 
     _check_names(project)
-    tags = _check_variables(project)
+    checked = CheckedVariables() if checked is None else checked
+    with located(file_of("variables")) as place:
+        variables = checked.check(project, place, packed)
+    tags = checked.merged(variables)
     _check_operations(project, tags)
     _check_connections(project)
-    _check_links(project, tags)
+    _check_links(project, checked, variables)
     _check_startup(project)
     roots = {variable["name"]: variable["type"] for variable in project.variables}
     for attribute in ("screens", "faceplates"):
@@ -83,7 +88,8 @@ def check_shapes(project, only=None):
         if key in owner:
             expect(owner[key], list, where + key)
             for position, item in enumerate(owner[key], 1):
-                expect(item, dict, f"{where}{key} {position}")
+                if not isinstance(item, dict):
+                    expect(item, dict, f"{where}{key} {position}")
         elif required:
             raise ValueError(tr("falta «{key}»", key=key))
 
@@ -130,41 +136,13 @@ def _check_names(project):
         if not isinstance(project.manifest.get("name"), str) or not project.manifest["name"]:
             raise ValueError(tr("El proyecto necesita un nombre"))
     with located(file_of("variables")) as place:
-        names = []
-        for position, variable in enumerate(project.variables, 1):
-            place.item = f"variables {position}"
-            names.append(variable["name"])
-        if any(not structures.valid_name(name) for name in names) or len(names) != len(set(names)):
+        nameless = next((position for position, variable in enumerate(project.variables, 1) if "name" not in variable), None)
+        place.item = f"variables {nameless}" if nameless else ""
+        names = [variable["name"] for variable in project.variables]
+        if len(names) != len(set(names)):       # each name on its own: see checked_variables
             raise ValueError(tr("Nombres de variables vacíos, duplicados o con puntos"))
     with located(file_of("types")):
         structures.check_definitions(project.types)
-
-
-def _check_variables(project):
-    """Each variable on its own; returns the expanded tags."""
-    with located(file_of("variables")) as place:
-        for variable in project.variables:
-            place.item = variable["name"]
-            for key in ("type", "initial"):
-                if key not in variable:
-                    raise ValueError(tr("{name}: falta «{key}»", name=variable["name"], key=key))
-            if not isinstance(variable["type"], str) or not structures.known(variable["type"], project.types):
-                raise ValueError(tr("Tipo inválido o recursivo: {kind}", kind=variable["type"]))
-            variable_links.check(variable)
-            overrides = variable.get("overrides", {})
-            if not isinstance(overrides, dict) or not all(isinstance(value, dict) for value in overrides.values()):
-                raise ValueError(tr("{name}: «overrides» debe ser un objeto con los ajustes de cada campo", name=variable["name"]))
-        place.item = ""
-        tags = project.tags()
-        for variable in project.variables:
-            # Links and overrides of fields that no longer exist would come back with an old
-            # address if a field with that name were created again.
-            place.item = name = variable["name"]
-            orphans = [key for key in variable.get("bindings", {}) if key not in tags or structures.root(key) != name]
-            orphans += [key for key in variable.get("overrides", {}) if structures.join(name, key) not in tags]
-            if orphans:
-                raise ValueError(tr("{name}: enlaces o ajustes de campos inexistentes: {fields}", name=name, fields=", ".join(orphans)))
-    return tags
 
 
 def _check_connections(project):
@@ -184,25 +162,12 @@ def _check_connections(project):
             definition(connection["protocol"]).validate_connection(connection)
 
 
-def _check_links(project, tags):
+def _check_links(project, checked, variables):
     """Links of the variables against the connections they name."""
     from .connectors import definition
     protocols = {connection["id"]: definition(connection["protocol"]) for connection in project.connections}
     with located(file_of("variables")) as place:
-        for name, tag in tags.items():
-            place.item = name
-            writable = tag.get("writable", False)
-            if not isinstance(writable, bool):
-                raise ValueError(tr("{name}: writable debe ser booleano", name=name))
-            if "binding" not in tag:
-                continue
-            link = tag["binding"]
-            if link["connection"] not in protocols:
-                raise ValueError(tr("{name}: conexión inexistente", name=name))
-            protocol = protocols[link["connection"]]
-            if link.get("version", 1) != protocol.version:
-                raise ValueError(tr("{name}: versión de enlace no soportada", name=name))
-            variable_links.check_address(name, protocol, link, tag["type"], writable)
+        checked.check_links(variables, project, protocols, place)
 
 
 # -- the other domains ---------------------------------------------------------------------------
@@ -210,8 +175,8 @@ def _check_links(project, tags):
 def _check_operations(project, tags):
     from .operational_config import OPERATIONS
     for attribute, check in OPERATIONS:
-        with located(file_of(attribute)):
-            check(project, tags)
+        with located(file_of(attribute)) as place:
+            check(project, tags, place)
 
 
 def _check_startup(project):

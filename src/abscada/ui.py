@@ -1,7 +1,6 @@
 """Engineering workspace. Live operation belongs to RuntimeWindow."""
 from __future__ import annotations
 import copy
-import re
 import uuid
 from PySide6.QtCore import Qt, QModelIndex, QPersistentModelIndex, QSize, QMimeData, QPointF, QSettings, QTimer
 from PySide6.QtGui import QAction, QDrag
@@ -24,7 +23,9 @@ from .connectors import REGISTRY, definition
 from .protocol_editor import ProtocolForm
 from .project_actions import ProjectActions
 from .graphics import TOOL_NAMES, tool_icon, CanvasScene, CanvasView, ElementItem
-from .theme import STYLE, STUDIO_STYLE, configure_fonts
+from .flexible_bar import FlexibleBar
+from .column_widths import ColumnWidths
+from .theme import STYLE, STUDIO_STYLE, breakable, prepare_application, search_field
 from .runtime_window import RuntimeWindow
 from .engineering import OperationalEngineering
 from .drawing import PATH_KINDS, SHAPE_KINDS
@@ -73,7 +74,7 @@ class Toolbox(QListWidget):
         self.setIconSize(QSize(24, 24))
 
         self.setDragEnabled(True)
-        self.setMinimumHeight(204)
+        self.setMinimumHeight(70)
         listed = set()
         for title, kinds in TOOL_GROUPS:
             kinds = kinds or tuple(k for k in TOOL_NAMES if k in PATH_KINDS | SHAPE_KINDS)
@@ -138,10 +139,11 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         self.document_name = project.manifest["startup_screen"]
         self.interacting = False      # an element is being dragged or moved with the keys
         self._insertion_counter = 0
-        self.setFont(configure_fonts())
+        self.setFont(prepare_application())
         self.setStyleSheet(STYLE + STUDIO_STYLE)
         self.resize(1440, 860)
-        self.setMinimumSize(980, 650)
+        # A laptop of 1366 × 768 with the texts at 150 % has 911 × 512, less the bars of the system.
+        self.setMinimumSize(860, 420)
         root = QWidget()
         row = QHBoxLayout(root)
         row.setContentsMargins(0, 0, 0, 0)
@@ -155,6 +157,7 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         main.setContentsMargins(10, 8, 10, 6)
         main.setSpacing(6)
         top = QHBoxLayout()
+        top.setContentsMargins(0, 0, 0, 0)
         titles = QVBoxLayout()
         self.page_title = label(tr("Pantallas"), "pageTitle")
         titles.addWidget(self.page_title)
@@ -183,14 +186,19 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         self.mode_label = label(tr("MODO DISEÑO"), "designBadge")
         self.mode_label.setFixedHeight(28)
         top.addWidget(self.mode_label)
-        self.runtime_changed=label(tr('Cambios posteriores al arranque'),'muted');self.runtime_changed.hide();top.addWidget(self.runtime_changed)
+        self.runtime_changed=label(tr('Cambios posteriores al arranque'),'muted');self.runtime_changed.setToolTip(self.runtime_changed.text());self.runtime_changed.hide();top.addWidget(self.runtime_changed)
         self.restart_button=button(tr('Reiniciar con cambios'),self.restart_runtime);self.restart_button.hide();top.addWidget(self.restart_button)
         self.stop_button = button(tr("Detener runtime"), self.stop_runtime)
         self.stop_button.hide()
         top.addWidget(self.stop_button)
         self.run_button = button(tr("▶  Abrir runtime"), self.start_runtime, True)
         top.addWidget(self.run_button)
-        main.addLayout(top)
+        self.header = FlexibleBar(top)
+        self.header.shorten(self.mode_label)
+        self.header.shorten(self.unsaved_label, tr("● Guardar"))
+        self.header.shorten(self.draft_label, tr("✎ Texto sin confirmar"))
+        self.header.shorten(self.runtime_changed, tr("Con cambios"))
+        main.addWidget(self.header)
         self.pages = QStackedWidget()
         main.addWidget(self.pages, 1)
         row.addWidget(workspace, 1)
@@ -446,6 +454,7 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         tools.addWidget(self.document_label)
         tools.addStretch()
         self.canvas_actions = []
+        self.canvas_buttons = []       # also in the «Edición» menu
         for title, callback, shortcut, visible in ((tr("Copiar"), self.copy_elements, "Ctrl+C", False), (tr("Cortar"), self.cut_elements, "Ctrl+X", False),
                                                    (tr("Pegar"), self.paste_elements, "Ctrl+V", False),
                                                    (tr("Duplicar"), self.duplicate_element, "Ctrl+D", True), (tr("Eliminar"), self.delete_element, "Delete", True)):
@@ -456,11 +465,11 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
             self.canvas_actions.append(action)
             action.triggered.connect(self.guarded(callback))
             if visible:
-                tools.addWidget(button(title, callback))
+                self.canvas_buttons.append(button(title, callback)); tools.addWidget(self.canvas_buttons[-1])
         self.snap_action = QCheckBox(tr("Ajustar a cuadrícula"))
-        self.snap_action.setChecked(True)
+        self.snap_action.setChecked(True); self.snap_action.setToolTip(tr("Ajustar a cuadrícula"))
         tools.addWidget(self.snap_action)
-        self.zoom_field = QComboBox(); self.zoom_field.setMinimumWidth(112); self.zoom_field.addItems([tr("Encajar"),"50%","75%","100%","150%","200%"])
+        self.zoom_field = QComboBox(); self.zoom_field.setMinimumWidth(126); self.zoom_field.addItems([tr("Encajar"),"50%","75%","100%","150%","200%"])
         def zoom():
             if self.zoom_field.currentIndex()==0:
                 self.view.fit_canvas()
@@ -468,7 +477,8 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
                 factor = int(self.zoom_field.currentText().rstrip("%"))/100
                 self.view.auto_fit=False; self.view.resetTransform(); self.view.scale(factor,factor)
         self.zoom_field.activated.connect(zoom); tools.addWidget(self.zoom_field)
-        self.canvas_bar = bar = QWidget(); bar.setObjectName("canvasBar"); bar.setLayout(tools)
+        self.canvas_bar = bar = FlexibleBar(tools); bar.setObjectName("canvasBar")
+        bar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         tools.setContentsMargins(8, 4, 8, 4)
         layout.addWidget(bar)
         self.graphics_splitter = QSplitter()
@@ -515,7 +525,7 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         self.toolbox = Toolbox()
         self.toolbox.itemClicked.connect(lambda item: item.data(Qt.ItemDataRole.UserRole) and self.add_element(item.data(Qt.ItemDataRole.UserRole)))
         self.tool_options=QWidget(); options=QVBoxLayout(self.tool_options);options.setContentsMargins(0,0,0,0)
-        self.tool_search=QLineEdit();self.tool_search.setPlaceholderText(tr('🔍 Buscar herramienta…'));self.tool_search.setClearButtonEnabled(True)
+        self.tool_search=search_field(tr('Buscar herramienta…'))
         options.addWidget(self.tool_search);box.addWidget(self.tool_options)
         self.tool_search.textChanged.connect(self.toolbox.filter)
         def collapse_tools(checked):
@@ -535,6 +545,7 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
             self.view.addAction(action)
         self.first_steps = FirstSteps(self)
         center_layout.addWidget(self.first_steps)
+        self.view.setMinimumHeight(100)
         center_layout.addWidget(self.view, 1)
         splitter.addWidget(center)
         self.inspector = Inspector(self)
@@ -568,11 +579,13 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(0, 0, 0, 0)
-        tools = QHBoxLayout()
-        tools.addWidget(button(tr("+ Nueva variable"), self.add_variable, True))
+        tools = QHBoxLayout(); tools.setContentsMargins(0, 0, 0, 0)
+        create = button(tr("+ Nueva variable"), self.add_variable, True); create.setToolTip(create.text())
+        load = button(tr("Importar tabla…"), self.guarded(self.import_variables)); load.setToolTip(load.text())
+        tools.addWidget(create)
         tools.addWidget(button(tr("Editar…"), self.edit_variable_form))
         tools.addWidget(button(tr("Duplicar…"), self.duplicate_variable))
-        tools.addWidget(button(tr("Importar tabla…"), self.guarded(self.import_variables)))
+        tools.addWidget(load)
         more = QToolButton(); more.setText(tr("Más")); more.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         more_menu = QMenu(more)
         more_menu.addAction(tr("Importar DB de TIA Portal…"), self.guarded(self.import_tia_db))
@@ -587,15 +600,16 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         more.setMenu(more_menu); tools.addWidget(more)
         tools.addStretch()
         # A search box, clearly apart from the creation buttons: typing here only filters the list.
-        self.filter = QLineEdit()
+        self.filter = search_field(tr("Filtrar la lista…"))
         self.filter.setObjectName("searchField")
-        self.filter.setPlaceholderText(tr("🔍 Filtrar la lista…"))
         self.filter.setToolTip(tr("Muestra solo las variables cuyo nombre, tipo, conexión o dirección contienen este texto"))
-        self.filter.setClearButtonEnabled(True)
-        self.filter.setFixedWidth(300)
+        self.filter.setMinimumWidth(130); self.filter.setMaximumWidth(300)
         self.filter.textChanged.connect(self.filter_variables_later)
-        tools.addWidget(self.filter)
-        layout.addLayout(tools)
+        tools.addWidget(self.filter, 1000)     # up to its maximum, before the gap
+        bar = FlexibleBar(tools)
+        bar.shorten(load, tr("Importar…"))
+        bar.shorten(create, tr("+ Nueva"))
+        layout.addWidget(bar)
         self.filter_notice = QLabel(); self.filter_notice.setObjectName("filterNotice"); self.filter_notice.hide()
         self.filter_notice.setTextFormat(Qt.TextFormat.RichText)
         self.filter_notice.linkActivated.connect(lambda link: self.filter.clear())
@@ -617,9 +631,10 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         layout.addWidget(self.table, 1)
         self.variables_page = page
 
-    def make_table(self, headers):
-        table = QTableWidget(0, len(headers))
-        table.setHorizontalHeaderLabels(headers)
+    def make_table(self, name, columns, main):
+        """``columns``: (key, title); ``main``, the one with most room."""
+        table = QTableWidget(0, len(columns))
+        table.setHorizontalHeaderLabels([title for key, title in columns])
         table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
@@ -627,12 +642,15 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         # The row number is the position in the project file; the header shows it.
         table.verticalHeader().setDefaultSectionSize(42)
         table.verticalHeader().setMinimumWidth(34)
-        table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        table.widths = ColumnWidths(table, name, [key for key, title in columns], main)
         return table
 
     def build_catalogs(self):
-        for key, title, headers in (("types", tr("+ Nuevo tipo"), [tr("Tipo"), tr("Campos"), tr("Definición")]),
-                                    ("connections", tr("+ Nueva conexión"), [tr("Nombre"), tr("Protocolo"), tr("Equipo"), tr("Ciclo"), tr("Peticiones por ciclo"), tr("Configuración"), tr("Runtime activo")])):
+        for key, title, main, columns in (
+                ("types", tr("+ Nuevo tipo"), "definition", [("name", tr("Tipo")), ("fields", tr("Campos")), ("definition", tr("Definición"))]),
+                ("connections", tr("+ Nueva conexión"), "settings", [
+                    ("name", tr("Nombre")), ("protocol", tr("Protocolo")), ("host", tr("Equipo")), ("cycle", tr("Ciclo")),
+                    ("requests", tr("Peticiones por ciclo")), ("settings", tr("Configuración")), ("live", tr("Runtime activo"))])):
             page = QWidget()
             layout = QVBoxLayout(page)
             layout.setContentsMargins(0, 0, 0, 0)
@@ -643,7 +661,7 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
             row.addWidget(button(tr("Eliminar"), lambda checked=False, k=key: self.delete_catalog(k)))
             row.addWidget(button(tr("JSON avanzado…"), lambda checked=False, k=key: self.edit_catalog_json(k)))
             layout.addLayout(row)
-            table = self.make_table(headers)
+            table = self.make_table(key, columns, main)
             table.cellDoubleClicked.connect(lambda row, col, k=key: self.edit_catalog(k, False))
             table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             table.customContextMenuRequested.connect(lambda pos, k=key, t=table: self.catalog_menu(k, t, t.viewport().mapToGlobal(pos), t.rowAt(pos.y())))
@@ -719,7 +737,8 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         self.refresh_layers()
         self.snap_action.blockSignals(True); self.snap_action.setChecked(document.get("snap_to_grid",True)); self.snap_action.blockSignals(False)
         startup = self.document_kind == "screens" and self.document_name == self.project.manifest["startup_screen"]
-        self.document_label.setText(self.document_name + (tr("  ▶ pantalla de inicio") if startup else ""))
+        self.document_label.setText(tr("{name}  ▶ inicio", name=self.document_name) if startup else self.document_name)
+        self.document_label.setToolTip(tr("▶ Pantalla de inicio del runtime") if startup else "")
         if self.view.auto_fit:
             self.view.fit_canvas()
         self.show_properties()
@@ -771,8 +790,7 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         """Window title and project name, with an asterisk while there are changes to save."""
         name = self.project.manifest["name"]
         self.setWindowTitle("abSCADA Studio · " + name + (" *" if self.dirty else ""))
-        # Long names go on in the next line, also those without spaces.
-        self.project_label.setText(re.sub(r"([_./-])", "\\1\u200b", name))
+        self.project_label.setText(breakable(name))
         self.project_label.setToolTip(name)
 
     def mark_saved(self):
@@ -885,7 +903,7 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         if self.document_kind == "screens" and changes.only_inside("screens", self.document_name):
             self.project.validate_screen(self.document_name, self.index.tags())
         elif changes:
-            self.project.validate()
+            self.project.validate(self.index.checked, changes.packed.get("variables"))
 
     # What each Studio view shows, besides the drawing of the open document.
     VARIABLE_VIEWS = {"variables", "types", "connections", "historian"}
@@ -1154,10 +1172,14 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
                     self.index.recordings().get(node.key, ""))
             if not declared and not leaf:
                 spec = None
-        if spec == self.row_spec and (spec is None or table.widgets_at == index):
+        same_row, before = table.widgets_at == index, self.row_spec
+        if spec == before and (spec is None or same_row):
             return
         self.row_spec = spec
-        self.type_draft.reload(spec and spec[0], lambda: self.build_row_widgets(index, spec))
+        if spec and before and same_row and [spec[i] for i in (0, 2, 3, 4)] == [before[i] for i in (0, 2, 3, 4)]:
+            self.type_draft.reload(spec[0], self.fill_row_widgets)      # the same widgets with other values
+        else:
+            self.type_draft.reload(spec and spec[0], lambda: self.build_row_widgets(index, spec))
 
     def build_row_widgets(self, index, spec):
         self.type_draft.forget("type")
@@ -1167,20 +1189,31 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
         name, kind, types, leaf, files, assigned = spec
         widgets = {}
         if types is not None:
-            widgets[KIND] = combo = self.variable_type_combo(kind)
-            self.type_draft.watch("type", combo)
+            widgets[KIND] = self.variable_type_combo(kind)
+            self.type_draft.watch("type", widgets[KIND])
         if leaf:
             widgets[LINK] = button(tr("Enlace…"), lambda: self.tag_form(name))
             widgets[RECORDING] = record = QComboBox()
             record.addItem(tr("Ninguno"), "")
             for identifier, title in files:
                 record.addItem(title, identifier)
-            record.setCurrentIndex(max(0, record.findData(assigned)))
             record.currentIndexChanged.connect(lambda _: self.mutate(lambda: recording.assign(self.project, name, record.currentData())))
         else:
             row = QPersistentModelIndex(index)
             widgets[LINK] = button(tr("Campos"), lambda: self.table.setExpanded(QModelIndex(row), not self.table.isExpanded(QModelIndex(row))))
+        self.row_widgets = widgets
+        self.fill_row_widgets()
         self.table.set_row_widgets(index, widgets)
+
+    def fill_row_widgets(self):
+        name, kind, types, leaf, files, assigned = self.row_spec
+        if KIND in self.row_widgets:
+            self.row_widgets[KIND].setCurrentText(kind)
+        if RECORDING in self.row_widgets:
+            record = self.row_widgets[RECORDING]
+            record.blockSignals(True)
+            record.setCurrentIndex(max(0, record.findData(assigned)))
+            record.blockSignals(False)
 
     def filter_variables_later(self, *args):
         """Typing in the filter of a long list rebuilds it once the user pauses, not at every key."""
@@ -1201,6 +1234,7 @@ class Window(VariableForms, DrawingActions, ProjectActions, ProjectTreeActions, 
                 item = QTableWidgetItem(str(value))
                 item.setToolTip(str(value))
                 table.setItem(i, j, item)
+        table.widths.measure()
 
     def refresh_catalogs(self, changed=None):
         """The lists of the other sections; only those that show something of ``changed``."""

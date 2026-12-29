@@ -213,6 +213,7 @@ def test_a_new_project_can_have_an_alarm_at_once(tmp_path, monkeypatch, studio):
     from abscada import start_dialog
     monkeypatch.setattr(start_dialog.QFileDialog, "getSaveFileName", lambda *a: (str(tmp_path / "Nueva.abscada"), ""))
     monkeypatch.setattr(start_dialog.QInputDialog, "getText", lambda *a, **k: ("Nueva", True))
+    monkeypatch.setattr(start_dialog, "ask_first_users", lambda parent, project: False)
     project = Project.load(start_dialog.ask_new_project(None))
     assert [category["name"] for category in project.alarms["categories"]] == ["General"]
 

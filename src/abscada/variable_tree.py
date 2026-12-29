@@ -5,12 +5,13 @@ when the structure is opened, and the text of a row is worked out when it is pai
 change ``VariableModel.sync`` compares the wanted rows with the existing ones and only inserts
 and removes the difference, so what the user has open, selected or half typed stays in place.
 """
-from PySide6.QtCore import QAbstractItemModel, QModelIndex, QObject, QPersistentModelIndex, QSize, Qt
+from PySide6.QtCore import QAbstractItemModel, QModelIndex, QObject, QPersistentModelIndex, QPoint, QSize, Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QHeaderView, QTreeView, QVBoxLayout, QWidget
 
 from . import recording
 from .connectors import binding_summary
+from .column_widths import SpareWidth
 from .i18n import tr
 from .numbered_rows import NUMBER_ROLE, NumberedDelegate
 from .screen_tree import folders as folder_paths, parent_folder
@@ -20,6 +21,7 @@ KEY_ROLE = Qt.ItemDataRole.UserRole      # path of the variable or field, or one
 NEW_ROW = "\0new-variable"               # the row where the next variable is typed
 FOLDER_ROW = "\0folder:"                 # a folder: this prefix and its path
 NAME, KIND, INITIAL, ACCESS, CONNECTION, LOCATION, LINK, RECORDING = range(8)
+COLUMNS = 8
 ROW_HEIGHT = 38
 
 
@@ -55,6 +57,8 @@ class VariableModel(QAbstractItemModel):
         self.bold = QFont(); self.bold.setBold(True)
 
     # --- structure for Qt -------------------------------------------------------------------------
+    # Each time a row appears or goes away the view asks ``index`` and ``hasChildren`` for every
+    # row, so they are short (the root is node 0, the identifier of an invalid index); ``flags`` is that of Qt, which is what the rows need, for the same reason.
 
     def node(self, index):
         return self.nodes.get(index.internalId(), self.root) if index.isValid() else self.root
@@ -63,10 +67,10 @@ class VariableModel(QAbstractItemModel):
         return QModelIndex() if node is self.root else self.createIndex(node.row, column, node.id)
 
     def index(self, row, column, parent=QModelIndex()):
-        children = self.node(parent).children or ()
-        if parent.column() > 0 or not 0 <= row < len(children) or not 0 <= column < len(self.titles):
-            return QModelIndex()
-        return self.createIndex(row, column, children[row].id)
+        children = self.nodes.get(parent.internalId(), self.root).children or ()
+        if 0 <= row < len(children) and 0 <= column < COLUMNS and parent.column() <= 0:
+            return self.createIndex(row, column, children[row].id)
+        return QModelIndex()
 
     def parent(self, index=None):
         if index is None:
@@ -78,11 +82,10 @@ class VariableModel(QAbstractItemModel):
         return 0 if parent.column() > 0 else len(self.node(parent).children or ())
 
     def columnCount(self, parent=QModelIndex()):
-        return len(self.titles)
+        return COLUMNS
 
     def hasChildren(self, parent=QModelIndex()):
-        node = self.node(parent)
-        return parent.column() <= 0 and (node.children is None or bool(node.children))
+        return self.nodes.get(parent.internalId(), self.root).children != [] and parent.column() <= 0
 
     def canFetchMore(self, parent):
         return self.node(parent).children is None
@@ -93,9 +96,6 @@ class VariableModel(QAbstractItemModel):
             children = self.fields_of(node)
             node.children = []
             self._insert(node, 0, children)
-
-    def flags(self, index):
-        return Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable if index.isValid() else Qt.ItemFlag.NoItemFlags
 
     def headerData(self, section, orientation, role=Qt.ItemDataRole.DisplayRole):
         if role == Qt.ItemDataRole.DisplayRole and orientation == Qt.Orientation.Horizontal:
@@ -218,22 +218,33 @@ class VariableModel(QAbstractItemModel):
         self.endRemoveRows()
         self._abandon(removed)
 
-    def _sync(self, parent, wanted, added):
-        """Rows of ``parent`` become ``wanted``: what they share at both ends is not touched."""
-        current, start, end = parent.children, 0, 0
+    @staticmethod
+    def _shared(current, wanted):
+        """How many rows two lists share at the start and at the end."""
+        start = end = 0
         shortest = min(len(current), len(wanted))
         while start < shortest and current[start] is wanted[start]:
             start += 1
         while end < shortest - start and current[-1 - end] is wanted[-1 - end]:
             end += 1
+        return start, end
+
+    def _sync(self, parent, wanted, added):
+        """Rows of ``parent`` become ``wanted``: what they share at both ends is not touched.
+        Returns whether there was something to change."""
+        current = parent.children
+        start, end = self._shared(current, wanted)
         # A kept node in the middle is taken out and put back: it needs a new identity for Qt.
         middle = wanted[start:len(wanted) - end]
+        if not middle and start + end == len(current):
+            return False
         self._remove(parent, start, len(current) - end - start)
         for node in middle:
             node.id = 0
             self._forget_ids(node)
         self._insert(parent, start, middle)
         added.extend(middle)
+        return True
 
     def _forget_ids(self, node):
         for child in node.children or ():
@@ -244,9 +255,9 @@ class VariableModel(QAbstractItemModel):
         """The leaves that pass a filter (not empty)."""
         return [path for paths in self.host.index.matching(query).values() for path in paths]
 
-    def sync(self, query, types_changed=False):
-        """Bring the rows up to date with the project and the filter. The new row must be out.
-        Returns the nodes that are new for the view."""
+    def plan(self, query, types_changed=False):
+        """The rows of each folder for the project and the filter as they are now, and how many
+        variables they show. Nothing moves yet."""
         project = self.host.project
         self.types_version += bool(types_changed)
         self.query = query
@@ -282,17 +293,56 @@ class VariableModel(QAbstractItemModel):
             content[parent_folder(path)].append(folder)
         for number, variable in shown:
             name, kind, folder = variable["name"], variable["type"], variable.get("folder", "")
-            row = node(name, name, kind, (kind, folder, None if kind in PRIMITIVES else shape))
-            row.number = number
+            row = known.get(name)
+            if row is not None and kind in PRIMITIVES and row.signature == folder:
+                self.top[name] = row             # most of them, so it goes first
+            else:
+                row = node(name, name, kind, folder if kind in PRIMITIVES else (kind, folder, shape))
+            row.number, row.kind = number, kind
             content[folder].append(row)
+        return content, len(shown)
 
-        added = []
+    def position(self, content, above, folder):
+        """Where the new row goes: ``(folder, row)``, above that variable or at the end of ``folder``."""
+        node = self.top.get(above) if above else None
+        if node is not None:
+            for path, nodes in content.items():
+                if node in nodes:
+                    return path, nodes.index(node)
+        path = folder if folder in content else ""
+        return path, len(content[path])
+
+    def with_entry(self, content, place):
+        """Put the new row in ``content`` if it can stay where it is while the others change. If
+        not, it has to be taken out first: the view destroys the field of a row that goes away."""
+        path, row = place
+        parent = self.top.get(FOLDER_ROW + path) if path else self.root
+        if self.entry is None or self.entry.parent is not parent:
+            return False
+        wanted = content[path][:row] + [self.entry] + content[path][row:]
+        start, end = self._shared(parent.children, wanted)
+        if start <= self.entry.row < len(parent.children) - end:
+            return False
+        content[path] = wanted
+        return True
+
+    def sync(self, query, types_changed=False):
+        """Bring the rows up to date with the project and the filter. The new row must be out.
+        Returns the nodes that are new for the view and how many variables are shown."""
+        content, shown = self.plan(query, types_changed)
+        added, _ = self.arrange(content)
+        if self.root.children:
+            self.dataChanged.emit(self.index(0, 0), self.index(len(self.root.children) - 1, COLUMNS - 1))
+        return added, shown
+
+    def arrange(self, content):
+        """The rows become those of ``content`` (see ``plan``). Returns the nodes that are new for
+        the view and whether any row came or went. The texts of the others are read when painted."""
+        added, moved = [], False
         for path, wanted in content.items():      # parents come before their subfolders
             parent = self.top[FOLDER_ROW + path] if path else self.root
-            self._sync(parent, wanted, added)
-        if self.root.children:
-            self.dataChanged.emit(self.index(0, 0), self.index(len(self.root.children) - 1, len(self.titles) - 1))
-        return added, len(shown)
+            moved = self._sync(parent, wanted, added) or moved
+        return added, moved
 
     def find(self, key):
         """Index of a variable, field, folder or the new row; invalid if it is not shown.
@@ -344,11 +394,10 @@ class VariableTree(QTreeView):
         # Measured from the visible rows only: a long list stays fast to fill.
         header.setResizeContentsPrecision(30)
         header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(NAME, QHeaderView.ResizeMode.Stretch)
-        header.setStretchLastSection(False)
         for column, width in ((LINK, 96), (RECORDING, 150)):
             header.setSectionResizeMode(column, QHeaderView.ResizeMode.Fixed)
             self.setColumnWidth(column, width)
+        SpareWidth(self, header, NAME, 190)
         self.setItemDelegateForColumn(0, NumberedDelegate(self))
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.expanded.connect(self._opened)
@@ -379,6 +428,12 @@ class VariableTree(QTreeView):
         """Another project: nothing is open or known."""
         self.opened.clear(); self.seen_folders.clear()
 
+    def updateEditorGeometries(self):
+        # Qt asks for it after every row that comes or goes, which lays out the whole list each
+        # time; once all are in place the layout does it.
+        if not self.refreshing:
+            super().updateEditorGeometries()
+
     # --- open branches --------------------------------------------------------------------------------
 
     def _opened(self, index):
@@ -402,14 +457,18 @@ class VariableTree(QTreeView):
     def refresh(self, query="", above=None, folder="", types_changed=False):
         """Show the project as it is now. The new row goes above the variable ``above``, or at the
         end of ``folder``. Returns how many variables are shown."""
+        content, shown = self.source.plan(query, types_changed)
+        place = self.source.position(content, above, folder)
         current, scroll = self.current_key(), self.verticalScrollBar().value()
         self.refreshing = True
-        focused = self._lift_entry()
-        added, shown = self.source.sync(query, types_changed)
-        for path in folder_paths(self.host.project, "variables"):
+        focused = None if self.source.with_entry(content, place) else self._lift_entry()
+        added, moved = self.source.arrange(content)
+        for path in filter(None, content):
             if path not in self.seen_folders:       # a folder seen for the first time starts open
                 self.seen_folders.add(path); self.opened.add(FOLDER_ROW + path)
-        self._place_entry(above, folder, focused)
+        if focused is not None:
+            self._place_entry(place, focused)
+        self._open(self.source.index_of(self.source.entry.parent))
         if query:
             self.expandAll()
         else:
@@ -420,6 +479,11 @@ class VariableTree(QTreeView):
                     self.expand(self.source.index_of(node))
         self.refreshing = False
         self.viewport().update()
+        first = QModelIndex() if moved else self.indexAt(QPoint(0, 0))
+        if first.isValid():
+            # All the visible texts are read again when painting; one row is enough for the view to
+            # measure the columns, and telling it about thousands costs more than the rest.
+            self.source.dataChanged.emit(first, first.siblingAtColumn(COLUMNS - 1))
         if current and self.current_key() != current:
             index = self.find(current)
             if index.isValid():
@@ -439,22 +503,20 @@ class VariableTree(QTreeView):
         self.entry.moving = False
         return focused
 
-    def _place_entry(self, above, folder, focused):
-        target = self.find(above) if above else QModelIndex()
-        if target.isValid():
-            parent, row = target.parent(), target.row()
-        else:
-            parent = self.find(FOLDER_ROW + folder) if folder else QModelIndex()
-            row = self.source.rowCount(parent)
-        index = self.source.place_entry(parent, row)
+    def _open(self, parent):
+        """The branch where the new row is."""
+        if parent.isValid():
+            self.opened.add(self.key(parent))
+            self.expand(parent)
+
+    def _place_entry(self, place, focused):
+        folder, row = place
+        index = self.source.place_entry(self.find(FOLDER_ROW + folder) if folder else QModelIndex(), row)
         cell = QWidget(); layout = QVBoxLayout(cell); layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.entry)
         self.setIndexWidget(index, cell)
         cell.setFocusProxy(self.entry)
         self.entry.show()
-        if parent.isValid():
-            self.opened.add(self.key(parent))
-            self.expand(parent)
         if focused:
             self.entry.setFocus()
 

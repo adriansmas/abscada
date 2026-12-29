@@ -151,7 +151,7 @@ ACTIONS = {
 }
 TITLES = {
     "toggle": "Alternar marcha / paro", "set": "Escribir valor", "screen": "Abrir pantalla", "popup": "Abrir emergente",
-    "faceplate_popup": "Abrir objeto de librería emergente", "close_popup": "Cerrar emergente", "script": "Ejecutar script",
+    "faceplate_popup": "Abrir objeto emergente", "close_popup": "Cerrar emergente", "script": "Ejecutar script",
     "set_language": "Cambiar idioma", "momentary": "Pulsador momentáneo (1 / 0)", "press_release": "Escribir al pulsar y soltar",
     "sequence": "Lista de acciones"}
 # What is written in each property, and what the project keeps.

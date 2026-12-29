@@ -130,6 +130,11 @@ def verify_password(password, record):
     return hmac.compare_digest(digest, base64.b64decode(record["hash"]))
 
 
+def check_user_name(name):
+    if not _NAME.match(name or ""):
+        raise ValueError(tr("Nombre de usuario inválido: letras, números, punto, guion y guion bajo"))
+
+
 def check_password_policy(name, password, policy):
     if not isinstance(password, str) or len(password) < policy["password_min_length"]:
         raise ValueError(tr("La contraseña necesita al menos {password_min_length} caracteres", password_min_length=policy['password_min_length']))
@@ -202,8 +207,7 @@ class UserStore:
             self._existing(name, data).update(values)
 
     def create(self, name, password, roles, policy, full_name="", must_change=True):
-        if not _NAME.match(name or ""):
-            raise ValueError(tr("Nombre de usuario inválido: letras, números, punto, guion y guion bajo"))
+        check_user_name(name)
         check_password_policy(name, password, policy)
         self._check_roles(roles, policy)
         now, hashed = time.time(), hash_password(password)
@@ -215,7 +219,7 @@ class UserStore:
 
     def set_language(self, name, code, languages):
         if code and code not in languages:
-            raise ValueError('Idioma de usuario no declarado en el proyecto')
+            raise ValueError(tr('Idioma de usuario no declarado en el proyecto'))
         self._update(name, language=code)
 
     def set_password(self, name, password, policy, must_change=False):

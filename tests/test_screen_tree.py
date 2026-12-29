@@ -125,7 +125,7 @@ def test_studio_tree_folders_startup_and_actions(hydro, monkeypatch):
         startup = items[("screens", "00_layout")]
         assert startup.text(0).endswith("▶ inicio") and startup.font(0).bold()
         assert startup.parent() is items[("folder", "Estructura")]
-        assert "pantalla de inicio" in window.document_label.text()
+        assert window.document_label.text().endswith("▶ inicio")
         # Dropping a screen on a folder moves it; the move can be undone.
         window.tree_drop(("screens", "30_grupo1"), ("folder", "Tendencias"))
         assert window.project.screens["30_grupo1"]["folder"] == "Tendencias"

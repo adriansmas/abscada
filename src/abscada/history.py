@@ -60,15 +60,18 @@ class Changes:
         return self.fields == {collection} and self.entries[collection] == {key}
 
 
-def _items(container):
-    return list(container.items()) if type(container) is dict else container
+def pack_collection(value):
+    """A whole collection. The items of a list go each on its own: in a list of 10 000 variables
+    the ones that differ are found without unpacking the others."""
+    return [pack(item) for item in value] if type(value) is list else pack(value)
 
 
-def _compare(old, new, path, out):
-    """Splices that turn ``old`` into ``new``: two dicts or two lists."""
-    is_dict = type(old) is dict
-    before, after = _items(old), _items(new)
-    a, b = [pack(item) for item in before], [pack(item) for item in after]
+def unpack_collection(packed):
+    return [unpack(item) for item in packed] if type(packed) is list else unpack(packed)
+
+
+def _differing(a, b):
+    """``(start, end of a, end of b)`` of the stretch where two lists differ."""
     shortest = min(len(a), len(b))
     start = 0
     while start < shortest and a[start] == b[start]:
@@ -76,21 +79,45 @@ def _compare(old, new, path, out):
     end = 0
     while end < shortest - start and a[-1 - end] == b[-1 - end]:
         end += 1
-    stop_a, stop_b = len(a) - end, len(b) - end
-    if is_dict:
-        paired = stop_a == stop_b and all(before[i][0] == after[i][0] for i in range(start, stop_a))
+    return start, len(a) - end, len(b) - end
+
+
+def _compare(x, y, path, out):
+    """Splices that turn the value ``x``, at ``path``, into ``y``."""
+    if type(x) is type(y) and type(x) in (dict, list) and x and y:
+        (_compare_dicts if type(x) is dict else _compare_lists)(x, y, path, out)
     else:
-        paired = stop_a == stop_b and stop_a - start <= MAX_PAIRED
-    if not paired:
-        if start < stop_a or start < stop_b:
-            out.append(Splice(path, start, pack(before[start:stop_a]), pack(after[start:stop_b])))
+        out.append(Splice(path[:-1], path[-1], pack([x]), pack([y])))
+
+
+def _compare_lists(old, new, path, out):
+    _compare_packed([pack(item) for item in old], [pack(item) for item in new], path, out)
+
+
+def _compare_packed(a, b, path, out):
+    """Two lists, given by their packed items."""
+    start, stop_a, stop_b = _differing(a, b)
+    if stop_a != stop_b or stop_a - start > MAX_PAIRED:
+        out.append(Splice(path, start, pack([unpack(item) for item in a[start:stop_a]]), pack([unpack(item) for item in b[start:stop_b]])))
+        return
+    for i in range(start, stop_a):
+        if a[i] != b[i]:
+            _compare(unpack(a[i]), unpack(b[i]), path + (i,), out)
+
+
+def _compare_dicts(old, new, path, out):
+    before, after = list(old.items()), list(new.items())
+    a, b = [pack(item) for item in before], [pack(item) for item in after]
+    start, stop_a, stop_b = _differing(a, b)
+    if stop_a != stop_b or any(before[i][0] != after[i][0] for i in range(start, stop_a)):
+        out.append(Splice(path, start, pack(before[start:stop_a]), pack(after[start:stop_b])))
         return
     for i in range(start, stop_a):
         if a[i] == b[i]:
             continue
-        x, y = (before[i][1], after[i][1]) if is_dict else (before[i], after[i])
+        key, x, y = before[i][0], before[i][1], after[i][1]
         if type(x) is type(y) and type(x) in (dict, list) and x and y:
-            _compare(x, y, path + (before[i][0] if is_dict else i,), out)
+            _compare(x, y, path + (key,), out)
         else:
             out.append(Splice(path, i, pack(before[i:i + 1]), pack(after[i:i + 1])))
 
@@ -100,11 +127,27 @@ def _apply(holder, splice, backwards):
     for step in splice.path:
         container = container[step]
     old, new = (splice.inserted, splice.removed) if backwards else (splice.removed, splice.inserted)
-    items = _items(container)
+    items = list(container.items()) if type(container) is dict else container
     items[splice.start:splice.start + len(unpack(old))] = unpack(new)
     if type(container) is dict:
         container.clear()
         container.update(items)
+
+
+def _apply_packed(packed, splice, backwards):
+    """The packed collection after ``splice``; its path starts at the collection (0)."""
+    if type(packed) is not list or not splice.path:      # the collection itself, or not a list
+        holder = [unpack_collection(packed)]
+        _apply(holder, splice, backwards)
+        return pack_collection(holder[0])
+    if len(splice.path) == 1:                            # whole items
+        old, new = (splice.inserted, splice.removed) if backwards else (splice.removed, splice.inserted)
+        stop = splice.start + len(unpack(old))
+        return packed[:splice.start] + [pack(item) for item in unpack(new)] + packed[stop:]
+    index = splice.path[1]                               # inside one item
+    item = [unpack(packed[index])]
+    _apply(item, Splice((0,) + splice.path[2:], splice.start, splice.removed, splice.inserted), backwards)
+    return packed[:index] + [pack(item[0])] + packed[index + 1:]
 
 
 @dataclass
@@ -127,7 +170,7 @@ class History:
     def reset(self, project):
         """Forget every step: ``project`` is the saved state."""
         self.past, self.future = [], []
-        self.packed = {name: pack(getattr(project, name)) for name in self.names}
+        self.packed = {name: pack_collection(getattr(project, name)) for name in self.names}
         self.state = self.saved = self._last_state = 0
 
     # --- comparing with the live project ----------------------------------------------------
@@ -137,14 +180,18 @@ class History:
         result = Changes()
         for name in self.names:
             value = getattr(project, name)
-            packed = pack(value)
-            if packed == self.packed[name]:
+            packed, before = pack_collection(value), self.packed[name]
+            if packed == before:
                 continue
-            old = unpack(self.packed[name])
             result.packed[name] = packed
             out = result.splices[name] = []
-            _compare([old], [value], (), out)
-            result.entries[name] = self._entries(old, value)
+            if type(packed) is type(before) is list:
+                result.entries[name] = None
+                _compare_packed(before, packed, (0,), out)
+            else:
+                old = unpack_collection(before)
+                result.entries[name] = self._entries(old, value)
+                _compare(old, value, (0,), out)
         return result
 
     @staticmethod
@@ -167,11 +214,11 @@ class History:
         replaced = set()
         for name in self.names:
             try:
-                same = pack(getattr(project, name)) == self.packed[name]
+                same = pack_collection(getattr(project, name)) == self.packed[name]
             except ValueError:   # something that is not project data was put in it
                 same = False
             if not same:
-                setattr(project, name, unpack(self.packed[name]))
+                setattr(project, name, unpack_collection(self.packed[name]))
                 replaced.add(name)
         return replaced
 
@@ -191,14 +238,14 @@ class History:
     def _move(self, project, step, backwards):
         result = Changes()
         for name, splices in step.splices.items():
-            old = unpack(self.packed[name])
-            holder = [unpack(self.packed[name])]
+            packed = before = self.packed[name]
             for splice in splices:      # in any order: they are in different places, whose paths no other moves
-                _apply(holder, splice, backwards)
-            setattr(project, name, holder[0])
-            self.packed[name] = result.packed[name] = pack(holder[0])
+                packed = _apply_packed(packed, splice, backwards)
+            self.packed[name] = result.packed[name] = packed
             result.splices[name] = splices
-            result.entries[name] = self._entries(old, holder[0])
+            value = unpack_collection(packed)
+            result.entries[name] = None if type(packed) is list else self._entries(unpack_collection(before), value)
+            setattr(project, name, value)
         self.state = step.before if backwards else step.after
         return result
 

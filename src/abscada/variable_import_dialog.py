@@ -324,13 +324,18 @@ class VariableImportDialog(EditorDialog):
         top = QHBoxLayout()
         button(tr("Pegar tabla"), "pasteTable", lambda: self.load(QApplication.clipboard().text()), top)
         button(tr("Abrir CSV…"), "openTable", self.open_file, top)
-        top.addSpacing(12)
+        top.addStretch()
         self.separator = combo("tableSeparator", [(tr("Automático"), None), (tr("Tabulador"), "\t"), (";", ";"), (",", ","), ("|", "|")], top,
                                tr("Separador"), self.read_again)
         self.titled = combo("tableTitled", [(tr("Automático"), None), (tr("Títulos"), True), (tr("Datos"), False)], top, tr("Primera fila"), self.read_again)
         self.decimal = combo("tableDecimal", [(tr("Automático"), None), (tr("Coma"), ","), (tr("Punto"), ".")], top, tr("Decimal"), self.change_options)
-        self.existing = combo("tableExisting", [(tr("Actualizarlas"), True), (tr("Dejarlas como están"), False)], top, tr("Las que ya existen"), self.change_options)
-        top.addStretch(); layout.addLayout(top)
+        layout.addLayout(top)
+        row = QHBoxLayout()
+        self.existing = combo("tableExisting", [(tr("Actualizarlas"), True), (tr("Dejarlas como están"), False)], row, tr("Las que ya existen"), self.change_options)
+        row.addStretch()
+        self.undo_button = button(tr("Deshacer"), "tableUndo", self.model.undo, row)
+        self.redo_button = button(tr("Rehacer"), "tableRedo", self.model.redo, row)
+        layout.addLayout(row)
 
         self.recovered = QLabel(); self.recovered.setObjectName("filterNotice"); self.recovered.hide()
         self.recovered.linkActivated.connect(lambda _: self.start_again()); layout.addWidget(self.recovered)
@@ -339,8 +344,6 @@ class VariableImportDialog(EditorDialog):
         self.show_field = combo("tableShow", [("", kind) for kind in (ALL, PROBLEMS, ADDED, CHANGED)], row, tr("Mostrar"),
                                 lambda *_: self.model.show_only(self.show_field.currentData()))
         self.summary = QLabel(); self.summary.setObjectName("tableSummary"); row.addWidget(self.summary, 1)
-        self.undo_button = button(tr("Deshacer"), "tableUndo", self.model.undo, row)
-        self.redo_button = button(tr("Rehacer"), "tableRedo", self.model.redo, row)
         layout.addLayout(row)
 
         self.view = TableView(self.model, studio.project); self.view.setObjectName("importTable")

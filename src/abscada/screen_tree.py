@@ -44,8 +44,8 @@ def _documents(project, kind):
 def folders(project, kind="screens"):
     """Every folder path (explicit, implied by a document, and all their parents), sorted."""
     result = set()
-    documents = _documents(project, kind).values()
-    for path in project.manifest.get(FOLDER_KEYS[kind], []) + [d.get("folder", "") for d in documents]:
+    documents = project.variables if kind == "variables" else _documents(project, kind).values()
+    for path in {*project.manifest.get(FOLDER_KEYS[kind], []), *(d.get("folder", "") for d in documents)}:
         parts = path.split("/") if path else []
         result.update("/".join(parts[:i]) for i in range(1, len(parts) + 1))
     return sorted(result, key=str.casefold)
@@ -57,9 +57,12 @@ def validate_folders(project):
         if not isinstance(explicit, list) or any(not isinstance(p, str) or not p or clean_folder(p) != p for p in explicit):
             raise ValueError(tr("{key} debe ser una lista de rutas de carpeta", key=key))
         documents = _documents(project, kind) if kind == "variables" else getattr(project, kind)
+        right = set()          # thousands of variables share a few folders
         for name, document in documents.items():
             folder = document.get("folder", "")
-            if not isinstance(folder, str) or clean_folder(folder) != folder:
+            if isinstance(folder, str) and (folder in right or clean_folder(folder) == folder):
+                right.add(folder)
+            else:
                 raise ValueError(tr("{name}: carpeta inválida", name=name))
 
 

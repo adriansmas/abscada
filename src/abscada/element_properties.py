@@ -38,16 +38,17 @@ class Property:
 
     ``name`` tells apart two properties kept under the same ``key``; ``inside`` is the dictionary
     of the element that holds it. ``optional``: it is taken out when it is left empty or with its
-    default. ``required``: a button that starts an action needs it, so it gets its default."""
+    default. ``required``: a button that starts an action needs it, so it gets its default.
+    ``above``: its title goes over it, not beside it, as what it shows is long."""
     whole_row = False
 
     def __init__(self, key, title="", kinds=None, actions=(), default="", name=None, inside=None,
-                 optional=False, required=False, style=False, common=False):
+                 optional=False, required=False, style=False, common=False, above=False):
         self.key, self.title, self.name = key, title, name or key
         self.kinds, self.actions = kinds, frozenset(actions)
         self.default, self.inside = default, inside
         self.optional, self.required = optional, required
-        self.style, self.common = style, common
+        self.style, self.common, self.above = style, common, above
         self.widget = self.shown = None
 
     # -- the element --
@@ -275,9 +276,11 @@ class Choice(Property):
 
     def build(self, panel):
         self.widget = combo = QComboBox()
-        combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        combo.setMinimumContentsLength(8)
-        if not callable(self.options):
+        if callable(self.options):       # names of the project, of any length: the tool tip says them whole
+            combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(8)
+        else:
+            combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
             self.fill(self.options)
         combo.activated.connect(panel.apply_now)
 
@@ -576,7 +579,7 @@ def definition():
                 Translated("tooltip", tr("Ayuda"), WRITTEN | {"lamp", "bar", "gauge", "image"}, optional=True),
                 Command(tr("Configurar textos…"), commands.edit_texts, {"text_list"}, name="edit_texts")),
         Section(tr("Acción de operación"),
-                Action("action", tr("Acción"), tuple(TITLES.items()), kinds={"button"}, default="toggle"),
+                Action("action", tr("Acción"), tuple(TITLES.items()), kinds={"button"}, default="toggle", above=True),
                 Note(_steps, name="steps", kinds=(), actions=(SEQUENCE,)),
                 Command(tr("Editar acciones…"), commands.edit_actions, (), (SEQUENCE,), keys=("actions",), name="edit_actions"),
                 Order("value", tr("Valor"), ("set",), dict(bool=False, int=0, float=0.0, string="")),
@@ -589,13 +592,13 @@ def definition():
                 Target("template", tr("Objeto"), _templates, ("faceplate_popup",)),
                 Command(_variants, commands.edit_variants, (), ("faceplate_popup",), keys=("variants",),
                         tip=tr("Abrir otro objeto cuando se cumpla una condición; si no se cumple ninguna, el de arriba")),
-                Translated("title", tr("Título"), (), ("faceplate_popup",), optional=True, placeholder=tr("Automático: objeto · equipo")),
+                Translated("title", tr("Título"), (), ("faceplate_popup",), optional=True, placeholder=tr("Auto: objeto · equipo")),
                 Check("modal", tr("Bloquear la ventana principal"), (), WINDOWS, optional=True),
                 Choice("monitor", tr("Monitor"), ((0, tr("Junto a la ventana que la abre")), *(
                     (number, tr("Monitor {number}", number=number)) for number in range(1, MAX_MONITORS + 1))),
-                       kinds=(), actions=WINDOWS, default=0, inside="window", optional=True),
+                       kinds=(), actions=WINDOWS, default=0, inside="window", optional=True, above=True),
                 Choice("mode", tr("Modo"), tuple(MODE_TITLES), kinds=(), actions=WINDOWS, default="normal", inside="window", optional=True),
-                Check("on_top", tr("Siempre encima de otras aplicaciones"), (), WINDOWS, inside="window", optional=True)),
+                Check("on_top", tr("Siempre por encima"), (), WINDOWS, inside="window", optional=True)),
         Section(tr("Parámetros del objeto de librería"), Bindings("bindings", "", {"faceplate"}, ("faceplate_popup",))),
         Section("", Command(tr("Propiedades dinámicas…"), commands.edit_dynamics,
                             tip=tr("Cambiar color, visibilidad, habilitación o texto según el valor de las variables"))),
