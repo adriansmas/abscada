@@ -8,6 +8,7 @@ from shiboken6 import isValid
 class SpareWidth(QObject):
     """What is left over goes to the ``main`` column, which always keeps a readable minimum: without
     room the list scrolls sideways."""
+    by_hand = False       # whether the user may size it
 
     def __init__(self, view, header, main, minimum=240):
         super().__init__(view)
@@ -28,7 +29,14 @@ class SpareWidth(QObject):
             return
         self.busy = True
         rest = sum(self.header.sectionSize(column) for column in range(self.header.count()) if column != self.main)
-        self.header.resizeSection(self.main, max(self.minimum, self.view.viewport().width() - rest))
+        room = self.view.viewport().width() - rest
+        # Qt gives it the room in the same pass that measures the others: resizing it from here
+        # makes it measure them again, which shows in a long list.
+        mode = QHeaderView.ResizeMode.Stretch if room >= self.minimum and not self.by_hand else QHeaderView.ResizeMode.Interactive
+        if self.header.sectionResizeMode(self.main) != mode:
+            self.header.setSectionResizeMode(self.main, mode)
+        if mode != QHeaderView.ResizeMode.Stretch:
+            self.header.resizeSection(self.main, max(self.minimum, room))
         self.busy = False
 
     def resized(self, column, before, width):
@@ -38,7 +46,7 @@ class SpareWidth(QObject):
 class ColumnWidths(SpareWidth):
     """Columns that the user sizes and that keep their size from one day to the next. ``name``
     identifies the list in the preferences and ``keys`` its columns."""
-    USUAL = 220
+    USUAL, by_hand = 220, True
 
     def __init__(self, table, name, keys, main):
         super().__init__(table, table.horizontalHeader(), keys.index(main))

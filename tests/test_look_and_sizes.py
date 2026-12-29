@@ -8,7 +8,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QAbstractScrollArea, QApplication, QComboBox, QDoubleSpinBox, QLabel, QLineEdit, QListWidget, QPushButton, QToolButton,
+from PySide6.QtWidgets import (QAbstractScrollArea, QApplication, QComboBox, QDoubleSpinBox, QHeaderView, QLabel, QLineEdit, QListWidget, QPushButton, QToolButton,
                                QVBoxLayout, QWidget)
 from abscada import theme
 from abscada.dialogs import EditorDialog
@@ -116,6 +116,8 @@ def test_a_narrow_list_scrolls_instead_of_hiding_a_column(studio):
     assert studio.table.columnWidth(0) >= 190 and studio.table.horizontalScrollBar().maximum() > 0
     size(studio, (1800, 800))
     assert studio.table.horizontalScrollBar().maximum() == 0 and studio.table.columnWidth(0) > 300
+    # Resized by Qt with the others: from Python they would all be measured twice for each new variable.
+    assert studio.table.header().sectionResizeMode(0) == QHeaderView.ResizeMode.Stretch
     studio.navigate("connections"); size(studio, SMALLEST)
     header = studio.connections_table.horizontalHeader()
     assert all(header.sectionSize(i) >= header.sectionSizeHint(i) for i in range(header.count()))
