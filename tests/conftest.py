@@ -26,6 +26,70 @@ def collect_on_the_main_thread():
         gc.collect()
 
 
+REPOSITORY = Path(__file__).resolve().parents[1]
+# What Python and pytest keep there, and Git when somebody looks at the changes meanwhile.
+_OWN = {".git", ".pytest_cache", "__pycache__", ".coverage", "htmlcov"}
+_written = []
+
+
+def _watch(event, args):
+    """Every file this process opens to write, creates, renames or deletes inside the repository."""
+    if event == "open":
+        path, mode, flags = args
+        paths = (path,) if flags & (os.O_WRONLY | os.O_RDWR) else ()
+    elif event in ("os.remove", "os.mkdir", "os.rmdir", "os.rename"):
+        folders = 2 if event == "os.rename" else 1      # the last arguments: descriptors of folders
+        if any(folder != -1 for folder in args[-folders:]):
+            return                                      # rmtree: the names are relative to them
+        paths = args[:folders]
+    elif event == "sqlite3.connect":
+        paths = () if "mode=ro" in str(args[0]) else (str(args[0]).removeprefix("file:").partition("?")[0],)
+    else:
+        return
+    for path in paths:
+        if isinstance(path, (str, bytes, os.PathLike)) and path != ":memory:":
+            path = os.path.abspath(os.fsdecode(path))
+            if path.startswith(str(REPOSITORY) + os.sep) and not _OWN & set(Path(path).parts):
+                _written.append(f"{event} {path}")
+
+
+sys.addaudithook(_watch)
+
+
+def _repository():
+    """The files that are not source: somebody may be editing that while the tests run."""
+    found, source = {}, {str(REPOSITORY / name) for name in ("src", "tests", "docs")}
+    for folder, folders, files in os.walk(REPOSITORY):
+        folders[:] = [name for name in folders if name not in _OWN and os.path.join(folder, name) not in source]
+        for name in files:
+            if name not in _OWN:
+                status = os.stat(os.path.join(folder, name))
+                found[os.path.join(folder, name)] = status.st_mtime_ns, status.st_size
+        found[folder] = None
+    return found
+
+
+@pytest.fixture(scope="session", autouse=True)
+def repository_left_as_it_was():
+    """Also what a program started by a test does there, which this process does not see."""
+    before = _repository()
+    yield
+    after = _repository()
+    changed = sorted(path for path in before.keys() | after.keys() if before.get(path, "") != after.get(path, ""))
+    if changed:
+        pytest.fail("Las pruebas han dejado cambios en el repositorio:\n" + "\n".join(changed), pytrace=False)
+
+
+@pytest.fixture(autouse=True)
+def nothing_written_in_the_repository():
+    """Tests that run at the same time would meet there. Work on a copy in tmp_path."""
+    _written.clear()
+    yield
+    if _written:
+        found, _written[:] = list(dict.fromkeys(_written)), []
+        pytest.fail("La prueba ha escrito dentro del repositorio:\n" + "\n".join(found[:20]), pytrace=False)
+
+
 @pytest.fixture(autouse=True)
 def no_hidden_errors(monkeypatch):
     """An exception in a Qt slot, a timer or a thread fails the test: Qt only prints it, and with
